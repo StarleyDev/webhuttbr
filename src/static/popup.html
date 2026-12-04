@@ -4,74 +4,94 @@
   <meta charset="utf-8" />
   <title>WebHuttBr</title>
   <link rel="stylesheet" href="styles.css" />
-  <style>
-    body { width: 380px; }
-    header { display: flex; align-items: center; gap: 8px; padding: 12px; border-bottom: 1px solid var(--border); }
-    header img { width: 28px; height: 28px; }
-    section { padding: 10px 12px; border-bottom: 1px solid var(--border); }
-    .rule-item { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
-    .rule-item .grow { cursor: pointer; }
-    .rule-item .grow:hover .rule-name { text-decoration: underline; }
-    .rule-name { font-weight: 500; }
-    .group-item { display: flex; align-items: center; gap: 8px; padding: 6px 0 2px; }
-    /* Regras do grupo recuadas sob ele, com uma linha guia, como na lista do painel. */
-    .group-rules { margin: 0 0 4px 9px; padding-left: 12px; border-left: 2px solid var(--border); }
-    .rule-item.is-group-disabled .rule-name { opacity: 0.6; }
-    .group-label { padding: 8px 0 0; }
-    .hit { display: flex; gap: 6px; padding: 3px 0; font-size: 11px; }
-    .hit .url { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    footer { display: flex; gap: 6px; padding: 12px 12px 6px; }
-    .made-by-footer { padding: 0 12px 10px; }
-    /* Os três dividem a largura útil do popup: sem min-width 0, o último passava da borda. */
-    footer .btn { flex: 1 1 0; min-width: 0; padding: 6px 8px; }
-  </style>
 </head>
-<body>
-  <header>
+<body class="popup-page">
+  <header class="popup-header">
     <img src="icons/icon-128.png" alt="Mascote do WebHuttBr" data-i18n-alt="brand.mascotAlt" />
-    <h1 style="font-size: 15px" class="grow">WebHuttBr</h1>
-    <button class="btn btn-icon" id="open-help" title="Ajuda" data-i18n-title="popup.helpTitle" data-icon="help"></button>
-    <button class="btn btn-icon" id="open-settings" title="Configurações (paleta de cores)" data-i18n-title="popup.settingsTitle" data-icon="settings"></button>
-    <span class="muted small" id="global-label"></span>
-    <label class="switch" title="Liga/desliga a extensão em todas as abas" data-i18n-title="common.globalToggleTitle">
-      <input type="checkbox" id="global-toggle" /><span></span>
+    <h1 class="grow">WebHuttBr</h1>
+    <button class="env-pill" id="environment-pill" type="button"></button>
+    <button class="popup-icon-btn" id="privacy-toggle" type="button"></button>
+    <button class="popup-icon-btn" id="open-help" type="button" title="Ajuda" data-i18n-title="popup.helpTitle" data-icon="help"></button>
+    <button class="popup-icon-btn" id="open-settings" type="button" title="Configurações" data-i18n-title="popup.settingsTitle" data-icon="settings"></button>
+    <label class="popup-power" title="Liga/desliga a extensão em todas as abas" data-i18n-title="common.globalToggleTitle">
+      <span id="global-label"></span>
+      <span class="switch"><input type="checkbox" id="global-toggle" /><span></span></span>
     </label>
   </header>
 
-  <section>
-    <div class="muted small" data-i18n="popup.currentTab">Aba atual</div>
-    <div id="tab-title" class="rule-name" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap"></div>
-    <div id="page-engine-status" class="small" style="margin-top: 4px"></div>
-    <div id="cdp-status" class="small" style="margin-top: 4px"></div>
+  <div id="hazard-banner" class="hazard-banner hidden"></div>
+
+  <section class="popup-section">
+    <div class="popup-section-head">
+      <h3 class="grow" data-i18n="popup.currentTab">Aba atual</h3>
+      <button class="popup-link-btn" id="reload-without-cache" type="button" data-icon="reload" data-i18n="popup.reloadWithoutCache">Recarregar sem cache</button>
+    </div>
+    <div class="tab-card">
+      <div class="tab-card-title">
+        <span id="tab-title" class="grow"></span>
+        <span id="tab-id" class="popup-pill mono hidden"></span>
+      </div>
+      <div id="tab-url" class="tab-card-url mono"></div>
+      <div id="cdp-status" class="engine-line"></div>
+      <div id="cdp-error" class="small status-error hidden"></div>
+      <div id="page-engine-status" class="small"></div>
+    </div>
   </section>
 
-  <section>
-    <div class="row">
+  <section class="popup-section">
+    <div class="popup-section-head">
       <h3 class="grow" data-i18n="popup.listenSection">Escuta</h3>
-      <a href="#" id="open-listen" class="small" data-icon="scroll-text" data-i18n="popup.viewRecordings">Ver gravações</a>
+      <a href="#" id="open-listen" class="small"></a>
     </div>
-    <div class="row" style="margin-top: 6px">
-      <button class="btn" id="listen-toggle"></button>
-      <span id="listen-status" class="small grow"></span>
-    </div>
+    <button class="btn listen-button" id="listen-toggle" type="button"></button>
+    <div id="listen-status" class="small listen-status"></div>
   </section>
 
-  <section>
-    <h3 style="margin-bottom: 4px" data-i18n="popup.rulesSection">Regras que valem nesta aba</h3>
-    <div id="rules-list"></div>
+  <section class="popup-section">
+    <div class="popup-section-head">
+      <h3 class="grow" data-i18n="popup.rulesSection">Regras que valem nesta aba</h3>
+      <span id="active-rules-count" class="small muted"></span>
+    </div>
+    <div id="rules-list" class="popup-rules"></div>
   </section>
 
-  <section>
-    <div class="row" style="margin-bottom: 4px">
+  <section class="popup-section">
+    <div class="popup-section-head">
       <h3 class="grow" data-i18n="popup.hitsSection">Aplicadas nesta aba</h3>
     </div>
-    <div id="hits-list"></div>
+    <div id="hits-list" class="popup-hits"></div>
   </section>
 
-  <footer>
-    <button class="btn btn-primary" id="new-tab-rule" data-icon="plus" title="Nova regra que vale só nesta aba" data-i18n-title="popup.newTabRuleTitle" data-i18n="popup.newTabRule">Regra na aba</button>
-    <button class="btn" id="new-global-rule" data-icon="globe" data-tone="outgoing" title="Nova regra que vale em todas as abas" data-i18n-title="popup.newGlobalRuleTitle" data-i18n="popup.newGlobalRule">Regra global</button>
-    <button class="btn" id="open-panel" data-icon="panel" data-tone="ref" data-i18n="popup.openPanel">Painel</button>
+  <form id="quick-rule-drawer" class="quick-rule-drawer hidden" novalidate>
+    <div class="popup-section-head">
+      <h3 class="grow" data-i18n="popup.quickRuleTitle">Regra rápida da aba</h3>
+      <button class="popup-icon-btn" id="close-quick-rule" type="button" data-icon="x" title="Fechar" data-i18n-title="popup.closeQuickRule"></button>
+    </div>
+    <div class="quick-rule-grid">
+      <label class="field"><span data-i18n="popup.quickRuleMethod">Método</span>
+        <select id="quick-rule-method"></select>
+      </label>
+      <label class="field quick-rule-path"><span data-i18n="popup.quickRulePath">Caminho (contém)</span>
+        <input type="text" id="quick-rule-path" class="mono" data-i18n-placeholder="popup.quickRulePathPlaceholder" />
+      </label>
+      <label class="field"><span data-i18n="popup.quickRuleStatus">Status do mock</span>
+        <select id="quick-rule-status"></select>
+      </label>
+      <label class="field"><span data-i18n="popup.quickRuleDelay">Atraso (ms)</span>
+        <input type="number" id="quick-rule-delay" min="0" step="100" value="0" />
+      </label>
+    </div>
+    <div id="quick-rule-error" class="small status-error hidden"></div>
+    <div class="quick-rule-actions">
+      <a href="#" id="quick-rule-open-editor" class="small" data-i18n="popup.quickRuleOpenEditor">Abrir no editor completo</a>
+      <button class="btn btn-primary" id="quick-rule-save" type="submit" data-icon="check" data-i18n="popup.quickRuleSave">Salvar e ativar na aba</button>
+    </div>
+  </form>
+
+  <footer class="popup-footer">
+    <button class="btn btn-primary" id="new-tab-rule" type="button" data-icon="plus" title="Nova regra que vale só nesta aba" data-i18n-title="popup.newTabRuleTitle" data-i18n="popup.newTabRule">Regra na aba</button>
+    <button class="btn" id="new-global-rule" type="button" data-icon="globe" data-tone="outgoing" title="Nova regra que vale em todas as abas" data-i18n-title="popup.newGlobalRuleTitle" data-i18n="popup.newGlobalRule">Regra global</button>
+    <button class="btn" id="open-panel" type="button" data-icon="panel" data-tone="ref" data-i18n="popup.openPanel">Painel</button>
   </footer>
   <div id="made-by"></div>
   <script src="popup.js"></script>
