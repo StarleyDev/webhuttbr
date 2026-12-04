@@ -447,6 +447,100 @@ try {
   await extrasPanel.close();
   await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.groups': [] }));
 
+  // ── Popup: aviso de atraso alto + "Zerar", regra rápida da aba e ciclo do ambiente ativo ──
+  // O popup aberto numa aba e recarregado com a aba B na frente enxerga a aba B como "aba atual".
+  {
+    const readStoredRules = () => worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'] ?? []);
+    const slowRule = makeRule({
+      name: 'lenta', scope: { type: 'tab', tabId: tabB }, delayMs: 2500,
+      match: { url: '/api/lenta', matchType: 'contains', methods: ['GET'] },
+      sequence: { loop: false, steps: [{ mode: 'modify', body: { type: 'none' }, delayMs: 1500 }, { mode: 'modify', body: { type: 'none' }, delayMs: 200 }] },
+    });
+    await setRules([slowRule]);
+    await worker.evaluate(async () => {
+      await chrome.storage.local.set({ 'webhutt.environments': [
+        { id: 'env-dev', name: 'Dev', variables: [] }, { id: 'env-prod', name: 'Produção', variables: [] },
+      ] });
+      await chrome.storage.local.remove('webhutt.activeEnvironmentId');
+    });
+    const tabPopup = await browser.newPage();
+    const tabPopupErrors = [];
+    tabPopup.on('pageerror', (e) => tabPopupErrors.push(e.message));
+    tabPopup.on('dialog', (dialog) => void dialog.accept());
+    await tabPopup.setViewport({ width: 376, height: 900 });
+    await tabPopup.goto(`chrome-extension://${extensionId}/popup.html`);
+    await pageB.bringToFront();
+    await tabPopup.reload();
+    await delay(600);
+    const hazardState = await tabPopup.evaluate(() => ({
+      visible: !document.getElementById('hazard-banner').classList.contains('hidden'),
+      text: document.getElementById('hazard-banner').textContent,
+      tabId: document.getElementById('tab-id').textContent,
+      badge: document.querySelector('.rule-item .badge-delay')?.textContent,
+    }));
+    check('popup: faixa de aviso com o atraso alto da regra desta aba', hazardState.visible && hazardState.text.includes('+2500 ms')
+      && hazardState.tabId === `#${tabB}` && hazardState.badge === '+2500ms', JSON.stringify(hazardState));
+    await tabPopup.screenshot({ path: path.join(screenshotDir, 'popup-aviso.png'), fullPage: true });
+
+    // O Chrome segura o confirm() de aba em segundo plano: traz o popup para a frente (a "aba atual"
+    // já foi lida ao abrir, então continua sendo a aba B).
+    await tabPopup.bringToFront();
+    await tabPopup.click('#clear-high-delays');
+    await delay(500);
+    const [clearedRule] = await readStoredRules();
+    check('popup: "Zerar" zera os atrasos ≥1 s da regra e dos passos da sequência', clearedRule.delayMs === 0
+      && clearedRule.sequence.steps[0].delayMs === 0 && clearedRule.sequence.steps[1].delayMs === 200, JSON.stringify(clearedRule));
+    const bannerHidden = await tabPopup.$eval('#hazard-banner', (el) => el.classList.contains('hidden'));
+    check('popup: faixa some depois de zerar', bannerHidden);
+
+    await tabPopup.click('#new-tab-rule');
+    await tabPopup.waitForSelector('#quick-rule-drawer:not(.hidden)', { timeout: 2000 });
+    await tabPopup.select('#quick-rule-method', 'POST');
+    await tabPopup.type('#quick-rule-path', '/api/rapida');
+    await tabPopup.select('#quick-rule-status', '429');
+    await tabPopup.click('#quick-rule-save');
+    await delay(500);
+    const quickRule = (await readStoredRules()).find((r) => r.match.url === '/api/rapida');
+    check('popup: gaveta cria mock na aba (motor página, ativo)', quickRule?.enabled === true && quickRule.mode === 'mock'
+      && quickRule.engine === 'page' && quickRule.scope.type === 'tab' && quickRule.scope.tabId === tabB
+      && quickRule.match.methods.join() === 'POST' && quickRule.response.status === 429, JSON.stringify(quickRule));
+    const quickStatus = await pageB.evaluate(() => fetch('/api/rapida', { method: 'POST' }).then((r) => r.status));
+    check('popup: regra rápida vale na aba na hora', quickStatus === 429, String(quickStatus));
+
+    const readEnvironment = async () => ({
+      pill: await tabPopup.$eval('#environment-pill', (el) => ({ text: el.textContent, prod: el.classList.contains('is-prod') })),
+      saved: await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.activeEnvironmentId'))['webhutt.activeEnvironmentId'] ?? null),
+    });
+    const environmentSteps = [await readEnvironment()];
+    for (let i = 0; i < 3; i++) {
+      await tabPopup.click('#environment-pill');
+      await delay(300);
+      environmentSteps.push(await readEnvironment());
+    }
+    check('popup: pílula cicla Dev → Produção → nenhum e grava webhutt.activeEnvironmentId',
+      JSON.stringify(environmentSteps.map((step) => [step.pill.text, step.pill.prod, step.saved])) === JSON.stringify([
+        ['ENV', false, null], ['DEV', false, 'env-dev'], ['PRODU…', true, 'env-prod'], ['ENV', false, null],
+      ]), JSON.stringify(environmentSteps));
+
+    const popupLayout = await tabPopup.evaluate(() => {
+      const fits = (selector) => { const el = document.querySelector(selector); return el.scrollWidth <= el.clientWidth; };
+      return {
+        bodyWidth: Math.round(document.body.getBoundingClientRect().width),
+        pageFits: document.documentElement.scrollWidth <= 376,
+        headerFits: fits('.popup-header'), footerFits: fits('.popup-footer'), creditFits: fits('.made-by-footer'),
+        coffee: document.querySelector('.buy-coffee')?.textContent,
+      };
+    });
+    check('popup: cabeçalho, rodapé e "☕ Um café?" cabem em 376 px', popupLayout.bodyWidth === 376 && popupLayout.pageFits
+      && popupLayout.headerFits && popupLayout.footerFits && popupLayout.creditFits && popupLayout.coffee === '☕ Um café?',
+      JSON.stringify(popupLayout));
+    await tabPopup.screenshot({ path: path.join(screenshotDir, 'popup.png'), fullPage: true });
+    check('popup: sem erros de JavaScript no redesenho', tabPopupErrors.length === 0, tabPopupErrors.join(' | '));
+    await tabPopup.close();
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.environments'));
+  }
+
   // HAR do DevTools → mocks num grupo novo desligado; editor com lista longa rola depois de 6 linhas.
   const harPath = path.join(userDataDir, 'tela.har');
   await writeFile(harPath, JSON.stringify({ log: { entries: [
@@ -538,7 +632,7 @@ try {
   await groupPopup.waitForSelector('.group-rules .rule-item', { timeout: 3000 });
   const nestedNames = await groupPopup.$$eval('.group-rules .rule-name', (els) => els.map((el) => el.textContent));
   check('popup: regra listada dentro do grupo', nestedNames.includes('no grupo'), JSON.stringify(nestedNames));
-  await groupPopup.click('.group-rules .rule-item .switch span');
+  await groupPopup.click('.group-rules .rule-item .rule-check');
   await delay(400);
   const ruleOffByPopup = await fetchJson(pageB, '/api/data');
   const groupStillOn = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.groups'))['webhutt.groups'][0].enabled);
