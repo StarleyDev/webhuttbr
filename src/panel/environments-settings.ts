@@ -12,9 +12,8 @@ import { createIcon } from '../shared/icons';
 import {
   STORAGE_KEYS, createEnvironment, getActiveEnvironmentId, getEnvironments, saveActiveEnvironmentId, updateEnvironments,
 } from '../shared/storage';
-import type { Environment } from '../shared/types';
-import { limitKvScrollAreas } from './kv-scroll';
-import { renderNameValueListEditor } from './list-editors';
+import type { Environment, HeaderEntry } from '../shared/types';
+import { createSettingsCard } from './settings-card';
 
 export const ENVIRONMENTS_SECTION_ID = 'environments-settings';
 
@@ -74,6 +73,59 @@ async function addEnvironment(currentCount: number): Promise<void> {
   await updateEnvironments((environments) => [...environments, environment]);
 }
 
+/** Nome com cara de segredo: o valor aparece em âmbar (como o token no mockup), em vez de verde. */
+const SECRET_VARIABLE_NAME_PATTERN = /token|secret|senha|password|key|auth/i;
+
+function getVariableValueClass(name: string): string {
+  return `environment-variable-value mono ${SECRET_VARIABLE_NAME_PATTERN.test(name) ? 'is-secret' : ''}`;
+}
+
+/**
+ * Variáveis do ambiente como blocos (nome `env.x` em cinza, valor em verde), editáveis no lugar.
+ * Digitar só chama `onValueChanged` (sem redesenhar, para não perder o foco); adicionar ou remover
+ * chama `onStructureChanged`.
+ */
+function renderEnvironmentVariablesEditor(
+  variables: HeaderEntry[],
+  { onStructureChanged, onValueChanged }: { onStructureChanged: () => void; onValueChanged: () => void },
+): HTMLElement {
+  const blocks = variables.map((variable, index) => {
+    const valueInput = createElement('input', {
+      type: 'text', class: getVariableValueClass(variable.name), value: variable.value,
+      placeholder: t('environment.variableValuePlaceholder'), 'aria-label': t('environment.variableValuePlaceholder'),
+      spellcheck: 'false',
+      oninput: (e: Event) => { variable.value = (e.target as HTMLInputElement).value; onValueChanged(); },
+    });
+    return createElement('div', { class: 'environment-variable' },
+      createElement('div', { class: 'environment-variable-head' },
+        createElement('span', { class: 'environment-variable-prefix mono' }, 'env.'),
+        createElement('input', {
+          type: 'text', class: 'environment-variable-name mono', value: variable.name,
+          placeholder: t('environment.variableNamePlaceholder'), 'aria-label': t('environment.variableNamePlaceholder'),
+          spellcheck: 'false',
+          oninput: (e: Event) => {
+            variable.name = (e.target as HTMLInputElement).value;
+            valueInput.className = getVariableValueClass(variable.name);
+            onValueChanged();
+          },
+        }),
+        createElement('button', {
+          type: 'button', class: 'icon-button environment-variable-remove', title: t('groupVars.remove'), 'aria-label': t('groupVars.remove'),
+          onclick: () => { variables.splice(index, 1); onStructureChanged(); },
+        }, createIcon('x')),
+      ),
+      valueInput,
+    );
+  });
+  return createElement('div', { class: 'environment-variables' },
+    blocks.length ? createElement('div', { class: 'environment-variable-grid' }, ...blocks) : null,
+    createElement('button', {
+      type: 'button', class: 'settings-button environment-variable-add',
+      onclick: () => { variables.push({ name: '', value: '' }); onStructureChanged(); },
+    }, createIcon('plus', { tone: 'outgoing' }), ` ${t('groupVars.add')}`),
+  );
+}
+
 function renderEnvironmentCard(stored: Environment, isActive: boolean): HTMLElement {
   const draft = environmentDrafts.get(stored.id) ?? structuredClone(stored);
   const status = createElement('div', { class: 'small muted' }, t('editor.autoSaveHint'));
@@ -86,16 +138,13 @@ function renderEnvironmentCard(stored: Environment, isActive: boolean): HTMLElem
     card.replaceWith(newCard);
   };
 
-  const variablesContainer = createElement('div', {},
-    renderNameValueListEditor(draft.variables, `environment-${stored.id}`, {
-      add: t('groupVars.add'), namePlaceholder: 'baseUrl', valuePlaceholder: 'http://localhost:3000', remove: t('groupVars.remove'),
-    }, {
-      onStructureChanged: () => { markDirty(); redrawCard(); },
-      onValueChanged: markDirty,
-    }));
+  const variablesContainer = renderEnvironmentVariablesEditor(draft.variables, {
+    onStructureChanged: () => { markDirty(); redrawCard(); },
+    onValueChanged: markDirty,
+  });
 
-  const card: HTMLElement = createElement('div', { class: 'environment-card stack', 'data-environment-id': stored.id },
-    createElement('div', { class: 'row' },
+  const card: HTMLElement = createElement('div', { class: `environment-card ${isActive ? 'is-active' : ''}`, 'data-environment-id': stored.id },
+    createElement('div', { class: 'environment-card-head' },
       createElement('span', { class: `environment-dot environment-dot-${getEnvironmentTone(draft.name)}` }),
       createElement('input', {
         type: 'text', class: 'environment-name', value: draft.name, placeholder: t('environment.namePlaceholder'),
@@ -104,7 +153,7 @@ function renderEnvironmentCard(stored: Environment, isActive: boolean): HTMLElem
       }),
       isActive
         ? createElement('span', { class: 'badge environment-active-badge' }, t('environment.active'))
-        : createElement('button', { class: 'btn', onclick: () => void saveActiveEnvironmentId(stored.id) }, t('environment.activate')),
+        : createElement('button', { type: 'button', class: 'settings-button', onclick: () => void saveActiveEnvironmentId(stored.id) }, t('environment.activate')),
       createElement('div', { class: 'grow' }),
       createElement('button', {
         class: 'icon-button', title: t('environment.delete'), 'aria-label': t('environment.delete'),
@@ -114,7 +163,6 @@ function renderEnvironmentCard(stored: Environment, isActive: boolean): HTMLElem
     variablesContainer,
     status,
   );
-  queueMicrotask(() => limitKvScrollAreas(variablesContainer));
   return card;
 }
 
@@ -126,20 +174,19 @@ async function renderEnvironmentsSection(): Promise<void> {
   for (const id of environmentDrafts.keys()) {
     if (!environments.some((e) => e.id === id)) environmentDrafts.delete(id);
   }
-  container.replaceChildren(
-    createElement('h3', { class: 'row', style: 'gap: 6px' }, createIcon('circle-dot', { tone: 'ref' }), t('environment.title')),
-    createElement('div', { class: 'help' }, t('environment.help')),
+  const title = createElement('span', {}, `${t('environment.title')} (`, createElement('code', { class: 'settings-code' }, '{{env.*}}'), ')');
+  container.replaceChildren(...createSettingsCard({ title, description: t('environment.help') },
     ...environments.map((environment) => renderEnvironmentCard(environment, environment.id === activeId)),
     createElement('div', { class: 'row' },
-      createElement('button', { class: 'btn', id: 'add-environment', onclick: () => void addEnvironment(environments.length) },
+      createElement('button', { type: 'button', class: 'settings-button', id: 'add-environment', onclick: () => void addEnvironment(environments.length) },
         createIcon('plus', { tone: 'outgoing' }), ` ${t('environment.add')}`),
     ),
-  );
+  ).childNodes);
 }
 
 /** Seção para as Configurações; redesenha sozinha quando ambientes ou o ativo mudam no storage. */
 export function createEnvironmentsSection(): HTMLElement {
-  sectionContainer = createElement('section', { class: 'card stack', id: ENVIRONMENTS_SECTION_ID });
+  sectionContainer = createElement('section', { class: 'settings-card', id: ENVIRONMENTS_SECTION_ID });
   void renderEnvironmentsSection();
   if (!isStorageListenerInstalled) {
     isStorageListenerInstalled = true;

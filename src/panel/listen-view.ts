@@ -17,6 +17,7 @@ import { maskCapturedExchange, maskCapturedExchangeBodies, maskCurlRequest, mask
 import { createIcon } from '../shared/icons';
 import { t, type TranslationKey } from '../shared/i18n';
 import { isGraphqlUrl } from '../shared/panel-lists';
+import { getGraphqlOperationNames } from '../shared/request-transform';
 import { STORAGE_KEYS, getListenState, saveListenState } from '../shared/storage';
 import { NETWORK_FAILURE_ERROR } from '../shared/types';
 import type { CapturedExchange, CapturedExchangeBodies, ListenState, Rule, RuleGroup, RuleMode, RuleScope } from '../shared/types';
@@ -61,10 +62,17 @@ function isStatusInFamily(exchange: CapturedExchange, family: number): boolean {
   return !!exchange.response && Math.floor(exchange.response.status / 100) === family;
 }
 
-/** Colunas da lista (chaves: o idioma pode mudar com o painel aberto). */
-const LIST_COLUMN_KEYS: TranslationKey[] = [
-  'log.time', 'log.method', 'log.status', 'listen.columnType', 'log.url', 'listen.columnSize',
-];
+/**
+ * Atalhos da barra de filtros (os chips com contagem). Combinam com a busca, o tipo e a faixa de
+ * status; `errors` inclui as requisições sem resposta (falha de rede).
+ */
+type QuickFilterId = 'all' | 'applied' | 'errors' | 'graphql';
+const QUICK_FILTERS: Record<QuickFilterId, { getLabel: (count: number) => string; matches: (exchange: CapturedExchange) => boolean }> = {
+  all: { getLabel: (count) => t('listen.filterAll', { count }), matches: () => true },
+  applied: { getLabel: (count) => t('listen.filterApplied', { count }), matches: (e) => !!e.appliedRuleId },
+  errors: { getLabel: (count) => `4xx / 5xx (${count})`, matches: (e) => !!e.error || (e.response?.status ?? 0) >= 400 },
+  graphql: { getLabel: (count) => `GraphQL (${count})`, matches: (e) => isGraphqlUrl(e.request.url) },
+};
 
 /** Erro gravado, com o código de falha de rede (vindo do mundo da página) traduzido. */
 function getExchangeErrorText(error: string): string {
@@ -82,6 +90,10 @@ let selectedExchangeId: string | undefined;
 let listenState: ListenState;
 let targetGroupId = NO_GROUP_VALUE;
 let renderScheduled = false;
+let quickFilter: QuickFilterId = 'all';
+/** Nome da operação GraphQL por requisição (do body, lido uma vez); '' = sem nome. */
+const graphqlOperationNames = new Map<string, string>();
+const graphqlOperationNamesLoading = new Set<string>();
 
 function formatSize(size: number | undefined): string {
   if (size === undefined) return '';
@@ -98,16 +110,10 @@ function tryFormatJson(text: string): string {
   }
 }
 
-function getStatusClass(exchange: CapturedExchange): string {
-  if (exchange.error || !exchange.response) return 'status-error';
-  return exchange.response.status >= 400 ? 'status-error' : exchange.response.status >= 300 ? 'status-warn' : 'status-ok';
-}
-
-function getFilteredExchanges(): CapturedExchange[] {
+/** Requisições que passam pela busca, pelo tipo e pela faixa de status (sem o chip). */
+function getExchangesMatchingSearchAndSelects(): CapturedExchange[] {
   const search = getElementById<HTMLInputElement>('listen-search').value.trim().toLowerCase();
-  const typeFilter = TYPE_FILTERS[getElementById<HTMLSelectElement>('listen-type-filter').value];
-  const onlyErrors = getElementById<HTMLInputElement>('listen-only-errors').checked;
-  const onlyApplied = getElementById<HTMLInputElement>('listen-only-applied').checked;
+  const typeFilter = TYPE_FILTERS[getElementById<HTMLSelectElement>('listen-type-filter').value] ?? TYPE_FILTERS.all;
   const statusFilter = STATUS_FILTERS[getElementById<HTMLSelectElement>('listen-status-filter').value] ?? STATUS_FILTERS.all;
   return exchanges.filter((exchange) => {
     if (search && !exchange.request.url.toLowerCase().includes(search) && !exchange.request.method.toLowerCase().includes(search)) {
@@ -119,10 +125,12 @@ function getFilteredExchanges(): CapturedExchange[] {
       const matchesType = typeFilter.types.length === 0 ? !KNOWN_TYPES.has(type) : typeFilter.types.includes(type);
       if (!matchesType) return false;
     }
-    if (onlyErrors && !exchange.error && (exchange.response?.status ?? 0) < 400) return false;
-    if (onlyApplied && !exchange.appliedRuleId) return false;
     return statusFilter.matches(exchange);
   });
+}
+
+function getFilteredExchanges(): CapturedExchange[] {
+  return getExchangesMatchingSearchAndSelects().filter(QUICK_FILTERS[quickFilter].matches);
 }
 
 // ───────────────────────────── controles ─────────────────────────────
@@ -134,6 +142,7 @@ function renderListenControls(): void {
 
   const scopeSelect = createElement('select', {
     disabled: isActive,
+    title: t('listen.allTabs'),
     onchange: (e: Event) => {
       const value = (e.target as HTMLSelectElement).value;
       const tab = openTabs.find((openTab) => String(openTab.id) === value);
@@ -159,7 +168,7 @@ function renderListenControls(): void {
   );
 
   const toggleButton = createElement('button', {
-    class: `btn ${isActive ? 'btn-danger' : 'btn-primary'}`,
+    class: `listen-action-button ${isActive ? 'is-recording' : 'listen-action-button-primary'}`,
     onclick: async () => {
       const next: ListenState = isActive
         ? { ...listenState, active: false }
@@ -188,31 +197,58 @@ function renderListenControls(): void {
   );
 
   const status = isActive
-    ? createElement('span', { class: 'status-error small' },
+    ? createElement('span', { class: 'listen-recording-status is-recording' },
         (listenState.scope.type === 'tab'
           ? t('listen.recordingTab', { tabId: listenState.scope.tabId })
           : t('popup.recordingAllTabs'))
         + (listenState.engine === 'cdp' ? ` ${t('listen.fullModeSuffix')}` : ''))
-    : createElement('span', { class: 'muted small' }, t('listen.stopped'));
+    : createElement('span', { class: 'listen-recording-status' }, t('listen.stopped'));
 
   container.replaceChildren(
-    createElement('div', { class: 'row wrap' },
-      toggleButton, scopeSelect, engineSelect, status,
-      createElement('div', { class: 'grow' }),
-      groupSelect,
-      createElement('button', {
-        class: 'btn',
-        onclick: async () => {
-          if (!confirm(t('listen.confirmClear'))) return;
-          await clearCapturedExchanges();
-          exchanges = [];
-          options.onExchangeCountChanged(0);
-          selectedExchangeId = undefined;
+    toggleButton, scopeSelect, engineSelect, status,
+    createElement('div', { class: 'grow' }),
+    groupSelect,
+    createElement('button', {
+      class: 'listen-action-button',
+      onclick: async () => {
+        if (!confirm(t('listen.confirmClear'))) return;
+        await clearCapturedExchanges();
+        exchanges = [];
+        graphqlOperationNames.clear();
+        options.onExchangeCountChanged(0);
+        selectedExchangeId = undefined;
+        renderExchangeList();
+        void renderExchangeDetail();
+      },
+    }, createIcon('eraser', { tone: 'guard' }), ` ${t('listen.clear')}`),
+  );
+}
+
+/** Chips "Todos / Alteradas por regra / 4xx-5xx / GraphQL", com a contagem do que a busca e os seletores deixam. */
+function renderQuickFilters(matching: CapturedExchange[]): void {
+  getElementById('listen-quick-filters').replaceChildren(
+    ...(Object.keys(QUICK_FILTERS) as QuickFilterId[]).map((id) => {
+      const filter = QUICK_FILTERS[id];
+      const isActive = id === quickFilter;
+      return createElement('button', {
+        type: 'button',
+        class: `listen-chip ${isActive ? 'is-active' : ''}`,
+        'data-quick-filter': id,
+        'aria-pressed': String(isActive),
+        onclick: () => {
+          quickFilter = id;
           renderExchangeList();
-          renderExchangeDetail();
         },
-      }, createIcon('eraser', { tone: 'guard' }), ` ${t('listen.clear')}`),
-    ),
+      }, filter.getLabel(matching.filter(filter.matches).length));
+    }),
+  );
+}
+
+/** "Exportar HAR", com "(mascarado)" quando a Máscara LGPD está ligada. */
+function renderExportHarButton(): void {
+  getElementById('listen-export-har').replaceChildren(
+    createIcon('upload', { tone: 'outgoing' }),
+    ` ${t(isSensitiveDataMaskEnabled() ? 'listen.exportHarMasked' : 'listen.exportHar')}`,
   );
 }
 
@@ -223,9 +259,91 @@ function getDisplayedUrl(url: string): string {
   return isSensitiveDataMaskEnabled() ? maskSensitiveText(url) : url;
 }
 
+/** Tom da pílula de status: verde (2xx), amarelo (3xx), vermelho (4xx, 5xx e falha). */
+function getStatusTone(exchange: CapturedExchange): 'ok' | 'warn' | 'error' {
+  if (exchange.error || !exchange.response) return 'error';
+  return exchange.response.status >= 400 ? 'error' : exchange.response.status >= 300 ? 'warn' : 'ok';
+}
+
+function getStatusLabel(exchange: CapturedExchange): string {
+  return exchange.error ? t('listen.error') : String(exchange.response?.status ?? '…');
+}
+
+function getMethodClass(method: string): string {
+  return `method-${method.toLowerCase()}`;
+}
+
+/**
+ * Nome da operação GraphQL (GET: da URL; POST: do body, carregado uma vez e guardado). Enquanto o
+ * body não chega devolve '' e a lista é redesenhada quando ele chegar.
+ */
+function getGraphqlOperationName(exchange: CapturedExchange): string {
+  const cached = graphqlOperationNames.get(exchange.id);
+  if (cached !== undefined) return cached;
+  const fromUrl = getGraphqlOperationNames(exchange.request.url, undefined)[0];
+  if (fromUrl || !exchange.request.hasBody) {
+    graphqlOperationNames.set(exchange.id, fromUrl ?? '');
+    return fromUrl ?? '';
+  }
+  if (!graphqlOperationNamesLoading.has(exchange.id)) {
+    graphqlOperationNamesLoading.add(exchange.id);
+    void getCapturedExchangeBodies(exchange.id).then((bodies) => {
+      graphqlOperationNamesLoading.delete(exchange.id);
+      const names = getGraphqlOperationNames(exchange.request.url, bodies?.requestBody);
+      graphqlOperationNames.set(exchange.id, names.join(', '));
+      if (names.length) scheduleExchangeListRender();
+    });
+  }
+  return '';
+}
+
+function selectExchange(exchangeId: string): void {
+  selectedExchangeId = exchangeId;
+  renderExchangeList();
+  void renderExchangeDetail();
+}
+
+function renderExchangeItem(exchange: CapturedExchange): HTMLElement {
+  const url = getDisplayedUrl(exchange.request.url);
+  const isGraphql = isGraphqlUrl(exchange.request.url);
+  const operationName = isGraphql ? getGraphqlOperationName(exchange) : '';
+  const duration = exchange.durationMs === undefined ? '' : ` • ${exchange.durationMs} ms`;
+  const size = formatSize(exchange.response?.size);
+  return createElement('div', {
+    class: `listen-item ${exchange.id === selectedExchangeId ? 'is-selected' : ''}`,
+    role: 'button',
+    tabindex: '0',
+    'data-exchange-id': exchange.id,
+    title: [exchange.resourceType, size].filter(Boolean).join(' · '),
+    onclick: () => selectExchange(exchange.id),
+    onkeydown: (e: Event) => {
+      if (e instanceof KeyboardEvent && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        selectExchange(exchange.id);
+      }
+    },
+  },
+    createElement('div', { class: 'listen-item-top' },
+      createElement('div', { class: 'listen-item-badges' },
+        createElement('span', { class: `listen-method ${getMethodClass(exchange.request.method)}` }, exchange.request.method),
+        createElement('span', { class: `listen-status-pill is-${getStatusTone(exchange)}` }, getStatusLabel(exchange)),
+        exchange.appliedRuleName && createElement('span', {
+          class: 'listen-intercepted-badge', title: t('listen.appliedRuleLabel') + ' ' + exchange.appliedRuleName,
+        }, t('listen.interceptedBadge')),
+        isGraphql && createElement('span', { class: 'listen-graphql-badge', title: t('listen.graphqlBadgeTitle') },
+          operationName ? `GQL: ${operationName}` : 'GQL'),
+      ),
+      createElement('span', { class: 'listen-item-meta' }, `${formatTime(exchange.startedAt)}${duration}`),
+    ),
+    createElement('div', { class: 'listen-item-url', title: url }, url),
+  );
+}
+
 function renderExchangeList(): void {
   const container = getElementById('listen-list');
-  const filtered = getFilteredExchanges();
+  const matching = getExchangesMatchingSearchAndSelects();
+  const filtered = matching.filter(QUICK_FILTERS[quickFilter].matches);
+  renderQuickFilters(matching);
   getElementById('listen-count').textContent = t('listen.count', { shown: filtered.length, total: exchanges.length });
 
   if (filtered.length === 0) {
@@ -239,37 +357,10 @@ function renderExchangeList(): void {
   }
 
   const visible = filtered.slice(-MAX_VISIBLE_ROWS).reverse();
-  const rows = visible.map((exchange) =>
-    createElement('tr', {
-      class: exchange.id === selectedExchangeId ? 'selected' : '',
-      onclick: () => {
-        selectedExchangeId = exchange.id;
-        renderExchangeList();
-        void renderExchangeDetail();
-      },
-    },
-      createElement('td', { class: 'muted' }, formatTime(exchange.startedAt)),
-      createElement('td', { class: 'mono' }, exchange.request.method),
-      createElement('td', { class: `mono ${getStatusClass(exchange)}` },
-        exchange.error ? t('listen.error') : String(exchange.response?.status ?? '…')),
-      createElement('td', { class: 'muted' }, exchange.resourceType),
-      createElement('td', { class: 'url', title: getDisplayedUrl(exchange.request.url) },
-        getDisplayedUrl(exchange.request.url),
-        isGraphqlUrl(exchange.request.url) && createElement('span', { class: 'badge badge-graphql', style: 'margin-left: 6px', title: t('listen.graphqlBadgeTitle') }, 'GQL'),
-        exchange.appliedRuleName && createElement('span', { class: 'badge badge-mock', style: 'margin-left: 6px' }, t('listen.appliedRule', { name: exchange.appliedRuleName })),
-      ),
-      createElement('td', { class: 'muted' }, formatSize(exchange.response?.size)),
-    ),
-  );
   container.replaceChildren(
-    createElement('table', { class: 'log listen-table' },
-      createElement('thead', {}, createElement('tr', {},
-        ...LIST_COLUMN_KEYS.map((key) => createElement('th', {}, t(key))),
-      )),
-      createElement('tbody', {}, ...rows),
-    ),
+    ...visible.map(renderExchangeItem),
     ...(filtered.length > MAX_VISIBLE_ROWS
-      ? [createElement('div', { class: 'muted small', style: 'padding: 8px' }, t('listen.showingRecent', { count: MAX_VISIBLE_ROWS }))]
+      ? [createElement('div', { class: 'muted small', style: 'padding: 8px 12px' }, t('listen.showingRecent', { count: MAX_VISIBLE_ROWS }))]
       : []),
   );
 }
@@ -294,9 +385,9 @@ function getScopeForNewRule(exchange: CapturedExchange): RuleScope {
 }
 
 function renderHeadersBlock(title: string, headers: { name: string; value: string }[]): HTMLElement {
-  return createElement('details', {},
+  return createElement('details', { class: 'listen-headers' },
     createElement('summary', {}, `${title} (${headers.length})`),
-    createElement('pre', { class: 'code' }, headers.map((h) => `${h.name}: ${h.value}`).join('\n') || t('listen.noHeaders')),
+    createElement('pre', { class: 'code listen-code' }, headers.map((h) => `${h.name}: ${h.value}`).join('\n') || t('listen.noHeaders')),
   );
 }
 
@@ -320,6 +411,20 @@ function formatBodyForDisplay(text: string): string {
   return isSensitiveDataMaskEnabled() ? maskSensitiveText(formatted) : formatted;
 }
 
+function renderResponseBodyView(exchange: CapturedExchange, bodies: CapturedExchangeBodies | undefined): HTMLElement {
+  const response = exchange.response;
+  if (!response) {
+    return createElement('div', { class: 'status-error small' }, exchange.error ? getExchangeErrorText(exchange.error) : t('listen.noResponse'));
+  }
+  if (response.isBinary) {
+    return createElement('div', { class: 'muted small' }, t('listen.binaryBody', { type: response.mimeType || t('listen.noContentType') }));
+  }
+  if (bodies?.responseBody === undefined) return createElement('div', { class: 'muted small' }, t('listen.noBody'));
+  return createElement('pre', {
+    class: `code listen-code listen-response-body ${exchange.appliedRuleName ? 'is-modified' : ''}`,
+  }, formatBodyForDisplay(bodies.responseBody));
+}
+
 async function renderExchangeDetail(): Promise<void> {
   const container = getElementById('listen-detail');
   const exchange = exchanges.find((e) => e.id === selectedExchangeId);
@@ -337,71 +442,81 @@ async function renderExchangeDetail(): Promise<void> {
   };
 
   const response = exchange.response;
-  let responseBodyView: HTMLElement;
-  if (!response) {
-    responseBodyView = createElement('div', { class: 'status-error' }, exchange.error ? getExchangeErrorText(exchange.error) : t('listen.noResponse'));
-  } else if (response.isBinary) {
-    responseBodyView = createElement('div', { class: 'muted' }, t('listen.binaryBody', { type: response.mimeType || t('listen.noContentType') }));
-  } else if (bodies?.responseBody === undefined) {
-    responseBodyView = createElement('div', { class: 'muted' }, t('listen.noBody'));
-  } else {
-    responseBodyView = createElement('pre', { class: 'code', style: 'max-height: 420px' }, formatBodyForDisplay(bodies.responseBody));
-  }
-
-  const ruleHelp = exchange.appliedRuleName
-    ? createElement('div', { class: 'status-warn small' },
-        t('listen.alreadyChanged', { name: exchange.appliedRuleName }))
-    : null;
   const engineHint = exchange.source === 'cdp' && !['fetch', 'xhr'].includes(exchange.resourceType)
     ? createElement('div', { class: 'help' }, t('listen.cdpTypeHint', { type: exchange.resourceType }))
     : null;
+  const statusText = exchange.error ? getExchangeErrorText(exchange.error) : `${response?.status} ${response?.statusText ?? ''}`.trim();
 
-  container.replaceChildren(
-    createElement('div', { class: 'stack' },
-      createElement('div', { class: 'row' },
-        createElement('strong', { class: 'mono' }, exchange.request.method),
-        createElement('span', { class: `mono ${getStatusClass(exchange)}` },
-          exchange.error ? getExchangeErrorText(exchange.error) : `${response?.status} ${response?.statusText ?? ''}`),
-        createElement('span', { class: 'muted small' },
+  const summaryCard = createElement('section', { class: 'listen-card' },
+    createElement('div', { class: 'listen-card-head' },
+      createElement('div', { class: 'listen-request-line' },
+        createElement('span', { class: 'listen-detail-method' }, exchange.request.method),
+        createElement('span', { class: 'listen-detail-url' }, displayed.exchange.request.url),
+      ),
+      exchange.appliedRuleName
+        ? createElement('p', { class: 'listen-rule-line' },
+            `${t('listen.appliedRuleLabel')} `, createElement('strong', {}, exchange.appliedRuleName))
+        : createElement('p', { class: 'listen-rule-line' }, t('listen.passThrough')),
+      createElement('div', { class: 'listen-detail-meta' },
+        createElement('span', { class: `listen-status-pill is-${getStatusTone(exchange)}` }, statusText),
+        createElement('span', {},
           t('listen.detailMeta', { duration: exchange.durationMs ?? '?', tabId: exchange.tabId, engine: exchange.source === 'cdp' ? t('listen.engineFull') : t('listen.enginePage') })),
+        displayed.isMasked && createMaskedDataNotice(),
       ),
-      createElement('div', { class: 'mono small', style: 'word-break: break-all' }, displayed.exchange.request.url),
-      displayed.isMasked && createMaskedDataNotice(),
-      ruleHelp,
-      createElement('div', { class: 'row wrap' },
-        createElement('button', { class: 'btn btn-primary', onclick: () => createRule('modify'), disabled: !response },
-          createIcon('wand'), ` ${t('listen.createModifyRule')}`),
-        createElement('button', { class: 'btn', onclick: () => createRule('mock'), disabled: !response },
-          createIcon('file-json', { tone: 'outgoing' }), ` ${t('listen.createMockRule')}`),
-        createElement('button', {
-          class: 'btn',
-          onclick: async () => {
-            const curlRequest = convertExchangeToCurlRequest(exchange, bodies);
-            const isMaskEnabled = isSensitiveDataMaskEnabled();
-            await navigator.clipboard.writeText(buildCurlCommand(isMaskEnabled ? maskCurlRequest(curlRequest) : curlRequest));
-            showToast(t('request.curlCopied') + (isMaskEnabled ? getMaskedToastSuffix() : ''));
-          },
-        }, createIcon('copy'), ` ${t('listen.copyCurl')}`),
-        bodies?.responseBody !== undefined && createElement('button', {
-          class: 'btn',
-          onclick: async () => {
-            const isMaskEnabled = isSensitiveDataMaskEnabled();
-            await navigator.clipboard.writeText(isMaskEnabled ? maskSensitiveText(bodies.responseBody!) : bodies.responseBody!);
-            showToast(t('listen.responseCopied') + (isMaskEnabled ? getMaskedToastSuffix() : ''));
-          },
-        }, createIcon('copy'), ` ${t('listen.copyResponse')}`),
-      ),
-      engineHint,
-      createElement('h3', {}, t('request.title')),
-      renderHeadersBlock('Headers', displayed.exchange.request.headers),
-      bodies?.requestBody !== undefined && createElement('pre', { class: 'code' }, formatBodyForDisplay(bodies.requestBody)),
-      createElement('h3', {}, t('request.response')),
-      displayed.exchange.response && renderHeadersBlock('Headers', displayed.exchange.response.headers),
-      response?.bodyTruncated && createElement('div', { class: 'status-warn small' },
-        t('listen.truncated')),
-      responseBodyView,
     ),
+    createElement('div', { class: 'listen-actions' },
+      createElement('button', {
+        class: 'listen-action-button listen-action-button-primary', title: t('listen.createRuleFromRequestTitle'),
+        onclick: () => createRule('modify'), disabled: !response,
+      }, t('listen.createRuleFromRequest')),
+      createElement('button', {
+        class: 'listen-action-button', title: t('listen.createMockFromRequestTitle'),
+        onclick: () => createRule('mock'), disabled: !response,
+      }, createIcon('file-json', { tone: 'outgoing' }), ` ${t('listen.createMockFromRequest')}`),
+      createElement('button', {
+        class: 'listen-action-button',
+        onclick: async () => {
+          const curlRequest = convertExchangeToCurlRequest(exchange, bodies);
+          const isMaskEnabled = isSensitiveDataMaskEnabled();
+          await navigator.clipboard.writeText(buildCurlCommand(isMaskEnabled ? maskCurlRequest(curlRequest) : curlRequest));
+          showToast(t('request.curlCopied') + (isMaskEnabled ? getMaskedToastSuffix() : ''));
+        },
+      }, createIcon('copy'), ` ${t('listen.copyCurl')}`),
+      bodies?.responseBody !== undefined && createElement('button', {
+        class: 'listen-action-button',
+        onclick: async () => {
+          const isMaskEnabled = isSensitiveDataMaskEnabled();
+          await navigator.clipboard.writeText(isMaskEnabled ? maskSensitiveText(bodies.responseBody!) : bodies.responseBody!);
+          showToast(t('listen.responseCopied') + (isMaskEnabled ? getMaskedToastSuffix() : ''));
+        },
+      }, createIcon('copy'), ` ${t('listen.copyResponse')}`),
+    ),
+    engineHint,
   );
+
+  // A captura guarda só a resposta final: com regra aplicada, o body já é o alterado.
+  const responseCard = createElement('section', { class: 'listen-card' },
+    createElement('div', { class: 'listen-card-title-row' },
+      createElement('h3', { class: 'listen-card-title' }, t('listen.responseBodyTitle')),
+      createElement('span', { class: 'listen-card-aside' }, formatSize(response?.size)),
+    ),
+    exchange.appliedRuleName && createElement('div', { class: 'listen-applied-note' },
+      t('listen.appliedRuleNote', { name: exchange.appliedRuleName })),
+    displayed.exchange.response && renderHeadersBlock(t('listen.responseHeaders'), displayed.exchange.response.headers),
+    response?.bodyTruncated && createElement('div', { class: 'status-warn small' }, t('listen.truncated')),
+    renderResponseBodyView(exchange, bodies),
+  );
+
+  const requestCard = createElement('section', { class: 'listen-card' },
+    createElement('div', { class: 'listen-card-title-row' },
+      createElement('h3', { class: 'listen-card-title' }, t('request.title')),
+      createElement('span', { class: 'listen-card-aside' }, exchange.resourceType),
+    ),
+    renderHeadersBlock(t('listen.requestHeaders'), displayed.exchange.request.headers),
+    bodies?.requestBody !== undefined && createElement('pre', { class: 'code listen-code' }, formatBodyForDisplay(bodies.requestBody)),
+  );
+
+  container.replaceChildren(summaryCard, responseCard, requestCard);
 }
 
 // ───────────────────────────── inicialização ─────────────────────────────
@@ -447,9 +562,10 @@ async function exportVisibleExchangesAsHar(): Promise<void> {
   showToast(t('listen.exportHarDone', { count: visible.length }) + (isMaskEnabled ? getMaskedToastSuffix() : ''));
 }
 
-/** Redesenha a escuta inteira no idioma atual. */
+/** Redesenha a escuta inteira no idioma atual (e com o estado atual da Máscara LGPD). */
 export function redrawListenView(): void {
   renderTypeFilterOptions();
+  renderExportHarButton();
   renderListenControls();
   renderExchangeList();
   void renderExchangeDetail();
@@ -461,11 +577,10 @@ export async function initListenView(viewOptions: ListenViewOptions): Promise<vo
 
   getElementById('listen-search').addEventListener('input', renderExchangeList);
   getElementById('listen-type-filter').addEventListener('change', renderExchangeList);
-  getElementById('listen-only-errors').addEventListener('change', renderExchangeList);
-  getElementById('listen-only-applied').addEventListener('change', renderExchangeList);
   getElementById('listen-status-filter').addEventListener('change', renderExchangeList);
   getElementById('listen-export-har').addEventListener('click', () => void exportVisibleExchangesAsHar());
   renderTypeFilterOptions();
+  renderExportHarButton();
 
   new BroadcastChannel(CAPTURE_CHANNEL_NAME).addEventListener('message', (event: MessageEvent<CaptureChannelMessage>) => {
     if (event.data.type === 'exchangeAdded') {
@@ -474,6 +589,7 @@ export async function initListenView(viewOptions: ListenViewOptions): Promise<vo
       scheduleExchangeListRender();
     } else if (event.data.type === 'exchangesCleared') {
       exchanges = [];
+      graphqlOperationNames.clear();
       options.onExchangeCountChanged(0);
       scheduleExchangeListRender();
     }
