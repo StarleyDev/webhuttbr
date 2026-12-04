@@ -6,6 +6,7 @@
  */
 import { mkdir, mkdtemp } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
+import http from 'node:http';
 import path from 'node:path';
 import puppeteer from 'puppeteer-core';
 
@@ -41,11 +42,20 @@ try {
   await popup.evaluate(() => { toggleGroupExpand('g-icons'); simulateRuleHit(); simulateRuleHit(); });
   await delay(200);
   await popup.screenshot({ path: path.join(outDir, 'mock-popup.png'), fullPage: true });
+  await popup.evaluate(() => setTabContext('restricted'));
+  await delay(200);
+  await popup.screenshot({ path: path.join(outDir, 'mock-popup-restricted.png'), fullPage: true });
 } finally {
   await mockBrowser.close();
 }
 
 // ── Extensão, com dados parecidos com os do mockup ──
+// Site http local: data: não aceita extensões e daria "página restrita" no popup.
+const siteServer = http.createServer((_req, res) => {
+  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+  res.end('<title>Desafios</title><h1>site</h1>');
+});
+await new Promise((resolve) => siteServer.listen(0, '127.0.0.1', resolve));
 const userDataDir = await mkdtemp(path.join(tmpdir(), 'webhutt-design-'));
 const browser = await puppeteer.launch({
   executablePath: browserPath, headless: true, userDataDir,
@@ -56,7 +66,7 @@ try {
   const worker = await swTarget.worker();
   const extensionId = new URL(swTarget.url()).host;
   const site = await browser.newPage();
-  await site.goto('data:text/html,<title>Desafios</title><h1>site</h1>');
+  await site.goto(`http://127.0.0.1:${siteServer.address().port}/desafios`);
   const tabId = await worker.evaluate(async () => (await chrome.tabs.query({})).find((t) => t.title === 'Desafios')?.id ?? -1);
   const now = Date.now();
   const makeRule = (partial) => ({
@@ -97,13 +107,31 @@ try {
     await delay(600);
     await panel.screenshot({ path: path.join(outDir, `ext-panel-${view}.png`) });
   }
-  await site.bringToFront();
+  // Feed "Aplicadas nesta aba": duas entradas do log da sessão na aba do site.
+  await worker.evaluate((entries) => chrome.storage.session.set({ 'webhutt.hitLog': entries }), [
+    { at: now - 4000, tabId, ruleId: mainRule.id, ruleName: mainRule.name, engine: 'page', method: 'GET',
+      url: 'https://api.dev.exemplo.com.br/auth/hotsite/v1/desafios/lista', status: 200 },
+    { at: now - 1000, tabId, ruleId: rules[1].id, ruleName: rules[1].name, engine: 'page', method: 'POST',
+      url: 'https://api.dev.exemplo.com.br/auth/hotsite/v1/resgate', status: 429 },
+  ]);
+  // Como no e2e: o popup aberto numa aba lê a aba ativa ao carregar; com o site na frente e o
+  // popup recarregado, a "aba atual" é o site (senão seria a própria aba do popup, página restrita).
   const popup = await browser.newPage();
   await popup.setViewport(POPUP_VIEWPORT);
   await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+  await site.bringToFront();
+  await popup.reload();
   await delay(800);
+  // De volta à frente (a "aba atual" já foi lida): em aba escondida as transições do CSS ficam paradas no meio.
+  await popup.bringToFront();
+  await delay(400);
   await popup.screenshot({ path: path.join(outDir, 'ext-popup.png'), fullPage: true });
+  // Recarregado com a própria aba na frente: "aba atual" = chrome-extension://, página restrita.
+  await popup.reload();
+  await delay(800);
+  await popup.screenshot({ path: path.join(outDir, 'ext-popup-restricted.png'), fullPage: true });
 } finally {
   await browser.close();
+  siteServer.close();
 }
 console.log(`Prints em ${outDir}`);

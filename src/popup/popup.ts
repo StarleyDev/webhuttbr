@@ -1,9 +1,9 @@
-import { createElement, formatTime, getElementById, truncateText } from '../shared/dom';
+import { createElement, getElementById, truncateText } from '../shared/dom';
 import { applySavedPaletteAndWatchChanges } from '../shared/appearance';
 import { createMadeByCredit, redrawMadeByCredit } from '../shared/brand';
 import { CAPTURE_CHANNEL_NAME, getCapturedExchanges, type CaptureChannelMessage } from '../shared/capture-db';
 import { createIcon, insertIconsFromDataAttributes } from '../shared/icons';
-import { loadSavedLanguage, t, translateStaticElements, watchLanguageChanges } from '../shared/i18n';
+import { getCurrentLanguage, loadSavedLanguage, t, translateStaticElements, watchLanguageChanges } from '../shared/i18n';
 import { isRuleApplicableToTab } from '../shared/match';
 import { applyGroupStateToRules } from '../shared/page-rules';
 import {
@@ -97,7 +97,7 @@ async function switchToNextEnvironment(): Promise<void> {
 async function renderPrivacyToggle(): Promise<void> {
   isMaskingSensitiveData = (await getPrivacySettings()).maskSensitiveData;
   const button = getElementById<HTMLButtonElement>('privacy-toggle');
-  button.replaceChildren(createIcon(isMaskingSensitiveData ? 'shield-check' : 'shield', { size: 14 }));
+  button.replaceChildren(createIcon(isMaskingSensitiveData ? 'lock' : 'shield', { size: 13 }));
   button.classList.toggle('is-on', isMaskingSensitiveData);
   button.setAttribute('aria-pressed', String(isMaskingSensitiveData));
   button.title = isMaskingSensitiveData ? t('popup.privacyOnTitle') : t('popup.privacyOffTitle');
@@ -165,17 +165,21 @@ function renderTabSummary(): void {
   const title = currentTab?.title || currentTab?.url || t('popup.tabWithoutAccess');
   getElementById('tab-title').textContent = getMaskedText(title);
   getElementById('tab-title').title = getMaskedText(title);
+  // Página restrita (chrome://, Web Store): no lugar da URL, o aviso; sem #id nem "Recarregar sem cache".
+  const isAllowed = isCurrentTabAllowed();
   const url = currentTab?.url ?? '';
-  getElementById('tab-url').textContent = getMaskedText(url);
-  getElementById('tab-url').title = getMaskedText(url);
+  const urlLine = getElementById('tab-url');
+  urlLine.textContent = isAllowed ? getMaskedText(url) : t('popup.pageNotAllowed');
+  urlLine.title = isAllowed ? getMaskedText(url) : url;
+  urlLine.classList.toggle('mono', isAllowed);
+  urlLine.classList.toggle('is-restricted', !isAllowed);
   const tabIdPill = getElementById('tab-id');
   tabIdPill.textContent = currentTab?.id !== undefined ? `#${currentTab.id}` : '';
-  tabIdPill.classList.toggle('hidden', currentTab?.id === undefined);
+  tabIdPill.classList.toggle('hidden', currentTab?.id === undefined || !isAllowed);
 
-  const isAllowed = isCurrentTabAllowed();
   getElementById<HTMLButtonElement>('listen-toggle').disabled = !isAllowed;
   getElementById<HTMLButtonElement>('new-tab-rule').disabled = !isAllowed;
-  getElementById<HTMLButtonElement>('reload-without-cache').disabled = currentTab?.id === undefined;
+  getElementById('reload-without-cache').classList.toggle('hidden', !isAllowed);
 }
 
 /** Texto do último erro do CDP no idioma atual (o service worker grava só os dados). */
@@ -213,10 +217,10 @@ async function renderCdpStatus(): Promise<void> {
   const isAttached = currentTab?.id !== undefined && status.attachedTabIds.includes(currentTab.id);
   container.append(
     createElement('span', { class: `engine-dot${isAttached ? ' is-cdp' : ''}` }),
-    createElement('span', { class: 'grow' }, isAttached ? t('popup.cdpActive') : t('popup.pageEngineOnly')),
+    createElement('span', { class: 'grow engine-label' }, isAttached ? t('popup.cdpActive') : t('popup.pageEngineOnly')),
     isAttached
-      ? createElement('span', { class: 'popup-pill is-cdp', title: t('popup.engineCdpTitle') }, t('popup.engineCdp'))
-      : createElement('span', { class: 'popup-pill', title: t('popup.engineDiscreetTitle') }, t('popup.engineDiscreet')),
+      ? createElement('span', { class: 'popup-engine-pill mono is-cdp', title: t('popup.engineCdpTitle') }, t('popup.engineCdp'))
+      : createElement('span', { class: 'popup-engine-pill mono', title: t('popup.engineDiscreetTitle') }, t('popup.engineDiscreet')),
   );
 }
 
@@ -224,10 +228,8 @@ async function renderCdpStatus(): Promise<void> {
 async function renderPageEngineStatus(): Promise<void> {
   const container = getElementById('page-engine-status');
   container.replaceChildren();
-  if (!isCurrentTabAllowed() || currentTab?.id === undefined) {
-    container.append(createElement('span', { class: 'muted' }, t('popup.pageNotAllowed')));
-    return;
-  }
+  // Página restrita: o aviso já está na linha da URL (renderTabSummary).
+  if (!isCurrentTabAllowed() || currentTab?.id === undefined) return;
   try {
     const message: RuntimeMessage = { type: 'pingContentScript' };
     const reply = (await chrome.tabs.sendMessage(currentTab.id, message)) as { alive?: boolean } | undefined;
@@ -274,13 +276,17 @@ function renderListenControls(): void {
   );
   button.classList.toggle('is-recording', state.active);
   button.classList.toggle('btn-primary', !state.active);
-  status.className = `small listen-status ${state.active && isListeningOnCurrentTab(state) ? 'status-error' : 'muted'}`;
+  status.className = `listen-status${state.active && isListeningOnCurrentTab(state) ? ' is-capturing mono' : ''}`;
   status.textContent = !state.active
     ? t('popup.listenHint')
     : isListeningOnCurrentTab(state)
       ? t('popup.capturedCount', { count: capturedSessionCount })
       : t('popup.recordingOtherTab', { tabId: state.scope.type === 'tab' ? state.scope.tabId : '' });
-  getElementById('open-listen').textContent = t('popup.viewRecordingsCount', { count: capturedTotalCount });
+  getElementById('open-listen').replaceChildren(
+    createIcon('scroll-text', { size: 12 }),
+    createElement('span', { class: 'popup-recordings-text' }, t('popup.viewRecordings')),
+    createElement('span', { class: 'popup-recordings-count mono' }, `(${capturedTotalCount})`),
+  );
 }
 
 /** Lê a escuta e reconta as gravações (total e desta escuta). */
@@ -327,15 +333,28 @@ async function switchListening(): Promise<void> {
 
 // ───────────── Regras desta aba ─────────────
 
-function createRuleHeadlineBadge(rule: Rule): HTMLElement {
+/** Texto do selo da regra: "+2500ms", "mock", "json", "falha", "altera" (o CSS põe em caixa alta). */
+function getRuleBadgeText(rule: Rule): string {
   const badge = getRuleHeadlineBadge(rule);
   switch (badge.kind) {
-    case 'delay': return createElement('span', { class: 'badge badge-delay' }, `+${badge.delayMs}ms`);
-    case 'fail': return createElement('span', { class: 'badge badge-fail' }, t('badge.fail'));
-    case 'mock': return createElement('span', { class: 'badge badge-mock' }, 'mock');
-    case 'json': return createElement('span', { class: 'badge badge-request' }, 'json');
-    case 'modify': return createElement('span', { class: 'badge' }, t('popup.badgeModify'));
+    case 'delay': return `+${badge.delayMs}ms`;
+    case 'fail': return t('badge.fail');
+    case 'mock': return 'mock';
+    case 'json': return 'json';
+    case 'modify': return t('popup.badgeModify');
   }
+}
+
+function createRuleHeadlineBadge(rule: Rule): HTMLElement {
+  const kind = getRuleHeadlineBadge(rule).kind;
+  return createElement('span', { class: `popup-rule-badge mono badge-${kind}` }, getRuleBadgeText(rule));
+}
+
+/** Rótulo da linha da regra: o nome sem o método repetido no começo ("GET /x" → "/x"); sem nome, o caminho da URL. */
+function getRuleLineLabel(rule: Rule, methodLabel: string): string {
+  const name = rule.name.trim();
+  if (!name) return rule.match.url ? getShortUrlPath(rule.match.url) : t('popup.noUrl');
+  return name.toUpperCase().startsWith(`${methodLabel} `) ? name.slice(methodLabel.length + 1).trim() : name;
 }
 
 function createRuleItem(rule: Rule, isGroupDisabled: boolean): HTMLElement {
@@ -347,12 +366,9 @@ function createRuleItem(rule: Rule, isGroupDisabled: boolean): HTMLElement {
       onchange: (e: Event) => void saveRuleEnabled(rule.id, (e.target as HTMLInputElement).checked),
     }),
     createElement('div', { class: 'grow rule-item-body', title: `${rule.name}\n${rule.match.url}`, onclick: () => void openPanel({ rule: rule.id }) },
-      createElement('div', { class: 'rule-item-line' },
-        createElement('span', { class: `rule-method mono ${methodClass}` }, methodLabel),
-        createElement('span', { class: 'rule-path mono' }, rule.match.url ? getShortUrlPath(rule.match.url) : t('popup.noUrl')),
-      ),
-      createElement('div', { class: 'rule-name' }, truncateText(rule.name, 44),
-        isGroupDisabled ? createElement('span', { class: 'status-warn' }, ` · ${t('popup.groupDisabled')}`) : null),
+      createElement('span', { class: `rule-method mono ${methodClass}` }, methodLabel),
+      createElement('span', { class: 'rule-name mono' }, getRuleLineLabel(rule, methodLabel)),
+      isGroupDisabled ? createElement('span', { class: 'rule-group-off' }, t('popup.groupDisabled')) : null,
     ),
     createRuleHeadlineBadge(rule),
   );
@@ -364,23 +380,29 @@ function isGroupExpanded(groupId: string, tabRuleCount: number): boolean {
 
 function createGroupCard(group: RuleGroup, groupRuleCount: number, tabRules: Rule[]): HTMLElement {
   const isExpanded = isGroupExpanded(group.id, tabRules.length);
+  const switchGroupExpanded = () => {
+    groupExpandedById.set(group.id, !isExpanded);
+    void renderRulesByGroup();
+  };
   const card = createElement('div', { class: `group-card${isExpanded ? ' is-expanded' : ''}${group.enabled ? '' : ' is-off'}` },
     createElement('div', { class: 'group-item' },
-      createElement('label', { class: 'switch', title: t('popup.groupToggleTitle') },
+      createElement('label', { class: 'switch popup-group-switch', title: t('popup.groupToggleTitle') },
         createElement('input', {
           type: 'checkbox', checked: group.enabled,
           onchange: (e: Event) => void saveGroupEnabled(group.id, (e.target as HTMLInputElement).checked),
         }),
         createElement('span'),
       ),
-      createElement('span', { class: 'group-name grow' }, createIcon('folder', { tone: 'ref' }), truncateText(group.name, 30)),
       createElement('button', {
-        type: 'button', class: 'group-expand', title: t('popup.groupExpandTitle'), 'aria-expanded': String(isExpanded),
-        onclick: () => {
-          groupExpandedById.set(group.id, !isExpanded);
-          void renderRulesByGroup();
-        },
-      }, t('popup.groupRuleCount', { count: groupRuleCount }), createIcon(isExpanded ? 'chevron-up' : 'chevron-down', { size: 12 })),
+        type: 'button', class: 'group-name', title: t('popup.groupExpandTitle'), 'aria-expanded': String(isExpanded), onclick: switchGroupExpanded,
+      },
+      createIcon('folder', { size: 14, tone: 'ref' }),
+      createElement('span', { class: 'group-name-text' }, truncateText(group.name, 30)),
+      createIcon(isExpanded ? 'chevron-down' : 'chevron-right', { size: 11 })),
+      createElement('span', { class: 'grow' }),
+      createElement('button', {
+        type: 'button', class: 'group-expand', title: t('popup.groupExpandTitle'), onclick: switchGroupExpanded,
+      }, t('popup.groupRuleCount', { count: groupRuleCount })),
     ),
   );
   if (isExpanded) {
@@ -429,15 +451,22 @@ async function renderRulesByGroup(): Promise<void> {
 
 // ───────────── Aplicadas nesta aba (feed ao vivo) ─────────────
 
-function getStatusClass(status: number): string {
-  if (status === 0 || status >= 500) return 'status-error';
-  if (status >= 400) return 'status-warn';
-  return 'status-ok';
+/** Pílula da entrada: status + selo da regra ("200 JSON", "429 MOCK"); "×" = falha de rede. */
+function getHitStatusLabel(status: number, rule: Rule | undefined): string {
+  const statusText = status ? String(status) : '×';
+  return rule ? `${statusText} ${getRuleBadgeText(rule)}` : statusText;
+}
+
+/** Hora da entrada em 24 h ("17:18:18") nos dois idiomas: cabe na linha sem cortar o caminho. */
+function formatHitClock(timestamp: number): string {
+  return new Date(timestamp).toLocaleTimeString(getCurrentLanguage(), { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
 }
 
 async function renderHits(): Promise<void> {
   const container = getElementById('hits-list');
-  const hits = currentTab?.id === undefined ? [] : getRecentTabHits(await getHitLog(), currentTab.id, 6);
+  const [hitLog, rules] = await Promise.all([getHitLog(), getRules()]);
+  const hits = currentTab?.id === undefined ? [] : getRecentTabHits(hitLog, currentTab.id, 6);
+  const ruleById = new Map(rules.map((rule) => [rule.id, rule]));
   container.replaceChildren();
   if (hits.length === 0) {
     container.append(createElement('div', { class: 'muted small popup-empty' }, t('popup.noHits')));
@@ -449,8 +478,8 @@ async function renderHits(): Promise<void> {
       createElement('div', { class: 'hit', title: `${hit.ruleName}\n${hit.method} ${url}` },
         createElement('span', { class: `hit-method mono method-${hit.method.toLowerCase()}` }, hit.method),
         createElement('span', { class: 'hit-url grow mono' }, getShortUrlPath(url)),
-        createElement('span', { class: `hit-status mono ${getStatusClass(hit.status)}` }, hit.status ? String(hit.status) : '×'),
-        createElement('span', { class: 'hit-time muted' }, formatTime(hit.at)),
+        createElement('span', { class: `hit-status mono${hit.status === 0 ? ' is-failed' : ''}` }, getHitStatusLabel(hit.status, ruleById.get(hit.ruleId))),
+        createElement('span', { class: 'hit-time mono' }, formatHitClock(hit.at)),
       ),
     );
   }
@@ -495,6 +524,7 @@ function watchStorageChanges(): void {
     const has = (key: string) => key in changes;
     if (has(STORAGE_KEYS.rules) || has(STORAGE_KEYS.groups)) {
       void renderRulesByGroup();
+      void renderHits();
       void renderHazardBanner();
     }
     if (has(STORAGE_KEYS.settings)) {
