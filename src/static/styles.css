@@ -3,6 +3,31 @@
  * usa var(...). A escolha fica em <html data-palette="..."> (src/shared/appearance.ts).
  * Sem data-palette vale a padrão (Capivara, o laranja do mascote), que também é a dos HTML antes do script rodar.
  */
+/*
+ * Fontes locais (Inter e JetBrains Mono, licença OFL em fonts/): vêm junto com a extensão, sem
+ * chamar o Google Fonts (que veria cada abertura do painel).
+ */
+@font-face {
+  font-family: 'Inter'; font-style: normal; font-display: swap; font-weight: 100 900;
+  src: url('fonts/inter-latin-ext-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Inter'; font-style: normal; font-display: swap; font-weight: 100 900;
+  src: url('fonts/inter-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+@font-face {
+  font-family: 'JetBrains Mono'; font-style: normal; font-display: swap; font-weight: 100 900;
+  src: url('fonts/jetbrains-mono-latin-ext-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+@font-face {
+  font-family: 'JetBrains Mono'; font-style: normal; font-display: swap; font-weight: 100 900;
+  src: url('fonts/jetbrains-mono-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+
 /* Capivara (padrão): o laranja do mascote sobre pedra escura (tons stone). */
 :root {
   --bg: #121110;
@@ -34,7 +59,8 @@
   --method-other: #a1a1aa;
   --badge-bg: #2f2a26;
   --radius: 8px;
-  --mono: ui-monospace, 'JetBrains Mono', 'Fira Code', Menlo, Consolas, monospace;
+  --mono: 'JetBrains Mono', ui-monospace, 'Fira Code', Menlo, Consolas, monospace;
+  --sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   color-scheme: dark;
 }
 
@@ -117,7 +143,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 13px/1.45 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font: 13px/1.45 var(--sans);
 }
 
 h1, h2, h3 { margin: 0; font-weight: 600; }
@@ -526,15 +552,6 @@ body.popup-page { width: 376px; }
 .popup-page .hit-time { font-size: 10px; }
 
 /* Gaveta "Regra rápida da aba" (abre pelo "+ Regra na aba"). */
-.quick-rule-drawer {
-  margin: 10px 12px 0; padding: 10px; border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
-  border-radius: var(--radius); background: var(--bg-elevated);
-}
-.quick-rule-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.quick-rule-grid .quick-rule-path { grid-column: 1 / -1; }
-.quick-rule-grid input, .quick-rule-grid select { padding: 5px 7px; font-size: 12px; }
-#quick-rule-error { margin-top: 6px; }
-.quick-rule-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; }
 
 .popup-footer { display: flex; gap: 6px; padding: 12px 12px 8px; }
 /* Os três dividem a largura útil do popup: sem min-width 0, o último passava da borda. */

@@ -55,3 +55,11 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 --------------------------------------------------------------------------
+
+Fontes Inter e JetBrains Mono (src/static/fonts/)
+--------------------------------------------------------------------------
+Inter: Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter).
+JetBrains Mono: Copyright 2020 The JetBrains Mono Project Authors
+(https://github.com/JetBrains/JetBrainsMono).
+Ambas sob a SIL Open Font License 1.1; o texto completo está em
+src/static/fonts/LICENSE-Inter.txt e src/static/fonts/LICENSE-JetBrainsMono.txt.
