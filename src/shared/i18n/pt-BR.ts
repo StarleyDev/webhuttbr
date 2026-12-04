@@ -636,6 +636,11 @@ export const ptBR = {
   'settings.privacyOff': 'Desligada',
   'environment.variableNamePlaceholder': 'nome',
   'environment.variableValuePlaceholder': 'valor',
+  'editor.priority': 'Prioridade #{position}',
+  'editor.compare': 'Comparar',
+  'editor.compareTitle': 'Ver a resposta real antes × depois da regra (envia a requisição de teste se ainda não enviou)',
+  'requestChanges.editHint': 'Editar headers/query',
+  'sequence.editHint': 'Configurar chamadas',
 } as const;
 
 export type TranslationKey = keyof typeof ptBR;

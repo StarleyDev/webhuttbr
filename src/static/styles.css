@@ -361,6 +361,219 @@ details.json-picker[open] > summary::before { transform: rotate(90deg); }
 }
 .json-pick:hover { background: var(--bg-hover); color: var(--accent-text); }
 
+/* ───── Design: editor ───── */
+/*
+ * Editor de regras no visual do mockup (cartões rounded-xl, títulos 11px, campos 12px).
+ * Tudo com escopo `.editor`: as primitivas globais (.btn, .switch, .segmented, .card…) ficam como são.
+ * Os seletores levam `.editor` para vencer o <style> do panel.html, que vem depois deste arquivo.
+ */
+:root {
+  /* Tons do mockup derivados da paleta: valem para todas as paletas. */
+  --editor-field-border: color-mix(in srgb, var(--border) 88%, var(--text) 6%);
+  --editor-text-soft: color-mix(in srgb, var(--text) 78%, var(--text-muted));
+  --editor-text-subtle: color-mix(in srgb, var(--text-muted) 65%, var(--bg-elevated));
+  --editor-segment-bg: color-mix(in srgb, var(--bg-sunken) 85%, #000);
+  --editor-accent-shadow: color-mix(in srgb, var(--accent) 20%, transparent);
+}
+#editor-container { padding: 16px; }
+#editor-container > .editor { gap: 16px; font-size: 12px; line-height: 1.4; }
+.editor h3 { font-size: 11px; font-weight: 700; letter-spacing: .05em; color: var(--text-muted); line-height: 16px; }
+.editor .card { border-radius: 12px; padding: 16px; gap: 14px; }
+.editor .help { color: var(--editor-text-subtle); font-size: 11px; }
+.editor .editor-label, .editor label.field { font-size: 11px; color: var(--text-muted); gap: 4px; }
+.editor .editor-subsection { gap: 6px; }
+.editor .editor-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.editor .editor-priority { font-size: 11px; color: var(--editor-text-subtle); }
+
+/* Campos */
+.editor input[type='text'], .editor input[type='number'], .editor select, .editor textarea {
+  background: var(--bg-input); border: 1px solid var(--editor-field-border); border-radius: 8px;
+  padding: 6px 12px; font-size: 12px; line-height: 16px; color: var(--text);
+}
+.editor select { padding-left: 10px; padding-right: 8px; }
+.editor input:focus, .editor select:focus, .editor textarea:focus { outline: none; border-color: var(--accent); }
+.editor textarea { background: var(--editor-segment-bg); padding: 10px; line-height: 1.5; }
+.editor .grid-2 { gap: 12px; }
+.editor input.mono, .editor .pm-kv input, .editor .list-row input[type='text'] { font-family: var(--mono); }
+
+/* Barra do título: nome sem caixa (laranja no foco) + liga/desliga. */
+.editor .editor-title-bar {
+  display: flex; align-items: center; gap: 12px; padding: 10px 16px;
+  background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 12px;
+}
+.editor input.editor-title-input {
+  flex: 1; min-width: 0; background: transparent; border: 0; padding: 0; border-radius: 0;
+  font-size: 16px; line-height: 24px; font-weight: 600; color: var(--text);
+}
+.editor input.editor-title-input:focus { outline: none; color: var(--link); }
+.editor .editor-title-switch { gap: 10px; font-size: 12px; font-weight: 500; color: var(--editor-text-soft); flex-shrink: 0; }
+.editor .editor-title-switch .switch { width: 36px; height: 20px; }
+.editor .editor-title-switch .switch span::before { width: 16px; height: 16px; box-shadow: 0 1px 2px rgb(0 0 0 / 30%); }
+
+/* Requisição (7/12) | coluna da direita (5/12) */
+@container rule-editor (min-width: 880px) {
+  .editor .editor-split { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 16px; }
+}
+.editor .editor-split, .editor .editor-column { gap: 16px; }
+
+/* Botões do editor */
+.editor .btn {
+  border-radius: 8px; padding: 7px 14px; font-size: 12px; line-height: 16px; font-weight: 500;
+  border-color: var(--editor-field-border); gap: 6px;
+}
+.editor .btn:hover:not(:disabled) { background: var(--bg-hover); }
+.editor .btn-primary { font-weight: 600; border-color: var(--accent); box-shadow: 0 1px 2px 0 var(--editor-accent-shadow); }
+.editor .btn-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+.editor .btn-icon { padding: 7px 8px; }
+.editor .btn svg.icon { width: 14px; height: 14px; }
+
+/* Barra método + URL + Enviar + Importar cURL + copiar: peças separadas, como no mockup. */
+.editor .pm-bar { gap: 8px; border: 0; background: none; overflow: visible; align-items: center; }
+.editor .pm-bar:focus-within { border-color: transparent; }
+.editor .pm-bar select.pm-method {
+  width: auto; min-width: 92px; padding: 8px 10px 8px 12px; border: 1px solid var(--editor-field-border); border-radius: 8px;
+  background: var(--bg-input); font-family: var(--sans); font-size: 12px; font-weight: 700;
+}
+.editor .pm-bar input.pm-url {
+  border: 1px solid var(--editor-field-border); border-radius: 8px; background: var(--bg-input);
+  padding: 8px 12px; font-size: 12px; min-width: 120px;
+}
+.editor .pm-bar select.pm-method:focus, .editor .pm-bar input.pm-url:focus { border-color: var(--accent); }
+.editor .pm-bar .btn { border: 1px solid var(--editor-field-border); border-radius: 8px; padding: 8px 12px; flex-shrink: 0; }
+.editor .pm-bar .btn-primary.pm-send { border-color: var(--accent); padding: 8px 14px; }
+.editor .pm-bar .btn:not(.pm-send) svg.icon[data-tone] { color: var(--link); }
+.editor .pm-bar .btn-icon { padding: 8px; }
+@container editor-column (min-width: 440px) {
+  .editor .pm-bar .pm-bar-label { display: inline; }
+}
+
+/* "Interceptar quando a URL …": linha simples, sem caixa. */
+.editor .pm-intercept { flex-wrap: wrap; gap: 8px; padding: 0; background: none; border: 0; border-radius: 0; font-size: 12px; }
+.editor .pm-intercept-label { font-size: 12px; color: var(--text-muted); }
+.editor .pm-intercept select { width: auto; padding: 6px 10px; }
+.editor .pm-intercept input.mono { flex: 1 1 180px; min-width: 180px; padding: 6px 10px; }
+.editor .pm-intercept-link { display: inline-flex; align-items: center; gap: 4px; color: var(--editor-text-subtle); }
+.editor .pm-intercept-link svg.icon { width: 12px; height: 12px; color: currentColor; }
+
+/* "Mais condições…": link pequeno com ▸; aberto vira caixa afundada. */
+.editor details.pm-conditions { padding: 0; }
+.editor details.pm-conditions > summary { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-muted); transition: color .12s; }
+.editor details.pm-conditions > summary::before { margin-right: 0; font-size: 11px; color: inherit; }
+.editor details.pm-conditions > summary:hover { color: var(--link); }
+.editor .pm-conditions-box {
+  margin-top: 10px; padding: 12px; gap: 10px; border-radius: 8px;
+  background: var(--bg-sunken); border: 1px solid var(--border);
+}
+.editor .pm-conditions-box .grid-3 { gap: 10px; }
+
+/* Abas Params / Headers / Body / Testar padrão: sublinhado laranja. */
+.editor .pm-tabs { gap: 16px; border-bottom: 1px solid var(--border); }
+.editor .pm-tabs button { padding: 0 0 8px; font-size: 12px; line-height: 16px; border-bottom-width: 2px; color: var(--text-muted); }
+.editor .pm-tabs button:hover { color: var(--text); }
+.editor .pm-tabs button.active { color: var(--link); font-weight: 500; border-bottom-color: var(--accent); }
+
+/* Tabela chave/valor e listas nome/valor */
+.editor table.pm-kv { table-layout: fixed; border-collapse: separate; border-spacing: 0 8px; margin: -8px 0 -8px; }
+.editor table.pm-kv th { font-size: 11px; font-weight: 400; color: var(--text-muted); padding: 0 4px 0; }
+.editor table.pm-kv th.pm-kv-name { width: 44%; }
+.editor table.pm-kv td { padding: 0 8px 0 0; }
+.editor table.pm-kv .pm-kv-remove-cell { width: 40px; padding-right: 0; }
+.editor table.pm-kv td input { border-radius: 8px; }
+.editor .list-row { gap: 8px; margin-bottom: 8px; align-items: center; }
+.editor .btn.kv-remove-button {
+  width: 32px; height: 32px; padding: 0; border-color: var(--editor-field-border); color: var(--text-muted);
+}
+.editor .btn.kv-remove-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 20%, transparent); color: var(--danger); border-color: var(--editor-field-border);
+}
+.editor .btn.kv-add-button { align-self: flex-start; padding: 6px 12px; color: var(--ok); }
+.editor .kv-scroll + .btn.kv-add-button { margin-top: 8px; }
+.editor .btn.kv-add-button svg.icon { width: 13px; height: 13px; }
+
+/* Resposta do Enviar / dica */
+.editor .pm-response { border-top: 0; padding-top: 0; margin-top: 0; }
+.editor .pm-response-empty { padding: 4px 0 0; font-size: 11px; color: var(--editor-text-subtle); }
+.editor .pm-send-hint { color: var(--link); font-weight: 500; }
+
+/* Botões de escolha (Modo, Body, Motor): trilho escuro, ativo laranja sólido. */
+.editor .segmented {
+  display: inline-flex; flex-wrap: wrap; padding: 4px; gap: 0; overflow: visible;
+  background: var(--editor-segment-bg); border: 1px solid var(--border); border-radius: 8px;
+}
+.editor .segmented button {
+  background: transparent; border: 0; border-radius: 6px; padding: 4px 10px;
+  font-size: 12px; line-height: 16px; font-weight: 500; color: var(--text-muted);
+}
+.editor .segmented button + button { border-left: 0; }
+.editor .segmented button:hover { color: var(--text); }
+.editor .segmented button.active { background: var(--accent); color: var(--accent-contrast); box-shadow: 0 1px 2px rgb(0 0 0 / 25%); }
+.editor .segmented.segmented-fill { display: grid; align-items: stretch; }
+.editor .segmented.segmented-fill button { padding: 6px 8px; white-space: normal; text-align: center; }
+.editor .editor-mode { gap: 6px; }
+
+/* Body: chips das variáveis abaixo do textarea, como no mockup. */
+.editor .template-chips-area { order: 1; }
+.editor .body-format-row { order: 2; }
+.editor .template-chips { gap: 6px; }
+.editor .template-chips > .muted { font-size: 10px; color: var(--editor-text-subtle); }
+.editor .template-chip {
+  font-size: 10px; line-height: 14px; padding: 2px 6px; border-radius: 4px;
+  background: var(--bg-input); border: 1px solid var(--editor-field-border); color: var(--accent-text);
+}
+.editor .template-chip:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); border-color: var(--editor-field-border); }
+.editor .badge.json-live-badge { font-family: var(--mono); font-size: 10px; font-weight: 500; padding: 2px 6px; border-radius: 4px; border: 1px solid transparent; }
+.editor .badge.json-live-valid { background: color-mix(in srgb, var(--ok) 15%, transparent); border-color: color-mix(in srgb, var(--ok) 30%, transparent); }
+.editor .badge.json-live-invalid { background: color-mix(in srgb, var(--danger) 15%, transparent); border-color: color-mix(in srgb, var(--danger) 30%, transparent); }
+
+/* "Usar variáveis {{…}}" */
+.editor .templates-toggle { gap: 8px; font-size: 12px; color: var(--editor-text-soft); padding-top: 4px; align-items: flex-start; }
+.editor .templates-toggle input { accent-color: var(--accent); width: 14px; height: 14px; margin: 1px 0 0; flex-shrink: 0; }
+.editor .template-code { font-family: var(--mono); color: var(--link); }
+
+/* Cartões recolhíveis: Alterar a requisição / Respostas em sequência */
+.editor details.card.request-changes, .editor details.card.sequence { padding: 14px; }
+.editor .request-changes-summary { gap: 8px; }
+.editor .request-changes-summary::before { margin-right: 0; font-size: 12px; color: var(--text-muted); }
+.editor .request-changes-summary h3 { color: var(--editor-text-soft); }
+.editor .request-changes-summary > .muted { font-size: 11px; color: var(--editor-text-subtle); }
+.editor .editor-summary-link { margin-left: auto; font-size: 11px; color: var(--link); white-space: nowrap; }
+.editor summary:hover .editor-summary-link { text-decoration: underline; }
+.editor .editor-collapsible-body { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.editor .sequence-step { border-radius: 8px; }
+
+/* Onde e como: 3 colunas, rótulos 12px. */
+.editor .grid-3.editor-where-grid { gap: 16px; }
+.editor .editor-where-grid label.field { font-size: 12px; color: var(--editor-text-soft); }
+.editor .editor-where-grid select { padding: 8px 12px; }
+.editor .editor-where-grid .segmented-fill { width: 100%; }
+
+/* Rodapé de ações */
+.editor .sticky-actions.editor-actions {
+  align-items: center; gap: 10px; padding: 4px 0 16px; border-top: 0; flex-wrap: wrap;
+}
+.editor .editor-actions .btn-primary {
+  padding: 8px 16px;
+  box-shadow: 0 4px 6px -1px var(--editor-accent-shadow), 0 2px 4px -2px var(--editor-accent-shadow);
+}
+.editor .editor-actions .btn { padding-top: 8px; padding-bottom: 8px; }
+.editor .editor-actions .btn:not(.btn-primary) svg.icon { color: var(--text-muted); }
+.editor .editor-compare-button { color: var(--accent-text); }
+.editor .editor-actions .editor-compare-button svg.icon { color: currentColor; }
+.editor .editor-actions .btn-danger {
+  color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+}
+.editor .editor-actions .btn-danger svg.icon { color: currentColor; }
+.editor .editor-actions .btn-danger:hover { background: color-mix(in srgb, var(--danger) 20%, transparent); border-color: color-mix(in srgb, var(--danger) 30%, transparent); }
+
+/* Link "Comparar" no título da resposta */
+.editor .editor-link-button {
+  display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; cursor: pointer;
+  font: 500 11px/16px var(--sans); color: var(--link);
+}
+.editor .editor-link-button:hover { color: var(--accent-text); }
+.editor .editor-link-button svg.icon { width: 14px; height: 14px; }
+
 /* ───────────── Log: antes × depois ───────────── */
 table.log tr.has-change { cursor: pointer; }
 table.log tr.has-change:hover td, table.log tr.selected td { background: var(--bg-selected); }

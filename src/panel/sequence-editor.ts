@@ -141,13 +141,14 @@ export function renderSequenceCard(draft: Rule, callbacks: SequenceEditorCallbac
       steps.length > 0
         ? createElement('span', { class: 'badge badge-mock' }, t('sequence.count', { count: steps.length + 1 }))
         : createElement('span', { class: 'muted small' }, t('sequence.none')),
+      createElement('span', { class: 'editor-summary-link' }, t('sequence.editHint')),
     ),
-    createElement('div', { class: 'stack', style: 'margin-top: 10px' },
+    createElement('div', { class: 'stack editor-collapsible-body' },
       createElement('div', { class: 'help' }, t('sequence.help')),
       ...steps.map((step, index) => renderStep(draft, step, index, callbacks)),
       createElement('div', { class: 'row wrap' },
-        createElement('button', { class: 'btn', onclick: addStep, disabled: steps.length >= SEQUENCE_STEPS_MAX },
-          createIcon('plus', { tone: 'outgoing' }), ` ${t('sequence.add', { position: steps.length + 2 })}`),
+        createElement('button', { class: 'btn kv-add-button', onclick: addStep, disabled: steps.length >= SEQUENCE_STEPS_MAX },
+          createIcon('plus'), ` ${t('sequence.add', { position: steps.length + 2 })}`),
         steps.length > 0
           ? createElement('label', { class: 'check small' },
               createElement('input', {

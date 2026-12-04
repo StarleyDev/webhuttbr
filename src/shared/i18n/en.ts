@@ -638,4 +638,9 @@ export const en: Record<TranslationKey, string> = {
   'settings.privacyOff': 'Off',
   'environment.variableNamePlaceholder': 'name',
   'environment.variableValuePlaceholder': 'value',
+  'editor.priority': 'Priority #{position}',
+  'editor.compare': 'Compare',
+  'editor.compareTitle': 'See the real response before × after the rule (sends the test request if it was not sent yet)',
+  'requestChanges.editHint': 'Edit headers/query',
+  'sequence.editHint': 'Set up calls',
 };
