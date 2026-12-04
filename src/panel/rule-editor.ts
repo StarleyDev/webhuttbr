@@ -310,6 +310,8 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
   const actions = createElement('div', { class: 'sticky-actions' },
     createElement('button', { class: 'btn btn-primary', title: t('editor.saveTitle'), onclick: options.onSave }, createIcon(options.isNew ? 'plus' : 'circle-check'), ` ${options.isNew ? t('editor.createRule') : t('editor.save')}`),
     !options.isNew && createElement('button', { class: 'btn', onclick: options.onDuplicate }, createIcon('copy'), ` ${t('editor.duplicate')}`),
+    // Preenchido pelo salvamento automático do painel (salvo às…, falta algo…).
+    createElement('span', { id: 'autosave-status', class: 'small muted autosave-status' }, options.isNew ? t('editor.autoSaveNewHint') : t('editor.autoSaveHint')),
     createElement('div', { class: 'grow' }),
     !options.isNew && createElement('button', { class: 'btn btn-danger', onclick: options.onDelete }, createIcon('trash', { tone: 'guard' }), ` ${t('editor.delete')}`),
   );

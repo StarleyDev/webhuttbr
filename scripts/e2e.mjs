@@ -730,6 +730,44 @@ try {
   })]);
   await delay(400);
 
+  // Salvamento automático: mudar o nome de uma regra salva sozinho, sem clicar em Salvar e sem tirar o foco.
+  const autoSaveRule = makeRule({ name: 'antes', match: { url: '/api/autosave', matchType: 'contains', methods: [] } });
+  await setRules([autoSaveRule]);
+  const autoSavePanel = await browser.newPage();
+  await autoSavePanel.setViewport({ width: 1400, height: 1000 });
+  await autoSavePanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${autoSaveRule.id}`);
+  await autoSavePanel.waitForSelector('.editor input[type="text"]');
+  const nameInput = await autoSavePanel.$('.editor input[type="text"]');
+  await nameInput.click({ clickCount: 3 });
+  await nameInput.type('depois');
+  await delay(1600);
+  const autoSaved = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'][0].name);
+  const autoSaveState = await autoSavePanel.evaluate(() => ({
+    status: document.getElementById('autosave-status')?.className ?? '',
+    focused: document.activeElement?.tagName,
+    value: document.activeElement?.value,
+  }));
+  check('editor: alteração salva sozinha, sem perder o foco', autoSaved === 'depois' && autoSaveState.focused === 'INPUT'
+    && autoSaveState.value === 'depois' && autoSaveState.status.includes('status-ok'), JSON.stringify({ autoSaved, autoSaveState }));
+  // Padrão da URL só salva ao sair do campo (padrão pela metade não pode interceptar).
+  const patternInput = await autoSavePanel.$('.pm-intercept input[type="text"]');
+  await patternInput.click({ clickCount: 3 });
+  await patternInput.type('/api/novo-padrao');
+  await delay(1600);
+  const patternWhileTyping = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'][0].match.url);
+  await autoSavePanel.click('h3');
+  await delay(1600);
+  const patternAfterBlur = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'][0].match.url);
+  check('editor: padrão da URL só salva ao sair do campo', patternWhileTyping === '/api/autosave' && patternAfterBlur === '/api/novo-padrao',
+    JSON.stringify({ patternWhileTyping, patternAfterBlur }));
+  await autoSavePanel.close();
+  await setRules([makeRule({
+    name: 'no grupo', groupId,
+    match: { url: '/api/data', matchType: 'contains', methods: [] },
+    response: { headers: [], body: { type: 'jsonPatch', operations: [{ op: 'set', path: 'price', value: '42' }] } },
+  })]);
+  await delay(400);
+
   // Popup: a regra aparece dentro do grupo, e o switch dela desliga só a regra.
   const groupPopup = await browser.newPage();
   await groupPopup.goto(`chrome-extension://${extensionId}/popup.html`);

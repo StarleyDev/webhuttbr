@@ -75,13 +75,86 @@ const editorContainer = () => getElementById('editor-container');
 const DRAFT_SAVE_DELAY_MS = 400;
 let draftSaveTimer: ReturnType<typeof setTimeout> | undefined;
 
-/** A regra em edição mudou: marca como alterada e guarda o rascunho (sobrevive a fechar o painel). */
+/** Espera entre a última alteração e o salvamento automático da regra. */
+const AUTO_SAVE_DELAY_MS = 900;
+let autoSaveTimer: ReturnType<typeof setTimeout> | undefined;
+/** Regra gravada pelo salvamento automático, para o storage.onChanged não redesenhar o editor (e tirar o foco). */
+let autoSavedRuleSignature: string | undefined;
+
+/** A regra em edição mudou: marca como alterada, guarda o rascunho e agenda o salvamento automático. */
 function markDraftDirty(): void {
   isDraftDirty = true;
   clearTimeout(draftSaveTimer);
   draftSaveTimer = setTimeout(() => {
     if (draft && isDraftDirty) void saveEditorDraft({ rule: cloneRule(draft), isNew: isDraftNew, savedAt: Date.now() });
   }, DRAFT_SAVE_DELAY_MS);
+  scheduleDraftAutoSave();
+}
+
+/** JSON com as chaves em ordem: o chrome.storage devolve os objetos com as chaves reordenadas. */
+function stringifyWithSortedKeys(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) => (item && typeof item === 'object' && !Array.isArray(item)
+    ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)))
+    : item));
+}
+
+/** Mesma regra, ignorando a hora de atualização (que o saveRule troca) e a ordem das chaves. */
+function getRuleSignature(rule: Rule): string {
+  return stringifyWithSortedKeys({ ...rule, updatedAt: 0 });
+}
+
+function setAutoSaveStatus(text: string, tone: 'ok' | 'warn' | 'muted'): void {
+  const status = document.getElementById('autosave-status');
+  if (!status) return;
+  status.textContent = text;
+  status.className = `small autosave-status ${tone === 'ok' ? 'status-ok' : tone === 'warn' ? 'status-warn' : 'muted'}`;
+}
+
+/**
+ * O foco está num campo em que salvar no meio da digitação seria perigoso: o padrão da URL (um
+ * padrão pela metade intercepta o que não devia) ou qualquer campo de uma regra nova (ela só
+ * vira regra quando o usuário termina o campo).
+ */
+function isAutoSaveWaitingForBlur(): boolean {
+  const focused = document.activeElement as HTMLElement | null;
+  if (!focused || !editorContainer().contains(focused) || !focused.matches('input, textarea')) return false;
+  return isDraftNew || !!focused.closest('.pm-intercept');
+}
+
+function scheduleDraftAutoSave(): void {
+  clearTimeout(autoSaveTimer);
+  autoSaveTimer = setTimeout(() => void saveDraftAutomatically(), AUTO_SAVE_DELAY_MS);
+}
+
+/** Salva a regra em edição sem toast, se ela estiver válida. Não troca o objeto `draft` (o editor segue ligado a ele). */
+async function saveDraftAutomatically(): Promise<void> {
+  if (!draft || !isDraftDirty) return;
+  if (isAutoSaveWaitingForBlur()) {
+    setAutoSaveStatus(t('editor.autoSaveOnBlur'), 'muted');
+    editorContainer().addEventListener('focusout', () => scheduleDraftAutoSave(), { once: true });
+    return;
+  }
+  const rule = trimEmptyEntries(draft);
+  const errors = getRuleValidationErrors(rule);
+  if (errors.length > 0) {
+    setAutoSaveStatus(t('editor.autoSaveBlocked', { error: errors[0] }), 'warn');
+    return;
+  }
+  const savedDraft = draft;
+  const wasNew = isDraftNew;
+  autoSavedRuleSignature = getRuleSignature(rule);
+  await saveRule(rule);
+  if (draft !== savedDraft) return; // abriu outra regra enquanto salvava
+  isDraftNew = false;
+  selectedRuleId = rule.id;
+  // Continuou digitando durante a gravação: o próximo salvamento automático leva o resto.
+  if (getRuleSignature(trimEmptyEntries(draft)) === autoSavedRuleSignature) markDraftClean();
+  if (wasNew) {
+    history.replaceState(null, '', `?rule=${rule.id}`);
+    renderEditor(); // regra nova virou regra salva: os botões mudam (Duplicar, Excluir)
+    renderRuleList();
+  }
+  setAutoSaveStatus(t('editor.autoSaved', { time: formatTime(Date.now()) }), 'ok');
 }
 
 /** Sem alterações pendentes (salvou, descartou ou abriu outra regra): esquece o rascunho guardado. */
@@ -103,7 +176,17 @@ async function getOpenTabs(): Promise<OpenTabOption[]> {
 }
 
 function confirmDiscardChanges(): boolean {
-  return !isDraftDirty || confirm(t('panel.confirmDiscard'));
+  if (!isDraftDirty || !draft) return true;
+  // Alteração válida ainda não salva (dentro da espera do salvamento automático): salva e segue.
+  const rule = trimEmptyEntries(draft);
+  if (getRuleValidationErrors(rule).length === 0) {
+    clearTimeout(autoSaveTimer);
+    autoSavedRuleSignature = getRuleSignature(rule);
+    void saveRule(rule);
+    markDraftClean();
+    return true;
+  }
+  return confirm(t('panel.confirmDiscard'));
 }
 
 /** Grupo da regra (vazio se não tem grupo ou se o grupo foi excluído). */
@@ -575,6 +658,7 @@ async function saveDraft(): Promise<void> {
     showToast(errors.join(' '), 'error');
     return;
   }
+  clearTimeout(autoSaveTimer);
   await saveRule(rule);
   draft = rule;
   selectedRuleId = rule.id;
@@ -859,13 +943,17 @@ async function renderGlobalToggle(): Promise<void> {
 
 async function refreshRulesFromStorage(): Promise<void> {
   [rules, groups] = await Promise.all([getRules(), getGroups()]);
-  // Regra aberta mudou por fora (popup, outra aba do painel) e não há edição pendente: recarrega.
-  if (draft && !isDraftNew && !isDraftDirty) {
-    const stored = rules.find((r) => r.id === draft!.id);
-    draft = stored ? cloneRule(stored) : undefined;
+  const stored = draft ? rules.find((r) => r.id === draft!.id) : undefined;
+  // Foi o próprio salvamento automático: o editor já mostra isso; redesenhar tiraria o foco do campo.
+  const isOwnAutoSave = !!stored && autoSavedRuleSignature !== undefined && getRuleSignature(stored) === autoSavedRuleSignature;
+  if (isOwnAutoSave) {
+    draft!.updatedAt = stored!.updatedAt;
+  } else {
+    // Regra aberta mudou por fora (popup, outra aba do painel) e não há edição pendente: recarrega.
+    if (draft && !isDraftNew && !isDraftDirty) draft = stored ? cloneRule(stored) : undefined;
+    // Redesenha o editor também quando só os grupos mudaram (opções do seletor).
+    if (!isDraftDirty || isDraftNew) renderEditor();
   }
-  // Redesenha o editor também quando só os grupos mudaram (opções do seletor).
-  if (!isDraftDirty || isDraftNew) renderEditor();
   renderRuleList();
   renderRuleHazardBanner();
   refreshListenControls();

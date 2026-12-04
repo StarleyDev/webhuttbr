@@ -578,6 +578,12 @@ export const ptBR = {
   'help.dataPrivacy': 'Máscara LGPD (ligada por padrão): esconde CPF, tokens Bearer/JWT e headers de credencial no cURL copiado, no HAR, na exportação de regras e no Log. Liga e desliga no botão LGPD do cabeçalho, em Configurações ou com Alt+L.',
   'panel.rulePausedByGroup': 'grupo desligado',
   'panel.rulePausedByGroupTitle': 'O grupo "{group}" está desligado: esta regra não é aplicada até ligar o grupo.',
+  'editor.autoSaved': '✓ Salvo automaticamente às {time}',
+  'editor.autoSaveBlocked': 'Não salvo ainda: {error}',
+  'editor.autoSaveOnBlur': 'Salva quando você sair do campo',
+  'editor.autoSaveHint': 'As alterações são salvas automaticamente',
+  'editor.autoSaveNewHint': 'Vira regra salva assim que estiver completa',
+  'help.editorAutoSave': 'Salvamento automático: cada alteração válida é salva sozinha cerca de 1 s depois. O padrão da URL e os campos de uma regra nova só salvam ao sair do campo, para um padrão pela metade não interceptar o que não devia. Regra inválida não é salva; o motivo aparece ao lado do botão Salvar.',
 } as const;
 
 export type TranslationKey = keyof typeof ptBR;

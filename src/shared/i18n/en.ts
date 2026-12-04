@@ -580,4 +580,10 @@ export const en: Record<TranslationKey, string> = {
   'help.dataPrivacy': 'LGPD mask (on by default): hides CPF numbers, Bearer/JWT tokens and credential headers in copied cURL, HAR, rule export and the Log. Toggle it with the LGPD button in the header, in Settings or with Alt+L.',
   'panel.rulePausedByGroup': 'group off',
   'panel.rulePausedByGroupTitle': 'The group "{group}" is off: this rule is not applied until the group is turned on.',
+  'editor.autoSaved': '✓ Saved automatically at {time}',
+  'editor.autoSaveBlocked': 'Not saved yet: {error}',
+  'editor.autoSaveOnBlur': 'Saves when you leave the field',
+  'editor.autoSaveHint': 'Changes are saved automatically',
+  'editor.autoSaveNewHint': 'Becomes a saved rule as soon as it is complete',
+  'help.editorAutoSave': 'Auto-save: every valid change is saved on its own about 1 s later. The URL pattern and the fields of a new rule only save when you leave the field, so a half-typed pattern does not intercept what it should not. An invalid rule is not saved; the reason shows next to the Save button.',
 };
