@@ -1,0 +1,14 @@
+// Site do WebHuttBr no Cloudflare Workers: só arquivos estáticos, sem código de servidor.
+// O build (npm run site) gera dist-site/; o deploy (npx wrangler deploy) publica essa pasta.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "webhuttbr",
+  "compatibility_date": "2026-12-04",
+  "assets": {
+    "directory": "./dist-site",
+    // /pt-BR abre /pt-BR/index.html, e /help abre /help.html.
+    "html_handling": "auto-trailing-slash",
+    // Endereço inexistente volta para a página inicial em vez de um erro em branco.
+    "not_found_handling": "single-page-application"
+  }
+}

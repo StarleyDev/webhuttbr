@@ -1,6 +1,7 @@
 // Capturas de tela do README, em português e inglês, com dados de demonstração.
 // Uso: npm run build && node scripts/screenshots.mjs [caminho-do-navegador]
-// Gera docs/screenshots/<tela>-<pt|en>.webp (README) e docs/store/<pt|en>/*.jpg (Chrome Web Store).
+// Gera docs/screenshots/<tela>-<pt|en>.webp (README) e docs/store/<pt|en>/*.jpg (Chrome Web Store)
+// e docs/og-image-<pt|en>.jpg (imagem de compartilhamento do site).
 import http from 'node:http';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -100,6 +101,19 @@ font-family:system-ui;color:${CAPYBARA.text}">
 <img src="${toDataUrl(mark, 'image/png')}" style="width:120px;height:120px">
 <div><div style="font-size:38px;font-weight:700;color:${CAPYBARA.accent}">WebHuttBr</div>
 <div style="font-size:19px;margin-top:6px;line-height:1.3">${tagline}</div></div>
+</body></html>`;
+}
+
+/** Imagem de compartilhamento: mascote e frase à esquerda, o painel à direita, cortado na borda. */
+function buildOgImageHtml(mark, panelImage, tagline) {
+  return `<!doctype html><html><body style="margin:0;width:1200px;height:630px;overflow:hidden;position:relative;
+background:radial-gradient(circle at 20% 30%, ${CAPYBARA.elevated}, ${CAPYBARA.bg});font-family:system-ui;color:${CAPYBARA.text}">
+<div style="position:absolute;left:64px;top:150px;width:430px">
+<img src="${toDataUrl(mark, 'image/png')}" style="width:132px;height:132px">
+<div style="font-size:60px;font-weight:700;color:${CAPYBARA.accent};margin-top:12px">WebHuttBr</div>
+<div style="font-size:30px;line-height:1.3;margin-top:8px">${tagline}</div></div>
+<img src="${toDataUrl(panelImage, 'image/webp')}" style="position:absolute;left:540px;top:70px;width:900px;border-radius:14px;
+box-shadow:0 0 0 1px ${CAPYBARA.accent}55,0 30px 80px #000c">
 </body></html>`;
 }
 
@@ -262,6 +276,12 @@ async function captureLanguage(language) {
     await canvas.setContent(buildPromoTileHtml(markImage, DEMO_TEXT[language].tagline));
     await canvas.evaluate(() => document.images[0].decode());
     await shootStore(canvas, 'promo-small-440x280');
+
+    // Imagem de compartilhamento do site (og:image), 1200×630.
+    await canvas.setViewport({ width: 1200, height: 630, deviceScaleFactor: 1 });
+    await canvas.setContent(buildOgImageHtml(markImage, await readFile(path.join(outputDir, `rules-${suffix}.webp`)), DEMO_TEXT[language].tagline));
+    await canvas.evaluate(() => Promise.all([...document.images].map((img) => img.decode())));
+    await canvas.screenshot({ path: path.resolve(`docs/og-image-${suffix}.jpg`), type: 'jpeg', quality: 88 });
     console.log(`✅ ${language}`);
   } finally {
     await browser.close();

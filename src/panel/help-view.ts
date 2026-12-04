@@ -3,65 +3,9 @@
  * O texto fica nos dicionários (help.*), então segue o idioma escolhido nas Configurações.
  */
 import { createElement, getElementById } from '../shared/dom';
-import { t, type TranslationKey } from '../shared/i18n';
-import { type IconName, type IconTone, createIcon } from '../shared/icons';
-
-interface HelpSection {
-  id: string;
-  icon: IconName;
-  tone?: IconTone;
-  titleKey: TranslationKey;
-  /** Parágrafos (texto corrido: o porquê). */
-  paragraphKeys: TranslationKey[];
-  /** Itens de lista (passos ou opções). */
-  itemKeys?: TranslationKey[];
-  /** Lista numerada (passos em ordem) em vez de marcadores. */
-  isOrdered?: boolean;
-}
-
-/** Guarda as chaves, não o texto: o idioma pode mudar com o painel aberto. */
-const HELP_SECTIONS: HelpSection[] = [
-  { id: 'what', icon: 'wand', tone: 'outgoing', titleKey: 'help.whatTitle', paragraphKeys: ['help.whatText1', 'help.whatText2'] },
-  {
-    id: 'quick-start', icon: 'send', tone: 'incoming', titleKey: 'help.quickStartTitle', paragraphKeys: [], isOrdered: true,
-    itemKeys: ['help.quickStart1', 'help.quickStart2', 'help.quickStart3', 'help.quickStart4'],
-  },
-  {
-    id: 'rules', icon: 'pencil', titleKey: 'help.rulesTitle', paragraphKeys: ['help.rulesText'],
-    itemKeys: ['help.rulesMatch', 'help.rulesMode', 'help.rulesBody', 'help.rulesExtras'],
-  },
-  {
-    id: 'engines', icon: 'circle-dot', tone: 'ref', titleKey: 'help.enginesTitle', paragraphKeys: ['help.enginesText'],
-    itemKeys: ['help.enginesPage', 'help.enginesCdp'],
-  },
-  {
-    id: 'scope', icon: 'globe', tone: 'outgoing', titleKey: 'help.scopeTitle', paragraphKeys: [],
-    itemKeys: ['help.scopeGlobal', 'help.scopeTab'],
-  },
-  {
-    id: 'groups', icon: 'folder', tone: 'ref', titleKey: 'help.groupsTitle', paragraphKeys: ['help.groupsText'],
-    itemKeys: ['help.groupsPriority', 'help.groupsToggle', 'help.groupsDrag'],
-  },
-  {
-    id: 'listen', icon: 'radio', tone: 'incoming', titleKey: 'help.listenTitle', paragraphKeys: ['help.listenText'],
-    itemKeys: ['help.listenStart', 'help.listenCreate', 'help.listenLimits'],
-  },
-  {
-    id: 'request', icon: 'clipboard-paste', tone: 'incoming', titleKey: 'help.requestTitle', paragraphKeys: ['help.requestText'],
-    itemKeys: ['help.requestCurl', 'help.requestSend', 'help.requestTest'],
-  },
-  {
-    id: 'popup', icon: 'panel', tone: 'ref', titleKey: 'help.popupTitle', paragraphKeys: ['help.popupText'],
-  },
-  {
-    id: 'data', icon: 'file-json', tone: 'outgoing', titleKey: 'help.dataTitle', paragraphKeys: [],
-    itemKeys: ['help.dataExport', 'help.dataImport', 'help.dataLog', 'help.dataSettings'],
-  },
-  {
-    id: 'limits', icon: 'warning', tone: 'shelf', titleKey: 'help.limitsTitle', paragraphKeys: ['help.limitsText'],
-    itemKeys: ['help.limitsPages', 'help.limitsPageEngine', 'help.limitsCdp', 'help.limitsPrivacy'],
-  },
-];
+import { t } from '../shared/i18n';
+import { createIcon } from '../shared/icons';
+import { HELP_SECTIONS, type HelpSection } from '../shared/help-sections';
 
 function renderHelpSection(section: HelpSection): HTMLElement {
   const items = section.itemKeys?.length
