@@ -141,6 +141,10 @@ pede (*Enviar* no card de requisição).
   a cada build e guardam suas próprias cópias das funções do navegador de que dependem.
 - **A exportação é JSON puro.** O cURL salvo numa regra pode levar credenciais; revise o arquivo
   antes de compartilhar.
+- **Máscara LGPD (ligada por padrão).** CPF, tokens Bearer/JWT e headers de credencial saem
+  mascarados no cURL copiado, no HAR da Escuta, no cURL das regras exportadas e no Log. A página
+  continua recebendo os dados originais. Liga e desliga no botão **LGPD** do cabeçalho, em
+  Configurações ou com `Alt+L`.
 
 ## Ajuda
 

@@ -14,7 +14,7 @@ describe('i18n', () => {
   });
 
   it('nenhum texto em inglês ficou igual ao português por esquecimento (fora termos técnicos)', () => {
-    const sameOnPurpose = new Set(['Header', 'Status', 'URL', 'Log', 'Regex', 'Fetch/XHR', 'JS', 'CSS', 'global', 'original', 'Popup', 'Query params', 'Param', 'HAR — {file}', 'Mock']);
+    const sameOnPurpose = new Set(['Header', 'Status', 'URL', 'Log', 'Regex', 'Fetch/XHR', 'JS', 'CSS', 'global', 'original', 'Popup', 'Query params', 'Param', 'HAR — {file}', 'Mock', 'LGPD']);
     const untranslated = Object.keys(ptBR).filter((key) => {
       const text = ptBR[key as keyof typeof ptBR];
       return text === en[key as keyof typeof en] && /[a-zà-ÿ]{4,}/i.test(text) && !sameOnPurpose.has(text);

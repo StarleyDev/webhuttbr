@@ -58,7 +58,7 @@ export const HELP_SECTIONS: HelpSection[] = [
   },
   {
     id: 'data', icon: 'file-json', tone: 'outgoing', titleKey: 'help.dataTitle', paragraphKeys: [],
-    itemKeys: ['help.dataExport', 'help.dataImport', 'help.dataLog', 'help.dataSettings'],
+    itemKeys: ['help.dataExport', 'help.dataImport', 'help.dataLog', 'help.dataSettings', 'help.dataPrivacy'],
   },
   {
     id: 'limits', icon: 'warning', tone: 'shelf', titleKey: 'help.limitsTitle', paragraphKeys: ['help.limitsText'],

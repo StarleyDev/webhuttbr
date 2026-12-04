@@ -12,8 +12,8 @@
  */
 import {
   Braces, Check, ChevronDown, CircleHelp, ChevronRight, ChevronUp, Circle, CircleCheck, CircleDot, CircleX, ClipboardPaste, Copy, Download,
-  Eraser, FileJson, Folder, FolderPlus, Globe, Link2, Palette, PanelsTopLeft, Pause, Pencil, Plus, Radio,
-  RotateCw, ScrollText, Send, Settings, Square, Trash2, TriangleAlert, Upload, WandSparkles, X, createElement,
+  Eraser, FileJson, Folder, FolderPlus, Globe, Link2, Lock, Palette, PanelsTopLeft, Pause, Pencil, Plus, Radio,
+  RotateCw, ScrollText, Send, Settings, ShieldCheck, Square, Trash2, TriangleAlert, Upload, WandSparkles, X, createElement,
   type IconNode,
 } from 'lucide';
 
@@ -37,6 +37,7 @@ const ICONS = {
   'folder-plus': FolderPlus,
   globe: Globe,
   link: Link2,
+  lock: Lock,
   palette: Palette,
   panel: PanelsTopLeft,
   pause: Pause,
@@ -47,6 +48,7 @@ const ICONS = {
   'scroll-text': ScrollText,
   send: Send,
   settings: Settings,
+  'shield-check': ShieldCheck,
   square: Square,
   trash: Trash2,
   warning: TriangleAlert,

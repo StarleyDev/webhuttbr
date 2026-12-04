@@ -512,6 +512,20 @@ export const ptBR = {
   'help.editorSave': 'Ctrl+S (⌘+S no Mac): salvar a regra.',
   'help.editorSend': 'Ctrl+Enter: enviar a requisição de teste (na caixa do cURL, importa).',
   'help.editorEscape': 'Esc: fechar a importação de cURL.',
+  'privacy.toggleLabel': 'LGPD',
+  'privacy.toggleOnTitle': 'Máscara LGPD ligada: CPF, tokens Bearer/JWT e headers de credencial saem escondidos em cópias, exportações, Escuta e Log. Clique (ou Alt+L) para desligar.',
+  'privacy.toggleOffTitle': 'Máscara LGPD desligada: cópias, exportações, Escuta e Log mostram os dados originais. Clique (ou Alt+L) para ligar.',
+  'privacy.enabledToast': '🔒 Máscara LGPD ligada',
+  'privacy.disabledToast': 'Máscara LGPD desligada: os dados saem como estão',
+  'privacy.maskedNotice': 'dados sensíveis mascarados',
+  'privacy.maskedNoticeTitle': 'A Máscara LGPD escondeu CPF, tokens ou headers de credencial aqui. A página continua recebendo os dados originais. Desligue no botão LGPD do cabeçalho (Alt+L).',
+  'privacy.maskedToastSuffix': '🔒 dados sensíveis mascarados',
+  'privacy.rulesExportedMasked': 'Regras exportadas · 🔒 cURL com dados sensíveis mascarados',
+  'settings.privacy': 'Privacidade',
+  'settings.maskSensitiveData': 'Máscara LGPD: esconder dados sensíveis',
+  'settings.maskSensitiveDataHelp': 'Esconde CPF, tokens Bearer/JWT, campos como password e token, e headers de credencial (Authorization, Cookie, X-API-Key…) em tudo que sai da extensão ou aparece nas telas de inspeção: copiar cURL e resposta, HAR da Escuta, exportação de regras (o cURL guardado) e o Log. Não muda o que as regras entregam à página. Atalho: Alt+L.',
+  'settings.maskSensitiveDataCaveat': 'Atenção: 11 dígitos soltos são tratados como CPF, então um telefone ou id numérico também pode sair mascarado. Desligue a máscara quando precisar do valor original.',
+  'help.dataPrivacy': 'Máscara LGPD (ligada por padrão): esconde CPF, tokens Bearer/JWT e headers de credencial no cURL copiado, no HAR, na exportação de regras e no Log. Liga e desliga no botão LGPD do cabeçalho, em Configurações ou com Alt+L.',
 } as const;
 
 export type TranslationKey = keyof typeof ptBR;

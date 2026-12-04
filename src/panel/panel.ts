@@ -29,8 +29,12 @@ import { convertHarToRules, isHarFile } from '../shared/har-import';
 import { createRuleBehaviorBadges } from '../shared/rule-badges';
 import type { BodyAction, HitChange, HitLogEntry, Rule, RuleGroup, RuntimeMessage } from '../shared/types';
 import { diffLines, HIT_BODY_LIMIT } from '../shared/hit-change';
+import { maskRuleCurl, maskSensitiveText } from '../shared/sensitive-data';
 import { openGroupVariablesDialog } from './group-variables-dialog';
 import { initListenView, redrawListenView, refreshListenControls } from './listen-view';
+import {
+  createMaskedDataNotice, getMaskedToastSuffix, initPrivacyMask, isSensitiveDataMaskEnabled, toggleSensitiveDataMask, watchSensitiveDataMaskChanges,
+} from './privacy-mask';
 import { renderHelpView } from './help-view';
 import { initSidebarResizer } from './sidebar-resizer';
 import { initSettingsView, renderSettingsView } from './settings-view';
@@ -500,14 +504,29 @@ function formatJsonForDiff(text: string): string {
   }
 }
 
-/** Antes × depois de uma entrada: status, redirecionamento e os bodies linha a linha. */
+/** Texto do Log como aparece na tela: mascarado com a Máscara LGPD ligada. */
+function getDisplayedLogText(text: string): string {
+  return isSensitiveDataMaskEnabled() ? maskSensitiveText(text) : text;
+}
+
+/** A máscara trocaria algo nesta entrada (URL, redirecionamento ou bodies)? */
+function isHitMasked(hit: HitLogEntry): boolean {
+  if (!isSensitiveDataMaskEnabled()) return false;
+  return [hit.url, hit.change?.redirectedTo, hit.change?.originalBody, hit.change?.finalBody]
+    .some((text) => text !== undefined && maskSensitiveText(text) !== text);
+}
+
+/**
+ * Antes × depois de uma entrada: status, redirecionamento e os bodies linha a linha. O diff é
+ * feito no original e cada linha é mascarada depois (mascarar antes quebraria o JSON formatado).
+ */
 function renderHitChange(change: HitChange, finalStatus: number): HTMLElement {
   const parts: HTMLElement[] = [];
   if (change.originalStatus !== undefined && change.originalStatus !== finalStatus) {
     parts.push(createElement('div', { class: 'small' }, t('log.statusChanged', { from: change.originalStatus, to: finalStatus })));
   }
   if (change.redirectedTo) {
-    parts.push(createElement('div', { class: 'small mono', style: 'word-break: break-all' }, t('log.redirectedTo', { url: change.redirectedTo })));
+    parts.push(createElement('div', { class: 'small mono', style: 'word-break: break-all' }, t('log.redirectedTo', { url: getDisplayedLogText(change.redirectedTo) })));
   }
   if (change.finalBody !== undefined) {
     const lines = change.originalBody === undefined
@@ -518,7 +537,7 @@ function renderHitChange(change: HitChange, finalStatus: number): HTMLElement {
       createElement('div', { class: 'muted small' }, change.originalBody === undefined ? t('log.mockBody') : hasChanges ? t('log.bodyDiff') : t('log.bodyUnchanged')),
       createElement('pre', { class: 'code diff' },
         ...lines.map((line) => createElement('div', { class: `diff-${line.kind}` },
-          `${line.kind === 'added' ? '+ ' : line.kind === 'removed' ? '- ' : '  '}${line.text}`))),
+          `${line.kind === 'added' ? '+ ' : line.kind === 'removed' ? '- ' : '  '}${getDisplayedLogText(line.text)}`))),
     );
   } else if (change.originalStatus !== undefined) {
     parts.push(createElement('div', { class: 'muted small' }, t('log.bodyNotChanged')));
@@ -566,13 +585,14 @@ async function renderLog(): Promise<void> {
         hit.change?.originalStatus !== undefined && hit.change.originalStatus !== hit.status
           ? `${hit.change.originalStatus} → ${hit.status}`
           : String(hit.status)),
-      createElement('td', { class: 'url' }, hit.url),
+      createElement('td', { class: 'url' }, getDisplayedLogText(hit.url)),
     );
     if (!isExpanded || !hit.change) return [row];
     return [row, createElement('tr', { class: 'log-detail' },
       createElement('td', { colspan: LOG_COLUMN_KEYS.length }, renderHitChange(hit.change, hit.status)))];
   });
   container.replaceChildren(
+    ...(hits.some(isHitMasked) ? [createElement('div', { class: 'masked-notice-bar' }, createMaskedDataNotice())] : []),
     createElement('table', { class: 'log' },
       createElement('thead', {}, createElement('tr', {},
         ...LOG_COLUMN_KEYS.map((key) => createElement('th', {}, t(key))),
@@ -610,10 +630,15 @@ function exportRules(groupId?: string): void {
   const date = new Date().toISOString().slice(0, 10);
   const group = groupId ? groups.find((g) => g.id === groupId) : undefined;
   const exportedGroups = group ? [group] : groups;
-  const exportedRules = group ? rules.filter((r) => r.groupId === group.id) : rules;
+  const groupRules = group ? rules.filter((r) => r.groupId === group.id) : rules;
+  // Máscara LGPD: só o cURL guardado (credenciais de outro site) sai mascarado; a regra em si não muda.
+  const isMaskEnabled = isSensitiveDataMaskEnabled();
+  const exportedRules = isMaskEnabled ? groupRules.map(maskRuleCurl) : groupRules;
   const data = { format: EXPORT_FORMAT, version: EXPORT_VERSION, exportedAt: new Date().toISOString(), groups: exportedGroups, rules: exportedRules };
   downloadJsonFile(data, group ? `webhuttbr-grupo-${toFileNamePart(group.name)}-${date}.json` : `webhuttbr-regras-${date}.json`);
-  if (group) showToast(t('panel.groupExported', { group: group.name, count: exportedRules.length }));
+  const maskedSuffix = isMaskEnabled && exportedRules.some((rule) => rule.curl) ? getMaskedToastSuffix() : '';
+  if (group) showToast(t('panel.groupExported', { group: group.name, count: exportedRules.length }) + maskedSuffix);
+  else if (maskedSuffix) showToast(t('privacy.rulesExportedMasked'));
 }
 
 /**
@@ -738,12 +763,35 @@ function redrawPanelInCurrentLanguage(): void {
   translateStaticElements();
   redrawMadeByCredit();
   void renderGlobalToggle();
+  renderPrivacyToggle();
   renderRuleList();
   renderEditor();
   if (!getElementById('log-view').classList.contains('hidden')) void renderLog();
   redrawListenView();
   void renderSettingsView();
   renderHelpView();
+}
+
+/** Botão-escudo "LGPD" do cabeçalho: verde com a máscara ligada; o título explica o estado. */
+function renderPrivacyToggle(): void {
+  const button = getElementById('privacy-toggle');
+  const isEnabled = isSensitiveDataMaskEnabled();
+  button.classList.toggle('is-on', isEnabled);
+  button.setAttribute('aria-pressed', String(isEnabled));
+  button.title = t(isEnabled ? 'privacy.toggleOnTitle' : 'privacy.toggleOffTitle');
+}
+
+/** Liga/desliga a máscara (botão do cabeçalho e Alt+L) e avisa o novo estado. */
+async function toggleSensitiveDataMaskFromPanel(): Promise<void> {
+  await toggleSensitiveDataMask();
+  showToast(t(isSensitiveDataMaskEnabled() ? 'privacy.enabledToast' : 'privacy.disabledToast'));
+}
+
+/** Máscara ligada/desligada (aqui, nas Configurações ou no popup): redesenha o que ela afeta. */
+function redrawSensitiveDataViews(): void {
+  renderPrivacyToggle();
+  redrawListenView();
+  if (!getElementById('log-view').classList.contains('hidden')) void renderLog();
 }
 
 /** Popup pediu para mostrar algo neste painel (já aberto). */
@@ -772,6 +820,10 @@ async function initPanel(): Promise<void> {
   insertIconsFromDataAttributes();
   getElementById('made-by').replaceWith(createMadeByCredit());
   [rules, groups, openTabs] = await Promise.all([getRules(), getGroups(), getOpenTabs()]);
+  await initPrivacyMask();
+  renderPrivacyToggle();
+  getElementById('privacy-toggle').addEventListener('click', () => void toggleSensitiveDataMaskFromPanel());
+  watchSensitiveDataMaskChanges(redrawSensitiveDataViews);
 
   getElementById('new-rule').addEventListener('click', () => startNewRule());
   getElementById('new-group').addEventListener('click', () => void promptNewGroup());
@@ -868,7 +920,7 @@ async function restoreEditorDraft({ keepCurrentView }: { keepCurrentView: boolea
 
 /**
  * Ctrl/⌘+S salva a regra; Ctrl/⌘+Enter envia a requisição de teste; Esc fecha a importação de
- * cURL. Os botões que os atalhos acionam têm `data-shortcut`.
+ * cURL; Alt+L liga/desliga a Máscara LGPD. Os botões que os atalhos acionam têm `data-shortcut`.
  */
 function initKeyboardShortcuts(): void {
   document.addEventListener('keydown', (e) => {
@@ -878,6 +930,12 @@ function initKeyboardShortcuts(): void {
     if (isModifier && e.key.toLowerCase() === 's') {
       e.preventDefault(); // sem isso o navegador abre "Salvar página como"
       if (isRulesViewVisible && draft) void saveDraft();
+      return;
+    }
+    // Alt+L liga/desliga a Máscara LGPD em qualquer aba do painel. `code`: no macOS, Alt+L vira "¬".
+    if (e.altKey && !isModifier && e.code === 'KeyL') {
+      e.preventDefault();
+      void toggleSensitiveDataMaskFromPanel();
       return;
     }
     if (!isRulesViewVisible) return;

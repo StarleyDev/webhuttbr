@@ -2,7 +2,13 @@
  * Exporta a gravação da Escuta como HAR 1.2 — o mesmo formato do "Save all as HAR" do DevTools.
  * Abre no DevTools e em outras ferramentas, e volta para cá pelo Importar (vira mocks).
  */
+import { maskCapturedExchange, maskCapturedExchangeBodies } from './sensitive-data';
 import type { CapturedExchange, CapturedExchangeBodies, HeaderEntry } from './types';
+
+export interface HarExportOptions {
+  /** Máscara LGPD: URL, headers e bodies saem com CPF, tokens e credenciais escondidos. */
+  maskSensitiveData?: boolean;
+}
 
 interface HarQueryParam {
   name: string;
@@ -67,13 +73,20 @@ export function buildHarFromExchanges(
   exchanges: CapturedExchange[],
   bodiesById: Map<string, CapturedExchangeBodies>,
   creatorVersion: string,
+  { maskSensitiveData = false }: HarExportOptions = {},
 ): Record<string, unknown> {
+  const toHarEntry = (exchange: CapturedExchange): Record<string, unknown> => {
+    const bodies = bodiesById.get(exchange.id);
+    return maskSensitiveData
+      ? convertExchangeToHarEntry(maskCapturedExchange(exchange), bodies && maskCapturedExchangeBodies(bodies))
+      : convertExchangeToHarEntry(exchange, bodies);
+  };
   return {
     log: {
       version: '1.2',
       creator: { name: 'WebHuttBr', version: creatorVersion },
       pages: [],
-      entries: exchanges.map((exchange) => convertExchangeToHarEntry(exchange, bodiesById.get(exchange.id))),
+      entries: exchanges.map(toHarEntry),
     },
   };
 }
