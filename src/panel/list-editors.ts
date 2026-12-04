@@ -33,25 +33,40 @@ function renderRemoveButton(title: string, removeRow: () => void, onStructureCha
   }, createIcon('x'));
 }
 
-/** Headers da resposta (nome/valor). Muda a lista no lugar. */
-export function renderHeadersEditor(headers: HeaderEntry[], scrollKey: string, { onStructureChanged, onValueChanged }: ListEditorCallbacks): HTMLElement {
-  const rows = headers.map((header, index) =>
+/** Lista nome/valor genérica (headers da resposta, condições de header e query). Muda a lista no lugar. */
+export function renderNameValueListEditor(
+  entries: HeaderEntry[],
+  scrollKey: string,
+  labels: { add: string; namePlaceholder: string; valuePlaceholder: string; remove: string },
+  { onStructureChanged, onValueChanged }: ListEditorCallbacks,
+): HTMLElement {
+  const rows = entries.map((entry, index) =>
     createElement('div', { class: 'list-row', style: 'grid-template-columns: 1fr 2fr auto', ...getKvRowAttributes() },
       createElement('input', {
-        type: 'text', value: header.name, placeholder: t('editor.headerNamePlaceholder'),
-        oninput: (e: Event) => { header.name = (e.target as HTMLInputElement).value; onValueChanged(); },
+        type: 'text', value: entry.name, placeholder: labels.namePlaceholder,
+        oninput: (e: Event) => { entry.name = (e.target as HTMLInputElement).value; onValueChanged(); },
       }),
       createElement('input', {
-        type: 'text', value: header.value, placeholder: t('editor.headerValuePlaceholder'),
-        oninput: (e: Event) => { header.value = (e.target as HTMLInputElement).value; onValueChanged(); },
+        type: 'text', value: entry.value, placeholder: labels.valuePlaceholder,
+        oninput: (e: Event) => { entry.value = (e.target as HTMLInputElement).value; onValueChanged(); },
       }),
-      renderRemoveButton(t('editor.removeHeader'), () => headers.splice(index, 1), onStructureChanged),
+      renderRemoveButton(labels.remove, () => entries.splice(index, 1), onStructureChanged),
     ),
   );
   return createElement('div', {},
     rows.length ? createKvScrollArea(scrollKey, ...rows) : null,
-    renderAddButton(t('editor.addHeader'), scrollKey, () => headers.push({ name: '', value: '' }), onStructureChanged),
+    renderAddButton(labels.add, scrollKey, () => entries.push({ name: '', value: '' }), onStructureChanged),
   );
+}
+
+/** Headers da resposta (nome/valor). Muda a lista no lugar. */
+export function renderHeadersEditor(headers: HeaderEntry[], scrollKey: string, callbacks: ListEditorCallbacks): HTMLElement {
+  return renderNameValueListEditor(headers, scrollKey, {
+    add: t('editor.addHeader'),
+    namePlaceholder: t('editor.headerNamePlaceholder'),
+    valuePlaceholder: t('editor.headerValuePlaceholder'),
+    remove: t('editor.removeHeader'),
+  }, callbacks);
 }
 
 /** Operações "Definir/Remover" de campos JSON. */

@@ -15,14 +15,39 @@ export interface TemplateContext {
   bodyText?: string;
   /** Número desta chamada para a regra (1 = primeira). */
   hitCount: number;
+  /** Variáveis do grupo (`{{vars.nome}}`). Ausente = as da própria regra (`groupVariables`). */
+  variables?: HeaderEntry[];
 }
 
 /** Variáveis aceitas, para a ajuda do editor (o texto de cada uma fica no i18n). */
 export const TEMPLATE_VARIABLES = [
-  '{{now}}', '{{timestamp}}', '{{uuid}}', '{{randomInt 1 100}}', '{{hit}}',
+  '{{now}}', '{{timestamp}}', '{{date +1d}}', '{{uuid}}', '{{randomInt 1 100}}', '{{randomName}}', '{{randomEmail}}', '{{hit}}',
   '{{request.method}}', '{{request.url}}', '{{request.path}}',
-  '{{query.id}}', '{{header.authorization}}', '{{body.user.id}}',
+  '{{query.id}}', '{{header.authorization}}', '{{body.user.id}}', '{{vars.baseUrl}}',
 ] as const;
+
+const FIRST_NAMES = ['Ana', 'Bruno', 'Carla', 'Diego', 'Elisa', 'Felipe', 'Gabriela', 'Henrique', 'Isabela', 'João', 'Larissa', 'Marcos', 'Natália', 'Otávio', 'Paula', 'Rafael', 'Sofia', 'Thiago', 'Valéria', 'William'];
+const LAST_NAMES = ['Silva', 'Souza', 'Oliveira', 'Santos', 'Pereira', 'Costa', 'Rodrigues', 'Almeida', 'Nascimento', 'Lima', 'Araújo', 'Ferreira', 'Carvalho', 'Gomes', 'Martins'];
+
+function pickRandom<T>(items: readonly T[]): T {
+  return items[Math.floor(Math.random() * items.length)];
+}
+
+/** Sem acento e em minúsculas, para virar parte de um e-mail. */
+function toEmailPart(text: string): string {
+  return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+const DATE_OFFSET_UNITS_MS: Record<string, number> = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
+
+/** `{{date}}`, `{{date +1d}}`, `{{date -3h}}`: data em ISO deslocada. undefined = deslocamento inválido. */
+function resolveDate(offset: string | undefined): string | undefined {
+  if (!offset) return new Date().toISOString();
+  const match = /^([+-])(\d+)([smhd])$/.exec(offset);
+  if (!match) return undefined;
+  const amount = Number(match[2]) * DATE_OFFSET_UNITS_MS[match[3]] * (match[1] === '-' ? -1 : 1);
+  return new Date(Date.now() + amount).toISOString();
+}
 
 const TEMPLATE_PATTERN = /\{\{\s*([^{}]+?)\s*\}\}/g;
 
@@ -70,6 +95,12 @@ function resolveTemplateExpression(expression: string, context: TemplateContext)
       return createUuid();
     case 'hit':
       return String(context.hitCount);
+    case 'date':
+      return resolveDate(args[0]);
+    case 'randomName':
+      return `${pickRandom(FIRST_NAMES)} ${pickRandom(LAST_NAMES)}`;
+    case 'randomEmail':
+      return `${toEmailPart(pickRandom(FIRST_NAMES))}.${toEmailPart(pickRandom(LAST_NAMES))}${Math.floor(Math.random() * 1000)}@exemplo.com`;
     case 'randomInt': {
       const min = Number(args[0] ?? 0);
       const max = Number(args[1] ?? 100);
@@ -96,6 +127,9 @@ function resolveTemplateExpression(expression: string, context: TemplateContext)
       return parseUrl(context.url)?.searchParams.get(key) ?? '';
     case 'header':
       return context.headers.find((h) => h.name.toLowerCase() === key.toLowerCase())?.value ?? '';
+    case 'vars':
+      // Variável que o grupo não define fica como está: o erro aparece no texto, não some.
+      return context.variables?.find((v) => v.name.trim() === key)?.value;
     case 'body': {
       if (context.bodyText === undefined) return '';
       try {
@@ -136,11 +170,12 @@ function renderOperations(operations: NameValueOperation[], context: TemplateCon
 }
 
 /** Cópia da regra com as variáveis trocadas (a regra original não muda). Sem `templatesEnabled`, devolve a mesma. */
-export function renderRuleTemplates<T extends Pick<Rule, 'response' | 'request' | 'templatesEnabled'>>(
+export function renderRuleTemplates<T extends Pick<Rule, 'response' | 'request' | 'templatesEnabled' | 'groupVariables'>>(
   rule: T,
-  context: TemplateContext,
+  templateContext: TemplateContext,
 ): T {
   if (!rule.templatesEnabled) return rule;
+  const context: TemplateContext = { ...templateContext, variables: templateContext.variables ?? rule.groupVariables };
   return {
     ...rule,
     response: {

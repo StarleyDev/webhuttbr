@@ -1,4 +1,4 @@
-import { createElement, formatTime, getElementById, showToast, truncateText } from '../shared/dom';
+import { createElement, downloadJsonFile, formatTime, getElementById, showToast, truncateText } from '../shared/dom';
 import { applySavedPaletteAndWatchChanges } from '../shared/appearance';
 import { createMadeByCredit, redrawMadeByCredit } from '../shared/brand';
 import { createIcon, insertIconsFromDataAttributes } from '../shared/icons';
@@ -12,8 +12,11 @@ import {
   createRuleId,
   getGroups,
   getHitLog,
+  getEditorDraft,
   getRules,
   getSettings,
+  removeEditorDraft,
+  saveEditorDraft,
   removeGroup,
   removeRule,
   saveRule,
@@ -24,7 +27,9 @@ import {
 import { convertImportedDataToRule } from '../shared/rule-validation';
 import { convertHarToRules, isHarFile } from '../shared/har-import';
 import { createRuleBehaviorBadges } from '../shared/rule-badges';
-import type { Rule, RuleGroup, RuntimeMessage } from '../shared/types';
+import type { BodyAction, HitChange, HitLogEntry, Rule, RuleGroup, RuntimeMessage } from '../shared/types';
+import { diffLines, HIT_BODY_LIMIT } from '../shared/hit-change';
+import { openGroupVariablesDialog } from './group-variables-dialog';
 import { initListenView, redrawListenView, refreshListenControls } from './listen-view';
 import { renderHelpView } from './help-view';
 import { initSidebarResizer } from './sidebar-resizer';
@@ -52,6 +57,26 @@ let isDraftNew = false;
 let isDraftDirty = false;
 
 const editorContainer = () => getElementById('editor-container');
+
+/** Espera entre a última tecla e a gravação do rascunho no storage.session. */
+const DRAFT_SAVE_DELAY_MS = 400;
+let draftSaveTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** A regra em edição mudou: marca como alterada e guarda o rascunho (sobrevive a fechar o painel). */
+function markDraftDirty(): void {
+  isDraftDirty = true;
+  clearTimeout(draftSaveTimer);
+  draftSaveTimer = setTimeout(() => {
+    if (draft && isDraftDirty) void saveEditorDraft({ rule: cloneRule(draft), isNew: isDraftNew, savedAt: Date.now() });
+  }, DRAFT_SAVE_DELAY_MS);
+}
+
+/** Sem alterações pendentes (salvou, descartou ou abriu outra regra): esquece o rascunho guardado. */
+function markDraftClean(): void {
+  isDraftDirty = false;
+  clearTimeout(draftSaveTimer);
+  void removeEditorDraft();
+}
 
 function cloneRule(rule: Rule): Rule {
   return structuredClone(rule);
@@ -274,6 +299,15 @@ function renderGroupHeader(group: RuleGroup, groupRules: Rule[]): HTMLElement {
     createElement('button', { class: 'icon-button', title: t('panel.groupMoveUp'), onclick: (e: Event) => { stop(e); void moveGroup(group.id, -1); } }, createIcon('chevron-up')),
     createElement('button', { class: 'icon-button', title: t('panel.groupMoveDown'), onclick: (e: Event) => { stop(e); void moveGroup(group.id, 1); } }, createIcon('chevron-down')),
     createElement('button', { class: 'icon-button', title: t('panel.groupRename'), onclick: (e: Event) => { stop(e); void renameGroup(group); } }, createIcon('pencil')),
+    createElement('button', {
+      class: `icon-button ${group.variables?.length ? 'has-value' : ''}`,
+      title: group.variables?.length ? t('panel.groupVariablesCount', { count: group.variables.length }) : t('panel.groupVariables'),
+      onclick: (e: Event) => {
+        stop(e);
+        openGroupVariablesDialog(group, (variables) => void updateGroup(group.id, { variables: variables.length ? variables : undefined }));
+      },
+    }, createIcon('braces', { tone: 'ref' })),
+    createElement('button', { class: 'icon-button', title: t('panel.groupExport'), onclick: (e: Event) => { stop(e); exportRules(group.id); } }, createIcon('upload', { tone: 'outgoing' })),
     createElement('button', { class: 'icon-button', title: t('panel.groupDelete'), onclick: (e: Event) => { stop(e); void deleteGroup(group); } }, createIcon('trash', { tone: 'guard' })),
   );
 }
@@ -350,7 +384,7 @@ function renderEditor(): void {
     openTabs,
     groups,
     onCreateGroup: createGroupWithName,
-    onDraftChanged: () => { isDraftDirty = true; },
+    onDraftChanged: markDraftDirty,
     onSave: () => void saveDraft(),
     onDelete: () => void deleteDraft(),
     onDuplicate: () => duplicateDraft(),
@@ -366,7 +400,7 @@ function selectRule(ruleId: string): boolean {
   selectedRuleId = ruleId;
   draft = cloneRule(rule);
   isDraftNew = false;
-  isDraftDirty = false;
+  markDraftClean();
   history.replaceState(null, '', `?rule=${ruleId}`);
   renderRuleList();
   renderEditor();
@@ -379,13 +413,18 @@ function startNewRule(partial: Partial<Rule> = {}): boolean {
   draft = createEmptyRule({ name: t('rule.defaultName'), ...partial });
   selectedRuleId = undefined;
   isDraftNew = true;
-  isDraftDirty = false;
+  markDraftClean();
   history.replaceState(null, '', location.pathname);
   renderRuleList();
   renderEditor();
   return true;
 }
 
+function removeBlankJsonOperations(body: BodyAction): void {
+  if (body.type === 'jsonPatch') body.operations = body.operations.filter((op) => op.path.trim());
+}
+
+/** Tira linhas em branco e campos que não valem no modo escolhido antes de salvar. */
 function trimEmptyEntries(rule: Rule): Rule {
   const cleaned = cloneRule(rule);
   cleaned.name = cleaned.name.trim();
@@ -393,9 +432,17 @@ function trimEmptyEntries(rule: Rule): Rule {
   cleaned.response.headers = cleaned.response.headers
     .map((h) => ({ name: h.name.trim(), value: h.value }))
     .filter((h) => h.name);
-  if (cleaned.response.body.type === 'jsonPatch') {
-    cleaned.response.body.operations = cleaned.response.body.operations.filter((op) => op.path.trim());
+  removeBlankJsonOperations(cleaned.response.body);
+  for (const key of ['requestHeaders', 'queryParams'] as const) {
+    const conditions = cleaned.match[key]?.map((c) => ({ name: c.name.trim(), value: c.value })).filter((c) => c.name);
+    if (conditions?.length) cleaned.match[key] = conditions;
+    else delete cleaned.match[key];
   }
+  if (cleaned.mode !== 'modify' || !cleaned.response.whenStatus?.trim()) delete cleaned.response.whenStatus;
+  else cleaned.response.whenStatus = cleaned.response.whenStatus.trim();
+  if (cleaned.sequence?.steps.length) cleaned.sequence.steps.forEach((step) => removeBlankJsonOperations(step.body));
+  else delete cleaned.sequence;
+  delete cleaned.groupVariables;
   return cleaned;
 }
 
@@ -411,7 +458,7 @@ async function saveDraft(): Promise<void> {
   draft = rule;
   selectedRuleId = rule.id;
   isDraftNew = false;
-  isDraftDirty = false;
+  markDraftClean();
   history.replaceState(null, '', `?rule=${rule.id}`);
   const group = groups.find((g) => g.id === rule.groupId);
   showToast(group && !group.enabled ? t('panel.ruleSavedGroupOff', { group: group.name }) : t('panel.ruleSaved'));
@@ -423,7 +470,7 @@ async function deleteDraft(): Promise<void> {
   await removeRule(draft.id);
   draft = undefined;
   selectedRuleId = undefined;
-  isDraftDirty = false;
+  markDraftClean();
   history.replaceState(null, '', location.pathname);
   renderEditor();
 }
@@ -433,10 +480,53 @@ function duplicateDraft(): void {
   const copy = cloneRule(draft);
   isDraftDirty = false;
   startNewRule({ ...copy, id: createRuleId(), name: t('panel.copyName', { name: copy.name }), createdAt: Date.now() });
-  isDraftDirty = true;
+  markDraftDirty();
 }
 
 // ───────────────────────────── log ─────────────────────────────
+
+/** Entradas do log abertas (comparação visível), pela hora + regra. */
+const expandedLogEntries = new Set<string>();
+
+function getLogEntryKey(hit: HitLogEntry): string {
+  return `${hit.at}|${hit.ruleId}|${hit.url}`;
+}
+
+function formatJsonForDiff(text: string): string {
+  try {
+    return JSON.stringify(JSON.parse(text), null, 2);
+  } catch {
+    return text;
+  }
+}
+
+/** Antes × depois de uma entrada: status, redirecionamento e os bodies linha a linha. */
+function renderHitChange(change: HitChange, finalStatus: number): HTMLElement {
+  const parts: HTMLElement[] = [];
+  if (change.originalStatus !== undefined && change.originalStatus !== finalStatus) {
+    parts.push(createElement('div', { class: 'small' }, t('log.statusChanged', { from: change.originalStatus, to: finalStatus })));
+  }
+  if (change.redirectedTo) {
+    parts.push(createElement('div', { class: 'small mono', style: 'word-break: break-all' }, t('log.redirectedTo', { url: change.redirectedTo })));
+  }
+  if (change.finalBody !== undefined) {
+    const lines = change.originalBody === undefined
+      ? formatJsonForDiff(change.finalBody).split('\n').map((text) => ({ kind: 'added' as const, text }))
+      : diffLines(formatJsonForDiff(change.originalBody), formatJsonForDiff(change.finalBody));
+    const hasChanges = lines.some((line) => line.kind !== 'same');
+    parts.push(
+      createElement('div', { class: 'muted small' }, change.originalBody === undefined ? t('log.mockBody') : hasChanges ? t('log.bodyDiff') : t('log.bodyUnchanged')),
+      createElement('pre', { class: 'code diff' },
+        ...lines.map((line) => createElement('div', { class: `diff-${line.kind}` },
+          `${line.kind === 'added' ? '+ ' : line.kind === 'removed' ? '- ' : '  '}${line.text}`))),
+    );
+  } else if (change.originalStatus !== undefined) {
+    parts.push(createElement('div', { class: 'muted small' }, t('log.bodyNotChanged')));
+  }
+  if (change.isTruncated) parts.push(createElement('div', { class: 'status-warn small' }, t('log.bodyTruncated', { limit: HIT_BODY_LIMIT })));
+  if (parts.length === 0) parts.push(createElement('div', { class: 'muted small' }, t('log.noDetails')));
+  return createElement('div', { class: 'stack log-change' }, ...parts);
+}
 
 async function renderLog(): Promise<void> {
   const container = getElementById('log-table');
@@ -445,23 +535,43 @@ async function renderLog(): Promise<void> {
     container.replaceChildren(createElement('div', { class: 'empty' }, t('panel.logEmpty')));
     return;
   }
-  const rows = hits.map((hit) =>
-    createElement('tr', {},
-      createElement('td', {}, formatTime(hit.at)),
+  const rows = hits.flatMap((hit) => {
+    const key = getLogEntryKey(hit);
+    const isExpanded = expandedLogEntries.has(key);
+    const row = createElement('tr', {
+      class: `log-row ${hit.change ? 'has-change' : ''} ${isExpanded ? 'selected' : ''}`,
+      title: hit.change ? t('log.expandTitle') : '',
+      onclick: () => {
+        if (!hit.change) return;
+        if (isExpanded) expandedLogEntries.delete(key);
+        else expandedLogEntries.add(key);
+        void renderLog();
+      },
+    },
+      createElement('td', { class: 'nowrap' },
+        hit.change ? createIcon(isExpanded ? 'chevron-down' : 'chevron-right', { size: 11 }) : createElement('span', { class: 'log-caret-space' }),
+        ` ${formatTime(hit.at)}`),
       createElement('td', {}, `#${hit.tabId}`),
       createElement('td', {},
         createElement('a', { href: `?rule=${hit.ruleId}`, onclick: (e: Event) => {
           e.preventDefault();
+          e.stopPropagation();
           switchView('rules');
           selectRule(hit.ruleId);
         } }, hit.ruleName),
       ),
       createElement('td', {}, createElement('span', { class: `badge ${hit.engine === 'cdp' ? 'badge-cdp' : ''}` }, hit.engine)),
       createElement('td', { class: 'mono' }, hit.method),
-      createElement('td', { class: 'mono' }, String(hit.status)),
+      createElement('td', { class: 'mono' },
+        hit.change?.originalStatus !== undefined && hit.change.originalStatus !== hit.status
+          ? `${hit.change.originalStatus} → ${hit.status}`
+          : String(hit.status)),
       createElement('td', { class: 'url' }, hit.url),
-    ),
-  );
+    );
+    if (!isExpanded || !hit.change) return [row];
+    return [row, createElement('tr', { class: 'log-detail' },
+      createElement('td', { colspan: LOG_COLUMN_KEYS.length }, renderHitChange(hit.change, hit.status)))];
+  });
   container.replaceChildren(
     createElement('table', { class: 'log' },
       createElement('thead', {}, createElement('tr', {},
@@ -490,15 +600,20 @@ function switchView(view: PanelView): void {
 
 // ───────────────────────────── exportar / importar ─────────────────────────────
 
-function exportRules(): void {
-  const data = { format: EXPORT_FORMAT, version: EXPORT_VERSION, exportedAt: new Date().toISOString(), groups, rules };
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-  const link = createElement('a', {
-    href: URL.createObjectURL(blob),
-    download: `webhuttbr-regras-${new Date().toISOString().slice(0, 10)}.json`,
-  });
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+/** Nome de arquivo sem caracteres que os sistemas recusam. */
+function toFileNamePart(text: string): string {
+  return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'grupo';
+}
+
+/** Todas as regras e grupos, ou só um grupo e as regras dele (mesmo formato: importa igual). */
+function exportRules(groupId?: string): void {
+  const date = new Date().toISOString().slice(0, 10);
+  const group = groupId ? groups.find((g) => g.id === groupId) : undefined;
+  const exportedGroups = group ? [group] : groups;
+  const exportedRules = group ? rules.filter((r) => r.groupId === group.id) : rules;
+  const data = { format: EXPORT_FORMAT, version: EXPORT_VERSION, exportedAt: new Date().toISOString(), groups: exportedGroups, rules: exportedRules };
+  downloadJsonFile(data, group ? `webhuttbr-grupo-${toFileNamePart(group.name)}-${date}.json` : `webhuttbr-regras-${date}.json`);
+  if (group) showToast(t('panel.groupExported', { group: group.name, count: exportedRules.length }));
 }
 
 /**
@@ -520,7 +635,14 @@ async function importRulesFromFile(file: File): Promise<void> {
     const validGroups = (Array.isArray(data.groups) ? data.groups : [])
       .filter((g) => typeof g?.id === 'string' && typeof g?.name === 'string');
     const importedGroups = validGroups.map((group) => {
-      const newGroup = { ...createGroup(group.name), enabled: group.enabled, collapsed: group.collapsed };
+      const variables = Array.isArray(group.variables)
+        ? group.variables.filter((v) => typeof v?.name === 'string' && typeof v?.value === 'string' && v.name.trim())
+          .map((v) => ({ name: v.name.trim(), value: v.value }))
+        : [];
+      const newGroup: RuleGroup = {
+        ...createGroup(group.name), enabled: group.enabled !== false, collapsed: group.collapsed === true,
+        ...(variables.length ? { variables } : {}),
+      };
       groupIdMap.set(group.id, newGroup.id);
       return newGroup;
     });
@@ -659,7 +781,7 @@ async function initPanel(): Promise<void> {
     await clearHitLog();
     void renderLog();
   });
-  getElementById('export-rules').addEventListener('click', exportRules);
+  getElementById('export-rules').addEventListener('click', () => exportRules());
   getElementById('import-rules').addEventListener('click', () => getElementById('import-file').click());
   getElementById<HTMLInputElement>('import-file').addEventListener('change', (e) => {
     const input = e.target as HTMLInputElement;
@@ -703,7 +825,7 @@ async function initPanel(): Promise<void> {
     onCreateGroup: createGroupWithName,
     onCreateRule: (partial) => {
       if (!startNewRule(partial)) return;
-      isDraftDirty = true; // regra nova vinda da escuta ainda não foi salva
+      markDraftDirty(); // regra nova vinda da escuta ainda não foi salva
       switchView('rules');
       showToast(t('panel.ruleFromCapture'));
     },
@@ -712,9 +834,62 @@ async function initPanel(): Promise<void> {
   // Só depois da escuta pronta: o redesenho usa o estado dela.
   watchLanguageChanges(redrawPanelInCurrentLanguage);
   await renderGlobalToggle();
+  // Lido antes de restaurar o rascunho: a restauração reescreve a URL.
+  const params = new URLSearchParams(location.search);
+  const isDraftRestored = await restoreEditorDraft({ keepCurrentView: params.has('view') });
   renderRuleList();
-  showPanelTarget(new URLSearchParams(location.search), { isInitialLoad: true });
+  // Com o rascunho de volta, só troca de regra se o destino pedir (e aí pergunta se descarta).
+  if (!isDraftRestored || params.has('rule') || params.has('new') || params.has('newForTab') || params.has('view')) {
+    showPanelTarget(params, { isInitialLoad: !isDraftRestored });
+  }
+  initKeyboardShortcuts();
   listenForPanelTargetMessages((await chrome.tabs.getCurrent())?.id);
+}
+
+/** Painel reaberto com uma edição não salva: volta com ela no editor. */
+async function restoreEditorDraft({ keepCurrentView }: { keepCurrentView: boolean }): Promise<boolean> {
+  const stored = await getEditorDraft();
+  if (!stored) return false;
+  const existsInList = rules.some((r) => r.id === stored.rule.id);
+  draft = stored.rule;
+  // A regra pode ter sido excluída enquanto o painel estava fechado: volta como regra nova.
+  isDraftNew = stored.isNew || !existsInList;
+  selectedRuleId = isDraftNew ? undefined : stored.rule.id;
+  isDraftDirty = true;
+  // Painel aberto noutra aba (Configurações, Escuta…): o rascunho espera no editor, sem trocar de aba.
+  if (!keepCurrentView) {
+    switchView('rules');
+    history.replaceState(null, '', isDraftNew ? location.pathname : `?rule=${stored.rule.id}`);
+  }
+  renderEditor();
+  showToast(t('panel.draftRestored', { name: stored.rule.name }));
+  return true;
+}
+
+/**
+ * Ctrl/⌘+S salva a regra; Ctrl/⌘+Enter envia a requisição de teste; Esc fecha a importação de
+ * cURL. Os botões que os atalhos acionam têm `data-shortcut`.
+ */
+function initKeyboardShortcuts(): void {
+  document.addEventListener('keydown', (e) => {
+    const isRulesViewVisible = !getElementById('rules-view').classList.contains('hidden');
+    const isModifier = e.ctrlKey || e.metaKey;
+    const clickShortcut = (name: string) => document.querySelector<HTMLButtonElement>(`[data-shortcut="${name}"]:not([disabled])`)?.click();
+    if (isModifier && e.key.toLowerCase() === 's') {
+      e.preventDefault(); // sem isso o navegador abre "Salvar página como"
+      if (isRulesViewVisible && draft) void saveDraft();
+      return;
+    }
+    if (!isRulesViewVisible) return;
+    const target = e.target as HTMLElement | null;
+    // A caixa de importação de cURL já usa Ctrl+Enter para importar.
+    if (isModifier && e.key === 'Enter' && !target?.closest('.pm-import')) {
+      e.preventDefault();
+      clickShortcut('send');
+    } else if (e.key === 'Escape') {
+      clickShortcut('cancel-import');
+    }
+  });
 }
 
 void initPanel();

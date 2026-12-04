@@ -163,8 +163,11 @@
     <div class="listen-filters row">
       <input type="search" id="listen-search" placeholder="Filtrar por URL ou método" data-i18n-placeholder="listen.searchPlaceholder" class="grow" />
       <select id="listen-type-filter" style="width: 160px"></select>
+      <select id="listen-status-filter" style="width: 150px"></select>
       <label class="check small"><input type="checkbox" id="listen-only-errors" /> <span data-i18n="listen.onlyErrors">Só erros (4xx/5xx)</span></label>
+      <label class="check small"><input type="checkbox" id="listen-only-applied" /> <span data-i18n="listen.onlyApplied">Só alteradas por regra</span></label>
       <span class="muted small" id="listen-count"></span>
+      <button class="btn" id="listen-export-har" data-icon="upload" data-tone="outgoing" data-i18n-title="listen.exportHarTitle" data-i18n="listen.exportHar">Exportar HAR</button>
     </div>
     <div class="listen-body">
       <div id="listen-list"></div>

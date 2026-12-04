@@ -11,6 +11,7 @@ import {
   isTextBodyAction,
   mergeResponseHeaders,
 } from '../shared/body-transform';
+import { buildHitChange } from '../shared/hit-change';
 import { RuleHitCounter } from '../shared/hit-counter';
 import { findMatchingRule } from '../shared/match';
 import {
@@ -19,8 +20,9 @@ import {
   hasRequestChanges,
   isRuleNeedingRequestBody,
 } from '../shared/request-transform';
+import { isResponseStatusAccepted, resolveRuleForHit } from '../shared/response-sequence';
 import { renderRuleTemplates } from '../shared/template';
-import type { HeaderEntry, HitLogEntry, PageRulesPayload, PageEngineRule } from '../shared/types';
+import type { HeaderEntry, HitChange, HitLogEntry, PageRulesPayload, PageEngineRule } from '../shared/types';
 import { BRIDGE_EVENTS, dispatchBridgeEvent, parseBridgeEventDetail } from './bridge-events';
 import {
   type CapturedRequestInfo,
@@ -95,27 +97,28 @@ export function installPageEngine(): void {
     return rulesPayload?.rules.some(isRuleNeedingRequestBody) ?? false;
   }
 
-  function findPageRule(url: string, method: string, bodyText?: string): PageEngineRule | undefined {
+  function findPageRule(url: string, method: string, headers: HeaderEntry[], bodyText?: string): PageEngineRule | undefined {
     if (!rulesPayload?.enabled || rulesPayload.rules.length === 0) return undefined;
     return findMatchingRule(rulesPayload.rules, {
-      url, method, tabId: rulesPayload.tabId, engine: 'page', bodyText,
+      url, method, tabId: rulesPayload.tabId, engine: 'page', bodyText, headers,
       isWithinHitLimit: (rule) => hitCounter.isWithinHitLimit(rule),
     });
   }
 
   /** Como findPageRule, mas uma regra malformada vira "sem regra" em vez de quebrar a página. */
-  function findPageRuleSafely(url: string, method: string, bodyText?: string): PageEngineRule | undefined {
+  function findPageRuleSafely(url: string, method: string, headers: HeaderEntry[], bodyText?: string): PageEngineRule | undefined {
     try {
-      return findPageRule(url, method, bodyText);
+      return findPageRule(url, method, headers, bodyText);
     } catch (error) {
       warnRuleFailure(undefined, url, error);
       return undefined;
     }
   }
 
-  function reportRuleHit(rule: PageEngineRule, method: string, url: string, status: number): void {
+  function reportRuleHit(rule: PageEngineRule, method: string, url: string, status: number, change?: HitChange): void {
     const hit: Omit<HitLogEntry, 'tabId' | 'at'> = {
       ruleId: rule.id, ruleName: rule.name, engine: 'page', method, url, status,
+      ...(change ? { change } : {}),
     };
     dispatchBridgeEvent(BRIDGE_EVENTS.ruleHit, hit);
   }
@@ -147,6 +150,13 @@ export function installPageEngine(): void {
     originalResponse?: Response;
     /** URL que a página vê (a original, mesmo quando a regra redirecionou). */
     responseUrl: string;
+    /** Antes × depois, para o Log. */
+    change?: HitChange;
+    /**
+     * A regra não agiu: o status real ficou fora do "só alterar quando" e a requisição não foi
+     * alterada. A página recebe a resposta original e nada vai para o log.
+     */
+    isSkipped?: boolean;
   }
 
   /** A requisição como a página fez (antes das alterações da regra). */
@@ -219,16 +229,28 @@ export function installPageEngine(): void {
         headers: mergeResponseHeaders([], rule, { bodyChanged: true, finalBody: body }),
         body: textEncoder.encode(body).buffer as ArrayBuffer,
         responseUrl: request.url,
+        change: buildHitChange({ finalBody: body }),
       };
     }
 
     const changed = hasRequestChanges(rule.request) ? applyRequestChanges(rule, rule.request, request) : undefined;
     const response = await performRequestOrMarkFailure(() => sendRequest(changed));
-    const status = rule.response.status ?? response.status;
-    const statusText = rule.response.status ? getStatusText(status) : response.statusText;
     const originalHeaders = convertHeadersToEntries(response.headers);
     // Redirecionada pela regra: a página continua vendo a URL que pediu.
-    const responseUrl = changed && changed.url !== request.url ? request.url : (response.url || request.url);
+    const isRedirected = !!changed && changed.url !== request.url;
+    const responseUrl = isRedirected ? request.url : (response.url || request.url);
+    const redirectedTo = isRedirected ? changed.url : undefined;
+
+    if (!isResponseStatusAccepted(rule, response.status)) {
+      // Fora do "só alterar quando": a resposta segue como veio do servidor.
+      return {
+        status: response.status, statusText: response.statusText, headers: originalHeaders, body: null,
+        originalResponse: response, responseUrl, isSkipped: !changed,
+        change: buildHitChange({ originalStatus: response.status, redirectedTo }),
+      };
+    }
+    const status = rule.response.status ?? response.status;
+    const statusText = rule.response.status ? getStatusText(status) : response.statusText;
 
     if (!isTextBodyAction(rule.response.body)) {
       return {
@@ -237,6 +259,7 @@ export function installPageEngine(): void {
         body: null,
         originalResponse: response,
         responseUrl,
+        change: buildHitChange({ originalStatus: response.status, redirectedTo }),
       };
     }
 
@@ -252,6 +275,7 @@ export function installPageEngine(): void {
       headers: mergeResponseHeaders(originalHeaders, rule, { bodyChanged: true }),
       body: textEncoder.encode(finalText).buffer as ArrayBuffer,
       responseUrl,
+      change: buildHitChange({ originalStatus: response.status, redirectedTo, originalBody: originalText, finalBody: finalText }),
     };
   }
 
@@ -260,9 +284,9 @@ export function installPageEngine(): void {
     return !!rule.templatesEnabled || (rule.mode === 'modify' && !!rule.request && rule.request.body.type !== 'none');
   }
 
-  /** Regra com as variáveis {{…}} trocadas para esta requisição. */
+  /** Regra como vale nesta chamada: o passo da sequência e as variáveis {{…}} trocadas. */
   function prepareRuleForRequest(rule: PageEngineRule, request: PageRequest, hitCount: number): PageEngineRule {
-    return renderRuleTemplates(rule, { ...request, hitCount });
+    return renderRuleTemplates(resolveRuleForHit(rule, hitCount), { ...request, hitCount });
   }
 
   // ───────────────────────────── fetch ─────────────────────────────
@@ -348,12 +372,12 @@ export function installPageEngine(): void {
     try {
       if (!rulesPayload) await rulesReady;
       const bodyText = isAnyRuleNeedingRequestBody() ? await readFetchBodyText(input, init, method) : undefined;
-      rule = findPageRule(url, method, bodyText);
+      const headers = convertHeadersToEntries(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+      rule = findPageRule(url, method, headers, bodyText);
       if (rule) {
         hitCount = hitCounter.registerHit(rule);
         request = {
-          url, method, bodyText,
-          headers: convertHeadersToEntries(init?.headers ?? (input instanceof Request ? input.headers : undefined)),
+          url, method, bodyText, headers,
           signal: init?.signal ?? (input instanceof Request ? input.signal : undefined),
         };
         if (request.bodyText === undefined && isRuleUsingRequestBody(rule)) request.bodyText = await readFetchBodyText(input, init, method);
@@ -392,7 +416,8 @@ export function installPageEngine(): void {
       });
     } catch (error) {
       if (error instanceof RequestFailedError) {
-        if (rule.mode === 'fail') {
+        // O passo da sequência pode ser uma falha mesmo com a regra em outro modo.
+        if (preparedRule.mode === 'fail') {
           reportRuleHit(rule, method, url, 0);
           if (captureInfo) void captureFailedExchange(captureInfo, error.originalError, rule);
         }
@@ -406,7 +431,11 @@ export function installPageEngine(): void {
     if (result.originalResponse) {
       Object.defineProperty(response, 'redirected', { value: result.originalResponse.redirected });
     }
-    reportRuleHit(rule, method, url, result.status);
+    if (result.isSkipped) {
+      if (captureInfo) void captureFetchExchange(captureInfo, response.clone());
+      return response;
+    }
+    reportRuleHit(rule, method, url, result.status, result.change);
     if (captureInfo) void captureFetchExchange(captureInfo, response.clone(), rule);
     return response;
   }
@@ -539,8 +568,9 @@ export function installPageEngine(): void {
     };
 
     let result: RuleResponse;
+    let preparedRule = rule;
     try {
-      const preparedRule = prepareRuleForRequest(rule, request, hitCount);
+      preparedRule = prepareRuleForRequest(rule, request, hitCount);
       result = await buildRuleResponse(preparedRule, request, (changed) => {
         const hasBody = state.method !== 'GET' && state.method !== 'HEAD';
         return originalFetch(changed?.url ?? state.url, {
@@ -566,7 +596,7 @@ export function installPageEngine(): void {
         return;
       }
       const isTimeout = error.isTimeout || state.abortController.signal.reason === 'timeout';
-      if (rule.mode === 'fail') {
+      if (preparedRule.mode === 'fail') {
         reportRuleHit(rule, state.method, state.url, 0);
         if (captureInfo) void captureFailedExchange(captureInfo, error.originalError, rule);
         // "timeout" simulado sem xhr.timeout: o XHR só conhece timeout quando ele foi configurado.
@@ -603,7 +633,11 @@ export function installPageEngine(): void {
     setXhrReadyState(xhr, 4);
     dispatchXhrEvent(xhr, 'load', bytes.byteLength);
     dispatchXhrEvent(xhr, 'loadend', bytes.byteLength);
-    reportRuleHit(rule, state.method, state.url, result.status);
+    if (result.isSkipped) {
+      if (captureInfo) captureXhrExchange(xhr, captureInfo);
+      return;
+    }
+    reportRuleHit(rule, state.method, state.url, result.status, result.change);
     if (captureInfo) captureXhrExchange(xhr, captureInfo, rule);
   }
 
@@ -634,7 +668,7 @@ export function installPageEngine(): void {
     /** Decide a regra (já com as regras carregadas) e envia. */
     const sendWithRules = () => {
       const bodyText = isAnyRuleNeedingRequestBody() ? getXhrBodyText(body) : undefined;
-      const rule = findPageRuleSafely(state.url, state.method, bodyText);
+      const rule = findPageRuleSafely(state.url, state.method, state.headers, bodyText);
       if (rule) void fulfillXhrWithRule(this, state, rule, body, hitCounter.registerHit(rule));
       else sendOriginalXhr(this, state, body);
     };

@@ -11,13 +11,14 @@
  * - `guard`: o que apaga ou para (excluir, parar).
  */
 import {
-  Check, ChevronDown, CircleHelp, ChevronRight, ChevronUp, Circle, CircleCheck, CircleDot, CircleX, ClipboardPaste, Copy, Download,
+  Braces, Check, ChevronDown, CircleHelp, ChevronRight, ChevronUp, Circle, CircleCheck, CircleDot, CircleX, ClipboardPaste, Copy, Download,
   Eraser, FileJson, Folder, FolderPlus, Globe, Link2, Palette, PanelsTopLeft, Pause, Pencil, Plus, Radio,
   RotateCw, ScrollText, Send, Settings, Square, Trash2, TriangleAlert, Upload, WandSparkles, X, createElement,
   type IconNode,
 } from 'lucide';
 
 const ICONS = {
+  braces: Braces,
   check: Check,
   'chevron-down': ChevronDown,
   'chevron-right': ChevronRight,

@@ -1,12 +1,27 @@
 import { t } from './i18n';
+import { parseStatusFilter } from './response-sequence';
 import type {
-  BodyAction, CurlRequest, HeaderEntry, JsonPatchOperation, NameValueOperation, NetworkFailureReason, RequestChanges, Rule,
+  BodyAction, CurlRequest, HeaderEntry, JsonPatchOperation, NameValueCondition, NameValueOperation, NetworkFailureReason,
+  RequestChanges, ResponseSequence, ResponseSequenceStep, Rule, RuleMode,
 } from './types';
 
 export const NETWORK_FAILURE_REASONS: NetworkFailureReason[] = ['failed', 'offline', 'timeout', 'refused', 'blocked', 'hang'];
 
 /** Limite do "só nas N primeiras chamadas". */
 export const HIT_LIMIT_MAX = 10_000;
+
+/** Respostas extras da sequência (além da própria regra). */
+export const SEQUENCE_STEPS_MAX = 20;
+
+const DELAY_MAX_MS = 120_000;
+
+function isStatusInRange(status: number | undefined): boolean {
+  return status === undefined || (Number.isInteger(status) && status >= 100 && status <= 599);
+}
+
+function isDelayInRange(delayMs: number): boolean {
+  return Number.isFinite(delayMs) && delayMs >= 0 && delayMs <= DELAY_MAX_MS;
+}
 
 const HEADER_NAME_PATTERN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const GRAPHQL_NAME_PATTERN = /^[_A-Za-z][_0-9A-Za-z]*$/;
@@ -43,6 +58,21 @@ function getRequestChangesErrors(rule: Rule, changes: RequestChanges): string[] 
   return [...errors, ...getBodyActionErrors(changes.body)];
 }
 
+function getSequenceErrors(sequence: ResponseSequence): string[] {
+  const errors: string[] = [];
+  if (sequence.steps.length > SEQUENCE_STEPS_MAX) errors.push(t('validation.sequenceTooLong', { max: SEQUENCE_STEPS_MAX }));
+  sequence.steps.forEach((step, index) => {
+    const position = index + 2;
+    if (!isStatusInRange(step.status)) errors.push(t('validation.sequenceStatusRange', { position }));
+    if (!isDelayInRange(step.delayMs)) errors.push(t('validation.sequenceDelayRange', { position }));
+    if (step.mode === 'fail' && !NETWORK_FAILURE_REASONS.includes(step.failureReason ?? 'failed')) {
+      errors.push(t('validation.failureReasonInvalid'));
+    }
+    errors.push(...getBodyActionErrors(step.body));
+  });
+  return errors;
+}
+
 /** Lista os problemas que impedem salvar a regra (vazia = válida). */
 export function getRuleValidationErrors(rule: Rule): string[] {
   const errors: string[] = [];
@@ -57,11 +87,8 @@ export function getRuleValidationErrors(rule: Rule): string[] {
     }
   }
 
-  const status = rule.response.status;
-  if (status !== undefined && (!Number.isInteger(status) || status < 100 || status > 599)) {
-    errors.push(t('validation.statusRange'));
-  }
-  if (rule.delayMs < 0 || rule.delayMs > 120_000) errors.push(t('validation.delayRange'));
+  if (!isStatusInRange(rule.response.status)) errors.push(t('validation.statusRange'));
+  if (!isDelayInRange(rule.delayMs)) errors.push(t('validation.delayRange'));
 
   if (rule.response.headers.some((h) => h.name.trim() && !HEADER_NAME_PATTERN.test(h.name.trim()))) {
     errors.push(t('validation.headerNameInvalid'));
@@ -78,6 +105,18 @@ export function getRuleValidationErrors(rule: Rule): string[] {
     errors.push(t('validation.failureReasonInvalid'));
   }
   if (rule.mode === 'modify' && rule.request) errors.push(...getRequestChangesErrors(rule, rule.request));
+
+  if (rule.match.requestHeaders?.some((c) => c.name.trim() && !HEADER_NAME_PATTERN.test(c.name.trim()))) {
+    errors.push(t('validation.conditionHeaderNameInvalid'));
+  }
+  const probability = rule.match.probability;
+  if (probability !== undefined && (!Number.isInteger(probability) || probability < 1 || probability > 99)) {
+    errors.push(t('validation.probabilityRange'));
+  }
+  if (rule.response.whenStatus !== undefined && !parseStatusFilter(rule.response.whenStatus)) {
+    errors.push(t('validation.whenStatusInvalid'));
+  }
+  if (rule.sequence) errors.push(...getSequenceErrors(rule.sequence));
   if (rule.scope.type === 'tab' && rule.scope.tabId < 0 && rule.enabled) {
     errors.push(t('validation.tabClosed'));
   }
@@ -136,6 +175,42 @@ function convertToNameValueOperations(value: unknown): NameValueOperation[] | un
     : undefined;
 }
 
+function isRuleMode(value: unknown): value is RuleMode {
+  return value === 'modify' || value === 'mock' || value === 'fail';
+}
+
+/** undefined = ausente; null = malformado (a regra é recusada). */
+function convertToNameValueConditions(value: unknown): NameValueCondition[] | undefined | null {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) return null;
+  const conditions = value.filter((c): c is NameValueCondition => isRecord(c) && isString(c.name) && (c.value === undefined || isString(c.value)));
+  if (conditions.length !== value.length) return null;
+  const named = conditions.filter((c) => c.name.trim()).map((c) => ({ name: c.name.trim(), value: c.value ?? '' }));
+  return named.length ? named : undefined;
+}
+
+/** undefined = ausente; null = malformado (a regra é recusada). */
+function convertToResponseSequence(value: unknown): ResponseSequence | undefined | null {
+  if (value === undefined) return undefined;
+  if (!isRecord(value) || !Array.isArray(value.steps)) return null;
+  const steps: ResponseSequenceStep[] = [];
+  for (const raw of value.steps) {
+    if (!isRecord(raw) || !isRuleMode(raw.mode)) return null;
+    const body = convertToBodyAction(raw.body);
+    if (!body) return null;
+    if ((raw.status !== undefined && typeof raw.status !== 'number') || (raw.delayMs !== undefined && typeof raw.delayMs !== 'number')) return null;
+    if (raw.failureReason !== undefined && !NETWORK_FAILURE_REASONS.includes(raw.failureReason as NetworkFailureReason)) return null;
+    steps.push({
+      mode: raw.mode,
+      ...(raw.mode === 'fail' ? { failureReason: (raw.failureReason as NetworkFailureReason | undefined) ?? 'failed' } : {}),
+      ...(typeof raw.status === 'number' ? { status: raw.status } : {}),
+      body,
+      delayMs: typeof raw.delayMs === 'number' ? raw.delayMs : 0,
+    });
+  }
+  return steps.length ? { steps, loop: value.loop === true } : undefined;
+}
+
 /** undefined = ausente; null = malformado (a regra é recusada). */
 function convertToRequestChanges(value: unknown): RequestChanges | undefined | null {
   if (value === undefined) return undefined;
@@ -175,7 +250,7 @@ export function convertImportedDataToRule(data: unknown): Rule | undefined {
 
   const engine = data.engine ?? 'page';
   const mode = data.mode ?? 'modify';
-  if ((engine !== 'page' && engine !== 'cdp') || (mode !== 'modify' && mode !== 'mock' && mode !== 'fail')) return undefined;
+  if ((engine !== 'page' && engine !== 'cdp') || !isRuleMode(mode)) return undefined;
   const delayMs = data.delayMs ?? 0;
   if (typeof delayMs !== 'number') return undefined;
   if ((match.graphqlOperation !== undefined && !isString(match.graphqlOperation))
@@ -185,6 +260,12 @@ export function convertImportedDataToRule(data: unknown): Rule | undefined {
   if (failureReason !== undefined && !NETWORK_FAILURE_REASONS.includes(failureReason as NetworkFailureReason)) return undefined;
   const request = convertToRequestChanges(data.request);
   if (request === null) return undefined;
+  const requestHeaders = convertToNameValueConditions(match.requestHeaders);
+  const queryParams = convertToNameValueConditions(match.queryParams);
+  const sequence = convertToResponseSequence(data.sequence);
+  if (requestHeaders === null || queryParams === null || sequence === null) return undefined;
+  if ((match.probability !== undefined && typeof match.probability !== 'number')
+    || (response.whenStatus !== undefined && !isString(response.whenStatus))) return undefined;
 
   const scope = isRecord(data.scope) && data.scope.type === 'tab'
     ? { type: 'tab' as const, tabId: -1, ...(isString(data.scope.tabTitle) ? { tabTitle: data.scope.tabTitle } : {}) }
@@ -205,13 +286,22 @@ export function convertImportedDataToRule(data: unknown): Rule | undefined {
       ...(isString(match.graphqlOperation) && match.graphqlOperation.trim() ? { graphqlOperation: match.graphqlOperation.trim() } : {}),
       ...(isString(match.bodyContains) && match.bodyContains ? { bodyContains: match.bodyContains } : {}),
       ...(typeof match.hitLimit === 'number' ? { hitLimit: match.hitLimit } : {}),
+      ...(requestHeaders ? { requestHeaders } : {}),
+      ...(queryParams ? { queryParams } : {}),
+      ...(typeof match.probability === 'number' ? { probability: match.probability } : {}),
     },
     mode,
     ...(mode === 'fail' ? { failureReason: (failureReason as NetworkFailureReason | undefined) ?? 'failed' } : {}),
     ...(request ? { request } : {}),
     ...(data.templatesEnabled === true ? { templatesEnabled: true } : {}),
-    response: { ...(response.status !== undefined ? { status: response.status } : {}), headers, body },
+    response: {
+      ...(response.status !== undefined ? { status: response.status } : {}),
+      headers,
+      body,
+      ...(mode === 'modify' && isString(response.whenStatus) && response.whenStatus.trim() ? { whenStatus: response.whenStatus.trim() } : {}),
+    },
     delayMs,
+    ...(sequence ? { sequence } : {}),
     ...(convertToCurlRequest(data.curl) ? { curl: convertToCurlRequest(data.curl) } : {}),
     createdAt: typeof data.createdAt === 'number' ? data.createdAt : now,
     updatedAt: now,

@@ -35,6 +35,14 @@ export function getElementById<T extends HTMLElement>(id: string): T {
   return element as T;
 }
 
+/** Baixa um JSON como arquivo (exportações). */
+export function downloadJsonFile(data: unknown, fileName: string): void {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const link = createElement('a', { href: URL.createObjectURL(blob), download: fileName });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
 /** Mensagem temporária no canto da tela. */
 export function showToast(message: string, kind: 'ok' | 'error' = 'ok'): void {
   const toast = createElement('div', { class: `toast toast-${kind}` }, message);

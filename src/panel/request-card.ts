@@ -10,12 +10,13 @@ import { CurlParseError, buildCurlCommand, parseCurlCommand } from '../shared/cu
 import { createElement, showToast } from '../shared/dom';
 import { createIcon } from '../shared/icons';
 import { isDefaultRuleName, t, type TranslationKey } from '../shared/i18n';
-import { isUrlMatching } from '../shared/match';
+import { getQueryEntries, isNameValueConditionMatching, isUrlMatching } from '../shared/match';
 import { isRequestBodyConditionMatching, isRuleNeedingRequestBody } from '../shared/request-transform';
 import { HIT_LIMIT_MAX } from '../shared/rule-validation';
 import { renderRuleTemplates } from '../shared/template';
 import type { CurlExecutionResult, CurlRequest, HeaderEntry, Rule, RuntimeMessage, UrlMatchType } from '../shared/types';
 import { createKvScrollArea, getKvRowAttributes, scrollKvAreaToEndOnNextRender } from './kv-scroll';
+import { renderNameValueListEditor } from './list-editors';
 
 export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'];
 
@@ -41,6 +42,15 @@ interface RequestCardUiState {
   result?: CurlExecutionResult;
 }
 const uiStateByRule = new Map<string, RequestCardUiState>();
+
+/**
+ * Body em texto da última resposta do "Enviar" desta regra (undefined = ainda não enviou, falhou,
+ * é binária ou veio cortada). Serve de amostra para testar regex e escolher campos JSON.
+ */
+export function getTestResponseBody(ruleId: string): string | undefined {
+  const result = uiStateByRule.get(ruleId)?.result;
+  return result?.ok && !result.isBinary && !result.isTruncated ? result.body : undefined;
+}
 
 function getUiState(draft: Rule): RequestCardUiState {
   let state = uiStateByRule.get(draft.id);
@@ -205,7 +215,7 @@ function renderImportArea(draft: Rule, state: RequestCardUiState, { redrawEditor
     textarea,
     createElement('div', { class: 'row' },
       createElement('button', { class: 'btn btn-primary', onclick: applyCurl }, t('panel.import')),
-      createElement('button', { class: 'btn', onclick: () => { state.isImportOpen = false; redrawEditor(); } }, t('common.cancel')),
+      createElement('button', { class: 'btn', 'data-shortcut': 'cancel-import', onclick: () => { state.isImportOpen = false; redrawEditor(); } }, t('common.cancel')),
     ),
   );
 }
@@ -263,7 +273,7 @@ function renderRequestBar(
     methodSelect,
     urlInput,
     createElement('button', {
-      class: 'btn btn-primary pm-send', disabled: state.isSending,
+      class: 'btn btn-primary pm-send', disabled: state.isSending, 'data-shortcut': 'send', title: t('request.sendTitle'),
       onclick: () => void sendTestRequest(draft, state, redrawEditor),
     }, createIcon(state.isSending ? 'reload' : 'send'), ` ${state.isSending ? t('request.sending') : t('request.send')}`),
     createElement('button', {
@@ -346,15 +356,25 @@ function renderInterceptPattern(draft: Rule, state: RequestCardUiState, commitDr
 /** Aberto/fechado por regra, preservado entre redesenhos. */
 const conditionsOpenByRuleId = new Map<string, boolean>();
 
-/** Condições além da URL/método: operação GraphQL, texto no body e limite de chamadas. */
-function renderMatchConditions(draft: Rule, onValueChanged: () => void): HTMLElement {
-  const activeCount = [draft.match.graphqlOperation?.trim(), draft.match.bodyContains, draft.match.hitLimit].filter(Boolean).length;
+function countActiveConditions(match: Rule['match']): number {
+  return [
+    match.graphqlOperation?.trim(), match.bodyContains, match.hitLimit, match.probability,
+    match.requestHeaders?.some((c) => c.name.trim()), match.queryParams?.some((c) => c.name.trim()),
+  ].filter(Boolean).length;
+}
+
+/**
+ * Condições além da URL/método: operação GraphQL, texto no body, limite de chamadas, chance,
+ * headers e query params da requisição.
+ */
+function renderMatchConditions(draft: Rule, commitDraftChange: () => void, onValueChanged: () => void): HTMLElement {
+  const activeCount = countActiveConditions(draft.match);
   const details = createElement('details', { class: 'pm-conditions' });
   details.open = conditionsOpenByRuleId.get(draft.id) ?? activeCount > 0;
   details.addEventListener('toggle', () => conditionsOpenByRuleId.set(draft.id, details.open));
   const countLabel = createElement('span', { class: 'muted small' }, activeCount ? t('conditions.activeCount', { count: activeCount }) : '');
   const updateCount = () => {
-    const count = [draft.match.graphqlOperation?.trim(), draft.match.bodyContains, draft.match.hitLimit].filter(Boolean).length;
+    const count = countActiveConditions(draft.match);
     countLabel.textContent = count ? t('conditions.activeCount', { count }) : '';
   };
   const setOptional = <K extends 'graphqlOperation' | 'bodyContains'>(key: K, value: string) => {
@@ -363,6 +383,19 @@ function renderMatchConditions(draft: Rule, onValueChanged: () => void): HTMLEle
     updateCount();
     onValueChanged();
   };
+  const setOptionalNumber = (key: 'hitLimit' | 'probability', value: string) => {
+    if (value === '') delete draft.match[key];
+    else draft.match[key] = Number(value);
+    updateCount();
+    onValueChanged();
+  };
+  const listCallbacks = {
+    onStructureChanged: commitDraftChange,
+    onValueChanged: () => { updateCount(); onValueChanged(); },
+  };
+  // A lista nasce quando o usuário adiciona a primeira linha; vazia, some ao salvar.
+  draft.match.requestHeaders ??= [];
+  draft.match.queryParams ??= [];
 
   const field = (label: string, input: HTMLElement) => createElement('label', { class: 'field' }, label, input);
   details.append(
@@ -379,16 +412,27 @@ function renderMatchConditions(draft: Rule, onValueChanged: () => void): HTMLEle
         })),
         field(t('conditions.hitLimit'), createElement('input', {
           type: 'number', min: 1, max: HIT_LIMIT_MAX, value: draft.match.hitLimit ?? '', placeholder: t('conditions.hitLimitAlways'),
-          oninput: (e: Event) => {
-            const value = (e.target as HTMLInputElement).value;
-            if (value === '') delete draft.match.hitLimit;
-            else draft.match.hitLimit = Number(value);
-            updateCount();
-            onValueChanged();
-          },
+          oninput: (e: Event) => setOptionalNumber('hitLimit', (e.target as HTMLInputElement).value),
+        })),
+        field(t('conditions.probability'), createElement('input', {
+          type: 'number', min: 1, max: 99, value: draft.match.probability ?? '', placeholder: '100',
+          oninput: (e: Event) => setOptionalNumber('probability', (e.target as HTMLInputElement).value),
         })),
       ),
       createElement('div', { class: 'help' }, t('conditions.help')),
+      createElement('div', { class: 'stack' },
+        createElement('span', { class: 'muted small' }, t('conditions.requestHeaders')),
+        renderNameValueListEditor(draft.match.requestHeaders, 'condition-headers', {
+          add: t('editor.addHeader'), namePlaceholder: 'X-Tenant', valuePlaceholder: t('conditions.valuePlaceholder'), remove: t('conditions.remove'),
+        }, listCallbacks),
+      ),
+      createElement('div', { class: 'stack' },
+        createElement('span', { class: 'muted small' }, t('conditions.queryParams')),
+        renderNameValueListEditor(draft.match.queryParams, 'condition-query', {
+          add: t('requestChanges.addParam'), namePlaceholder: 'page', valuePlaceholder: t('conditions.valuePlaceholder'), remove: t('conditions.remove'),
+        }, listCallbacks),
+      ),
+      createElement('div', { class: 'help' }, t('conditions.entriesHelp')),
     ),
   );
   return details;
@@ -412,11 +456,14 @@ function renderMatchTester(draft: Rule): HTMLElement {
     const urlMatches = isUrlMatching(urlInput.value, draft.match.url, draft.match.matchType);
     const methodMatches = draft.match.methods.length === 0 || draft.match.methods.includes(methodSelect.value);
     const bodyMatches = isRequestBodyConditionMatching(draft, { url: urlInput.value, bodyText: bodyInput.value || undefined });
-    const matches = urlMatches && methodMatches && bodyMatches;
+    // Headers não entram no teste (não há como digitá-los aqui); a query vem da própria URL.
+    const queryMatches = isNameValueConditionMatching(getQueryEntries(urlInput.value), draft.match.queryParams, false);
+    const matches = urlMatches && methodMatches && bodyMatches && queryMatches;
     const message = matches ? t('request.testMatches')
       : !urlMatches ? t('request.testNoMatch')
         : !methodMatches ? t('request.testMethodMismatch')
-          : t('request.testBodyMismatch');
+          : !bodyMatches ? t('request.testBodyMismatch')
+            : t('request.testQueryMismatch');
     resultLabel.replaceChildren(createIcon(matches ? 'circle-check' : 'circle-x'), ` ${message}`);
     resultLabel.className = `small ${matches ? 'status-ok' : 'status-error'}`;
   };
@@ -579,7 +626,7 @@ export function renderRequestCard(draft: Rule, callbacks: RequestCardCallbacks):
     renderRequestBar(draft, state, { redrawEditor, commitDraftChange }, onValueChanged),
     state.isImportOpen ? renderImportArea(draft, state, { redrawEditor, commitDraftChange }) : null,
     renderInterceptPattern(draft, state, commitDraftChange, onValueChanged),
-    renderMatchConditions(draft, onValueChanged),
+    renderMatchConditions(draft, commitDraftChange, onValueChanged),
     renderTabs(requestTabs, state.requestTab, (tab) => { state.requestTab = tab; redrawEditor(); }),
     renderRequestTabContent(draft, state, commitDraftChange, onValueChanged),
     renderResponsePanel(draft, state, { redrawEditor, commitDraftChange }),

@@ -35,6 +35,11 @@ const server = http.createServer((req, res) => {
         custom: req.headers['x-custom'] ?? null, removed: req.headers['x-remove'] ?? null, body,
       }));
     });
+  } else if (url.pathname === '/api/status') {
+    // Responde o status pedido (?code=500), para o "só alterar quando o servidor responder".
+    const code = Number(url.searchParams.get('code') ?? 200);
+    res.writeHead(code, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ code }));
   } else if (url.pathname === '/api/echo') {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ cookie: req.headers.cookie ?? null, ua: req.headers['user-agent'], method: req.method }));
@@ -329,6 +334,118 @@ try {
     cdpFeatures.inspect.path === '/api/v2/inspect' && cdpFeatures.inspect.query.veio === 'cdp' && cdpFeatures.inspect.custom === 'cdp'
       && cdpFeatures.inspect.removed === null && cdpFeatures.inspect.body === 'novo-body' && cdpFeatures.changedHeader === 'sim',
     JSON.stringify(cdpFeatures.inspect));
+
+  // ── 19. Sequência de respostas, condições de header/query, "só alterar quando", variáveis do grupo e log antes × depois ──
+  const envGroup = { id: crypto.randomUUID(), name: 'Dev', enabled: true, collapsed: false, createdAt: Date.now(), variables: [{ name: 'baseUrl', value: 'http://dev.local' }] };
+  await worker.evaluate((g) => chrome.storage.local.set({ 'webhutt.groups': g }), [envGroup]);
+  await setRules([
+    makeRule({
+      name: 'sequência', mode: 'mock', match: { url: '/api/seq', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'replace', content: '{"n":1}' } },
+      sequence: { loop: false, steps: [
+        { mode: 'fail', failureReason: 'failed', body: { type: 'none' }, delayMs: 0 },
+        { mode: 'mock', status: 503, body: { type: 'replace', content: '{"n":3}' }, delayMs: 0 },
+      ] },
+    }),
+    makeRule({ name: 'tenant', mode: 'mock', match: { url: '/api/echo', matchType: 'contains', methods: [], requestHeaders: [{ name: 'x-tenant', value: 'acme*' }] },
+      response: { headers: [], body: { type: 'replace', content: '{"tenant":true}' } } }),
+    makeRule({ name: 'página 2', mode: 'mock', match: { url: '/api/lista', matchType: 'contains', methods: [], queryParams: [{ name: 'page', value: '2' }] },
+      response: { headers: [], body: { type: 'replace', content: '{"pagina":2}' } } }),
+    makeRule({ name: 'só 5xx', match: { url: '/api/status', matchType: 'contains', methods: [] },
+      response: { status: 200, headers: [], body: { type: 'replace', content: '{"amigavel":true}' }, whenStatus: '5xx' } }),
+    makeRule({ name: 'variável do grupo', groupId: envGroup.id, mode: 'mock', templatesEnabled: true, match: { url: '/api/env', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'replace', content: '{"base":"{{vars.baseUrl}}"}' } } }),
+  ]);
+  await pageF.reload();
+  await delay(300);
+  const extras = await pageF.evaluate(async () => {
+    const seq = [];
+    for (let i = 0; i < 4; i++) {
+      seq.push(await fetch('/api/seq').then(async (r) => `${r.status}:${(await r.json()).n}`, (e) => e.name));
+    }
+    const seqXhr = await new Promise((resolve) => {
+      const request = new XMLHttpRequest();
+      request.open('GET', '/api/seq');
+      request.onload = () => resolve(request.status);
+      request.send();
+    });
+    const tenant = await fetch('/api/echo', { headers: { 'X-Tenant': 'acme-sp' } }).then((r) => r.json());
+    const noTenant = await fetch('/api/echo').then((r) => r.json());
+    const page2 = await fetch('/api/lista?page=2').then((r) => r.status === 200 ? r.json() : r.status);
+    const page20 = await fetch('/api/lista?page=20').then((r) => r.status);
+    const status500 = await fetch('/api/status?code=500').then(async (r) => ({ status: r.status, body: await r.json() }));
+    const status201 = await fetch('/api/status?code=201').then(async (r) => ({ status: r.status, body: await r.json() }));
+    const env = await fetch('/api/env').then((r) => r.json());
+    return { seq, seqXhr, tenant, noTenant, page2, page20, status500, status201, env };
+  });
+  check('page: sequência (1ª mock, 2ª falha, 3ª 503, depois repete a última)', extras.seq.join() === '200:1,TypeError,503:3,503:3' && extras.seqXhr === 503, JSON.stringify(extras.seq));
+  check('page: condição de header com curinga', extras.tenant.tenant === true && extras.noTenant.tenant === undefined, JSON.stringify([extras.tenant, extras.noTenant]));
+  check('page: condição de query (page=2 casa, page=20 não)', extras.page2.pagina === 2 && extras.page20 === 404, JSON.stringify([extras.page2, extras.page20]));
+  check('page: "só alterar quando" troca só o 5xx', extras.status500.status === 200 && extras.status500.body.amigavel === true
+    && extras.status201.status === 201 && extras.status201.body.code === 201, JSON.stringify([extras.status500, extras.status201]));
+  check('page: variável do grupo {{vars.baseUrl}}', extras.env.base === 'http://dev.local', JSON.stringify(extras.env));
+  await delay(300);
+  const extrasLog = await worker.evaluate(async () => (await chrome.storage.session.get('webhutt.hitLog'))['webhutt.hitLog'] ?? []);
+  const friendlyHits = extrasLog.filter((hit) => hit.ruleName === 'só 5xx');
+  check('log: antes × depois do "só 5xx" (e o 201 fora do filtro não entra)',
+    friendlyHits.length === 1 && friendlyHits[0].change?.originalStatus === 500 && friendlyHits[0].change.originalBody === '{"code":500}'
+      && friendlyHits[0].change.finalBody === '{"amigavel":true}', JSON.stringify(friendlyHits));
+
+  // Os mesmos recursos pelo motor CDP: a sequência com mock força a pausa na etapa Request.
+  await setRules([
+    makeRule({
+      name: 'cdp sequência', engine: 'cdp', match: { url: '/api/data', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'jsonPatch', operations: [{ op: 'set', path: 'price', value: '1' }] } },
+      sequence: { loop: true, steps: [{ mode: 'mock', status: 201, body: { type: 'replace', content: '{"price":2}' }, delayMs: 0 }] },
+    }),
+    makeRule({ name: 'cdp tenant', engine: 'cdp', mode: 'mock', match: { url: '/api/echo', matchType: 'contains', methods: [], requestHeaders: [{ name: 'X-Tenant', value: '' }] },
+      response: { headers: [], body: { type: 'replace', content: '{"tenant":"cdp"}' } } }),
+    makeRule({ name: 'cdp só 5xx', engine: 'cdp', match: { url: '/api/status', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'replace', content: '{"amigavel":"cdp"}' }, whenStatus: '500, 502-504' } }),
+  ]);
+  await delay(800);
+  const cdpExtras = await pageB.evaluate(async () => {
+    const prices = [];
+    for (let i = 0; i < 3; i++) prices.push(await fetch('/api/data').then(async (r) => `${r.status}:${(await r.json()).price}`));
+    const tenant = await fetch('/api/echo', { headers: { 'X-Tenant': 'x' } }).then((r) => r.json());
+    const noTenant = await fetch('/api/echo').then((r) => r.json());
+    const s503 = await fetch('/api/status?code=503').then((r) => r.json());
+    const s501 = await fetch('/api/status?code=501').then((r) => r.json());
+    return { prices, tenant, noTenant, s503, s501 };
+  });
+  check('cdp: sequência alternando alterar e mock (loop)', cdpExtras.prices.join() === '200:1,201:2,200:1', cdpExtras.prices.join());
+  check('cdp: condição de header', cdpExtras.tenant.tenant === 'cdp' && cdpExtras.noTenant.tenant === undefined, JSON.stringify([cdpExtras.tenant, cdpExtras.noTenant]));
+  check('cdp: "só alterar quando" respeita a lista de status', cdpExtras.s503.amigavel === 'cdp' && cdpExtras.s501.code === 501, JSON.stringify([cdpExtras.s503, cdpExtras.s501]));
+  // Interface: Log expande o antes × depois; editor com sequência, regex e campos JSON abre sem erros.
+  const extrasPanel = await browser.newPage();
+  await extrasPanel.setViewport({ width: 1400, height: 1000 });
+  const extrasPanelErrors = [];
+  extrasPanel.on('pageerror', (e) => extrasPanelErrors.push(e.message));
+  await extrasPanel.goto(`chrome-extension://${extensionId}/panel.html?view=log`);
+  await delay(400);
+  await extrasPanel.click('table.log tr.has-change');
+  await delay(300);
+  const diffLines = await extrasPanel.$$eval('.log-change pre.diff > div', (lines) => lines.map((line) => line.className));
+  check('UI/log: linha abre a comparação linha a linha', diffLines.includes('diff-added') && diffLines.includes('diff-removed'), diffLines.join());
+  await extrasPanel.screenshot({ path: path.join(screenshotDir, 'log-diff.png') });
+  const editorRule = makeRule({
+    name: 'editor completo', match: { url: '/api/data', matchType: 'contains', methods: [], requestHeaders: [{ name: 'X-A', value: '1' }], probability: 50 },
+    response: { headers: [], body: { type: 'regex', pattern: 'Ana', flags: 'g', replacement: 'Bia' }, whenStatus: '5xx' },
+    sequence: { loop: false, steps: [{ mode: 'mock', body: { type: 'jsonPatch', operations: [{ op: 'set', path: 'a', value: '1' }] }, delayMs: 0 }] },
+  });
+  await setRules([editorRule]);
+  await extrasPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${editorRule.id}`);
+  await delay(500);
+  const editorState = await extrasPanel.evaluate(() => ({
+    steps: document.querySelectorAll('.sequence-step').length,
+    whenStatus: [...document.querySelectorAll('input')].some((input) => input.value === '5xx'),
+    regexStatus: document.querySelector('.grid-3 + .small')?.textContent ?? '',
+  }));
+  check('UI/editor: sequência, "só alterar quando" e teste de regex aparecem', editorState.steps === 1 && editorState.whenStatus && editorState.regexStatus !== '', JSON.stringify(editorState));
+  await extrasPanel.screenshot({ path: path.join(screenshotDir, 'editor-recursos-novos.png'), fullPage: true });
+  check('UI/recursos novos: sem erros de JavaScript', extrasPanelErrors.length === 0, extrasPanelErrors.join(' | '));
+  await extrasPanel.close();
+  await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.groups': [] }));
 
   // HAR do DevTools → mocks num grupo novo desligado; editor com lista longa rola depois de 6 linhas.
   const harPath = path.join(userDataDir, 'tela.har');

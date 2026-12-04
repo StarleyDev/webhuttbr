@@ -1,3 +1,4 @@
+import { dropOldHitBodies } from '../shared/hit-change';
 import { getHitLog, saveHitLog } from '../shared/storage';
 import type { HitLogEntry } from '../shared/types';
 
@@ -25,6 +26,6 @@ export function saveRuleHit(entry: HitLogEntry): void {
   hitCountByTab.set(entry.tabId, (hitCountByTab.get(entry.tabId) ?? 0) + 1);
   void setBadgeForTab(entry.tabId);
   pendingWrite = pendingWrite
-    .then(async () => saveHitLog([...(await getHitLog()), entry]))
+    .then(async () => saveHitLog(dropOldHitBodies([...(await getHitLog()), entry])))
     .catch(() => undefined);
 }

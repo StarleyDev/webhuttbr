@@ -2,15 +2,23 @@ import { isRuleApplicableToTab } from './match';
 import type { ListenState, PageEngineRule, PageRulesPayload, Rule, RuleGroup, Settings } from './types';
 
 /**
- * Regras como os motores devem enxergá-las: `enabled` já considera o grupo
- * (regra ativa em grupo desligado = desligada). Não altera as regras originais.
+ * Regras como os motores devem enxergá-las: `enabled` já considera o grupo (regra ativa em grupo
+ * desligado = desligada) e `groupVariables` traz as variáveis do grupo. Não altera as originais.
  */
 export function applyGroupStateToRules(rules: Rule[], groups: RuleGroup[]): Rule[] {
-  const disabledGroupIds = new Set(groups.filter((g) => !g.enabled).map((g) => g.id));
-  if (disabledGroupIds.size === 0) return rules;
-  return rules.map((rule) =>
-    rule.enabled && rule.groupId && disabledGroupIds.has(rule.groupId) ? { ...rule, enabled: false } : rule,
-  );
+  const groupsById = new Map(groups.map((g) => [g.id, g]));
+  return rules.map((rule) => {
+    const group = rule.groupId ? groupsById.get(rule.groupId) : undefined;
+    if (!group) return rule;
+    const isDisabledByGroup = rule.enabled && !group.enabled;
+    const variables = group.variables?.filter((v) => v.name.trim());
+    if (!isDisabledByGroup && !variables?.length) return rule;
+    return {
+      ...rule,
+      ...(isDisabledByGroup ? { enabled: false } : {}),
+      ...(variables?.length ? { groupVariables: variables } : {}),
+    };
+  });
 }
 
 /** Só os campos que o motor página usa (o payload vai para o mundo da página). */
@@ -22,6 +30,9 @@ export function convertRuleToPageEngineRule(rule: Rule): PageEngineRule {
     ...(rule.mode === 'fail' && rule.failureReason ? { failureReason: rule.failureReason } : {}),
     ...(rule.mode === 'modify' && rule.request ? { request: rule.request } : {}),
     ...(rule.templatesEnabled ? { templatesEnabled: true } : {}),
+    ...(rule.sequence?.steps.length ? { sequence: rule.sequence } : {}),
+    // Variáveis do grupo só vão para a página quando a regra usa variáveis.
+    ...(rule.templatesEnabled && rule.groupVariables?.length ? { groupVariables: rule.groupVariables } : {}),
   };
 }
 

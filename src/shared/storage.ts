@@ -1,4 +1,4 @@
-import type { Appearance, CdpStatus, Language, PanelLayout, HitLogEntry, ListenState, Rule, RuleGroup, Settings } from './types';
+import type { Appearance, CdpStatus, EditorDraft, Language, PanelLayout, HitLogEntry, ListenState, Rule, RuleGroup, Settings } from './types';
 
 /**
  * Chaves de storage — cada uma guarda um único tipo de dado.
@@ -14,6 +14,7 @@ export const STORAGE_KEYS = {
   hitLog: 'webhutt.hitLog', // session — HitLogEntry[]
   cdpStatus: 'webhutt.cdpStatus', // session — CdpStatus
   listenState: 'webhutt.listenState', // session — ListenState (os content scripts recebem por mensagem)
+  editorDraft: 'webhutt.editorDraft', // session — EditorDraft (regra em edição ainda não salva)
 } as const;
 
 export const DEFAULT_LISTEN_STATE: ListenState = { active: false, scope: { type: 'global' }, engine: 'page' };
@@ -173,6 +174,20 @@ export async function getListenState(): Promise<ListenState> {
 
 export async function saveListenState(state: ListenState): Promise<void> {
   await chrome.storage.session.set({ [STORAGE_KEYS.listenState]: state });
+}
+
+/** Regra em edição que ainda não foi salva (sobrevive a fechar e reabrir o painel). */
+export async function getEditorDraft(): Promise<EditorDraft | undefined> {
+  const data = await chrome.storage.session.get(STORAGE_KEYS.editorDraft);
+  return data[STORAGE_KEYS.editorDraft] as EditorDraft | undefined;
+}
+
+export async function saveEditorDraft(draft: EditorDraft): Promise<void> {
+  await chrome.storage.session.set({ [STORAGE_KEYS.editorDraft]: draft });
+}
+
+export async function removeEditorDraft(): Promise<void> {
+  await chrome.storage.session.remove(STORAGE_KEYS.editorDraft);
 }
 
 export function createRuleId(): string {

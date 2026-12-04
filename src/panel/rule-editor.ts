@@ -7,8 +7,9 @@ import type { NetworkFailureReason, Rule, RuleEngine, RuleGroup, RuleMode } from
 import { renderBodyActionEditor } from './body-action-editor';
 import { limitKvScrollAreas, restoreKvScrollPositions, saveKvScrollPositions } from './kv-scroll';
 import { renderHeadersEditor } from './list-editors';
-import { renderRequestCard } from './request-card';
+import { getTestResponseBody, renderRequestCard } from './request-card';
 import { renderRequestChangesCard } from './request-changes-editor';
+import { renderSequenceCard } from './sequence-editor';
 
 export interface OpenTabOption {
   id: number;
@@ -122,6 +123,18 @@ function renderResponseEditor(draft: Rule, commitDraftChange: () => void, onValu
         })),
       ),
       renderDelayField(draft, onValueChanged),
+      draft.mode === 'modify'
+        ? createElement('div', { class: 'grow' },
+            renderField(t('editor.whenStatus'), createElement('input', {
+              type: 'text', class: 'mono', value: draft.response.whenStatus ?? '', placeholder: t('editor.whenStatusPlaceholder'),
+              oninput: (e: Event) => {
+                const value = (e.target as HTMLInputElement).value;
+                if (value.trim() === '') delete draft.response.whenStatus;
+                else draft.response.whenStatus = value;
+                onValueChanged();
+              },
+            }), t('editor.whenStatusHelp')))
+        : null,
     ),
     createElement('div', { class: 'stack' },
       createElement('span', { class: 'muted small' }, t('editor.headersTitle')),
@@ -136,6 +149,8 @@ function renderResponseEditor(draft: Rule, commitDraftChange: () => void, onValu
         scrollKey: 'response-json-patch',
         onStructureChanged: commitDraftChange,
         onValueChanged,
+        getSampleText: () => getTestResponseBody(draft.id),
+        sampleLabel: t('editor.sampleResponse'),
       }),
     ),
     renderTemplatesToggle(draft, commitDraftChange),
@@ -288,7 +303,7 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
   );
 
   const actions = createElement('div', { class: 'sticky-actions' },
-    createElement('button', { class: 'btn btn-primary', onclick: options.onSave }, createIcon(options.isNew ? 'plus' : 'circle-check'), ` ${options.isNew ? t('editor.createRule') : t('editor.save')}`),
+    createElement('button', { class: 'btn btn-primary', title: t('editor.saveTitle'), onclick: options.onSave }, createIcon(options.isNew ? 'plus' : 'circle-check'), ` ${options.isNew ? t('editor.createRule') : t('editor.save')}`),
     !options.isNew && createElement('button', { class: 'btn', onclick: options.onDuplicate }, createIcon('copy'), ` ${t('editor.duplicate')}`),
     createElement('div', { class: 'grow' }),
     !options.isNew && createElement('button', { class: 'btn btn-danger', onclick: options.onDelete }, createIcon('trash', { tone: 'guard' }), ` ${t('editor.delete')}`),
@@ -305,6 +320,10 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
         createElement('div', { class: 'editor-column' },
           draft.mode === 'modify' ? renderRequestChangesCard(draft, { commitDraftChange, onValueChanged: onDraftChanged }) : null,
           response,
+          renderSequenceCard(draft, {
+            commitDraftChange, onValueChanged: onDraftChanged,
+            getSampleText: () => getTestResponseBody(draft.id), sampleLabel: t('editor.sampleResponse'),
+          }),
         ),
       ),
       general,

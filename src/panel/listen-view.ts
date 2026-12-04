@@ -11,12 +11,13 @@ import {
 } from '../shared/capture-db';
 import { buildRulePartialFromExchange, convertExchangeToCurlRequest } from '../shared/capture-to-rule';
 import { buildCurlCommand } from '../shared/curl-parser';
-import { createElement, formatTime, getElementById, showToast } from '../shared/dom';
+import { createElement, downloadJsonFile, formatTime, getElementById, showToast } from '../shared/dom';
+import { buildHarFromExchanges } from '../shared/har-export';
 import { createIcon } from '../shared/icons';
 import { t, type TranslationKey } from '../shared/i18n';
 import { STORAGE_KEYS, getListenState, saveListenState } from '../shared/storage';
 import { NETWORK_FAILURE_ERROR } from '../shared/types';
-import type { CapturedExchange, ListenState, Rule, RuleGroup, RuleMode, RuleScope } from '../shared/types';
+import type { CapturedExchange, CapturedExchangeBodies, ListenState, Rule, RuleGroup, RuleMode, RuleScope } from '../shared/types';
 import type { OpenTabOption } from './rule-editor';
 
 export interface ListenViewOptions {
@@ -37,6 +38,20 @@ const TYPE_FILTERS: Record<string, { labelKey: TranslationKey; types: string[] |
   image: { labelKey: 'listen.typeImage', types: ['image'] },
   other: { labelKey: 'listen.typeOther', types: [] },
 };
+/** Faixas de status; `failed` = sem resposta (erro de rede, bloqueada, cancelada). */
+const STATUS_FILTERS: Record<string, { labelKey: TranslationKey; matches: (exchange: CapturedExchange) => boolean }> = {
+  all: { labelKey: 'listen.statusAll', matches: () => true },
+  '2xx': { labelKey: 'listen.status2xx', matches: (e) => isStatusInFamily(e, 2) },
+  '3xx': { labelKey: 'listen.status3xx', matches: (e) => isStatusInFamily(e, 3) },
+  '4xx': { labelKey: 'listen.status4xx', matches: (e) => isStatusInFamily(e, 4) },
+  '5xx': { labelKey: 'listen.status5xx', matches: (e) => isStatusInFamily(e, 5) },
+  failed: { labelKey: 'listen.statusFailed', matches: (e) => !!e.error && !e.response },
+};
+
+function isStatusInFamily(exchange: CapturedExchange, family: number): boolean {
+  return !!exchange.response && Math.floor(exchange.response.status / 100) === family;
+}
+
 /** Colunas da lista (chaves: o idioma pode mudar com o painel aberto). */
 const LIST_COLUMN_KEYS: TranslationKey[] = [
   'log.time', 'log.method', 'log.status', 'listen.columnType', 'log.url', 'listen.columnSize',
@@ -83,6 +98,8 @@ function getFilteredExchanges(): CapturedExchange[] {
   const search = getElementById<HTMLInputElement>('listen-search').value.trim().toLowerCase();
   const typeFilter = TYPE_FILTERS[getElementById<HTMLSelectElement>('listen-type-filter').value];
   const onlyErrors = getElementById<HTMLInputElement>('listen-only-errors').checked;
+  const onlyApplied = getElementById<HTMLInputElement>('listen-only-applied').checked;
+  const statusFilter = STATUS_FILTERS[getElementById<HTMLSelectElement>('listen-status-filter').value] ?? STATUS_FILTERS.all;
   return exchanges.filter((exchange) => {
     if (search && !exchange.request.url.toLowerCase().includes(search) && !exchange.request.method.toLowerCase().includes(search)) {
       return false;
@@ -93,7 +110,8 @@ function getFilteredExchanges(): CapturedExchange[] {
       if (!matchesType) return false;
     }
     if (onlyErrors && !exchange.error && (exchange.response?.status ?? 0) < 400) return false;
-    return true;
+    if (onlyApplied && !exchange.appliedRuleId) return false;
+    return statusFilter.matches(exchange);
   });
 }
 
@@ -357,12 +375,32 @@ export async function refreshListenView(): Promise<void> {
   await renderExchangeDetail();
 }
 
-/** Opções do filtro de tipo, mantendo a escolhida (redesenhadas quando o idioma muda). */
+/** Opções dos filtros de tipo e status, mantendo as escolhidas (redesenhadas quando o idioma muda). */
 function renderTypeFilterOptions(): void {
   const typeSelect = getElementById<HTMLSelectElement>('listen-type-filter');
   const selected = typeSelect.value || 'all';
   typeSelect.replaceChildren(...Object.entries(TYPE_FILTERS).map(([value, filter]) =>
     createElement('option', { value, selected: value === selected }, t(filter.labelKey))));
+  const statusSelect = getElementById<HTMLSelectElement>('listen-status-filter');
+  const selectedStatus = statusSelect.value || 'all';
+  statusSelect.replaceChildren(...Object.entries(STATUS_FILTERS).map(([value, filter]) =>
+    createElement('option', { value, selected: value === selectedStatus }, t(filter.labelKey))));
+}
+
+/** Baixa as requisições que o filtro mostra como HAR (com os bodies gravados). */
+async function exportVisibleExchangesAsHar(): Promise<void> {
+  const visible = getFilteredExchanges();
+  if (visible.length === 0) {
+    showToast(t('listen.exportHarEmpty'), 'error');
+    return;
+  }
+  const bodies = await Promise.all(visible.map((exchange) => getCapturedExchangeBodies(exchange.id)));
+  const bodiesById = new Map<string, CapturedExchangeBodies>();
+  bodies.forEach((body, index) => { if (body) bodiesById.set(visible[index].id, body); });
+  const har = buildHarFromExchanges(visible, bodiesById, chrome.runtime.getManifest().version);
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+  downloadJsonFile(har, `webhuttbr-escuta-${stamp}.har`);
+  showToast(t('listen.exportHarDone', { count: visible.length }));
 }
 
 /** Redesenha a escuta inteira no idioma atual. */
@@ -380,6 +418,9 @@ export async function initListenView(viewOptions: ListenViewOptions): Promise<vo
   getElementById('listen-search').addEventListener('input', renderExchangeList);
   getElementById('listen-type-filter').addEventListener('change', renderExchangeList);
   getElementById('listen-only-errors').addEventListener('change', renderExchangeList);
+  getElementById('listen-only-applied').addEventListener('change', renderExchangeList);
+  getElementById('listen-status-filter').addEventListener('change', renderExchangeList);
+  getElementById('listen-export-har').addEventListener('click', () => void exportVisibleExchangesAsHar());
   renderTypeFilterOptions();
 
   new BroadcastChannel(CAPTURE_CHANNEL_NAME).addEventListener('message', (event: MessageEvent<CaptureChannelMessage>) => {

@@ -80,6 +80,8 @@ export function renderRequestChangesCard(draft: Rule, { commitDraftChange, onVal
           noneLabel: t('editor.bodyKeep'),
           setAction: (action) => { changes.body = action; },
           scrollKey: 'request-change-json-patch',
+          getSampleText: () => draft.curl?.body,
+          sampleLabel: t('editor.sampleRequestBody'),
           ...callbacks,
         }),
       ),

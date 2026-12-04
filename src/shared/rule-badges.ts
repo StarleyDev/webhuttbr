@@ -18,5 +18,19 @@ export function createRuleBehaviorBadges(rule: Rule): HTMLElement[] {
   if (rule.match.hitLimit) {
     badges.push(createElement('span', { class: 'badge', title: t('badge.hitLimitTitle', { count: rule.match.hitLimit }) }, `${rule.match.hitLimit}×`));
   }
+  if (rule.match.probability) {
+    badges.push(createElement('span', { class: 'badge', title: t('badge.probabilityTitle', { percent: rule.match.probability }) }, `${rule.match.probability}%`));
+  }
+  if (rule.sequence?.steps.length) {
+    badges.push(createElement('span', { class: 'badge badge-mock', title: t('badge.sequenceTitle', { count: rule.sequence.steps.length + 1 }) },
+      `1→${rule.sequence.steps.length + 1}${rule.sequence.loop ? ' ↻' : ''}`));
+  }
+  if (rule.response.whenStatus && rule.mode === 'modify') {
+    badges.push(createElement('span', { class: 'badge', title: t('badge.whenStatusTitle', { status: rule.response.whenStatus }) }, t('badge.whenStatus', { status: rule.response.whenStatus })));
+  }
+  if (rule.match.requestHeaders?.length || rule.match.queryParams?.length) {
+    const count = (rule.match.requestHeaders?.length ?? 0) + (rule.match.queryParams?.length ?? 0);
+    badges.push(createElement('span', { class: 'badge', title: t('badge.entryConditionsTitle', { count }) }, t('badge.entryConditions', { count })));
+  }
   return badges;
 }

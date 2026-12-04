@@ -81,6 +81,40 @@ export interface RuleGroup {
   /** Só visual: grupo recolhido na lista do painel. */
   collapsed: boolean;
   createdAt: number;
+  /**
+   * Variáveis do grupo (ambiente): `{{vars.baseUrl}}` nas regras do grupo que usam variáveis.
+   * Ausente = nenhuma.
+   */
+  variables?: HeaderEntry[];
+}
+
+/**
+ * Condição sobre uma lista nome/valor da requisição (headers ou query). Valor vazio = só precisa
+ * existir; com valor, compara a lista inteira e aceita `*` como curinga (`Bearer *`).
+ */
+export interface NameValueCondition {
+  name: string;
+  value: string;
+}
+
+/**
+ * Passo da sequência de respostas: a chamada N da regra (N = posição + 2; a 1ª é a própria regra)
+ * usa este modo, status, body e atraso. Os headers da resposta vêm da regra.
+ */
+export interface ResponseSequenceStep {
+  mode: RuleMode;
+  /** Só no modo `fail`. */
+  failureReason?: NetworkFailureReason;
+  /** Vazio = original (modify) ou 200 (mock). */
+  status?: number;
+  body: BodyAction;
+  delayMs: number;
+}
+
+export interface ResponseSequence {
+  steps: ResponseSequenceStep[];
+  /** Depois do último passo: true = recomeça da 1ª resposta; false = repete o último. */
+  loop: boolean;
 }
 
 export interface Rule {
@@ -106,6 +140,15 @@ export interface Rule {
      * casar e vale a próxima da lista. Conta por página carregada; zera ao recarregar ou salvar.
      */
     hitLimit?: number;
+    /** Só casa se a requisição tem estes headers (todos). Ausente/vazio = qualquer. */
+    requestHeaders?: NameValueCondition[];
+    /** Só casa se a URL tem estes query params (todos). Ausente/vazio = qualquer. */
+    queryParams?: NameValueCondition[];
+    /**
+     * Chance de aplicar, de 1 a 99 (%). Sorteada a cada chamada; quando não sai, vale a próxima
+     * regra da lista. Ausente = sempre (100%).
+     */
+    probability?: number;
   };
   mode: RuleMode;
   /** Só no modo `fail`. */
@@ -120,11 +163,31 @@ export interface Rule {
     /** Headers definidos/sobrescritos na resposta. */
     headers: HeaderEntry[];
     body: BodyAction;
+    /**
+     * Só no modo `modify`: só altera a resposta quando o servidor devolve um destes status
+     * (`500`, `502-504`, `5xx`, separados por vírgula). Ausente = qualquer status.
+     */
+    whenStatus?: string;
   };
   delayMs: number;
+  /** Respostas diferentes a cada chamada (2ª, 3ª…). Ausente = sempre a mesma. */
+  sequence?: ResponseSequence;
+  /**
+   * Variáveis do grupo da regra, anexadas pelos motores na hora de aplicar (applyGroupStateToRules).
+   * Nunca gravado no storage nem exportado.
+   */
+  groupVariables?: HeaderEntry[];
   curl?: CurlRequest;
   createdAt: number;
   updatedAt: number;
+}
+
+/** Rascunho do editor guardado no storage.session (regra alterada e ainda não salva). */
+export interface EditorDraft {
+  rule: Rule;
+  /** Regra nova (ainda não existe na lista). */
+  isNew: boolean;
+  savedAt: number;
 }
 
 /** Idiomas da interface (Configurações). */
@@ -156,6 +219,22 @@ export interface HitLogEntry {
   method: string;
   url: string;
   status: number;
+  /** Antes × depois, para a comparação no Log (bodies cortados; só nas entradas mais recentes). */
+  change?: HitChange;
+}
+
+/** O que a regra mudou numa chamada. Ausente = só o status/URL da entrada. */
+export interface HitChange {
+  /** Status que o servidor devolveu (ausente no mock e na falha). */
+  originalStatus?: number;
+  /** URL para onde a requisição foi de fato (só quando a regra redirecionou). */
+  redirectedTo?: string;
+  /** Body original (ausente no mock). Cortado em HIT_BODY_LIMIT. */
+  originalBody?: string;
+  /** Body entregue à página. Cortado em HIT_BODY_LIMIT. */
+  finalBody?: string;
+  /** Algum dos bodies passou do limite e foi cortado. */
+  isTruncated?: boolean;
 }
 
 export interface CurlExecutionResult {
@@ -199,7 +278,7 @@ export type RuntimeMessage =
 export type PageEngineRule = Pick<
   Rule,
   'id' | 'name' | 'enabled' | 'scope' | 'engine' | 'match' | 'mode' | 'response' | 'delayMs'
-  | 'failureReason' | 'request' | 'templatesEnabled' | 'updatedAt'
+  | 'failureReason' | 'request' | 'templatesEnabled' | 'updatedAt' | 'sequence' | 'groupVariables'
 >;
 
 export interface PageRulesPayload {

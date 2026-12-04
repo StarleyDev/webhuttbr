@@ -1,5 +1,5 @@
 import { isRequestBodyConditionMatching } from './request-transform';
-import type { Rule, RuleEngine, UrlMatchType } from './types';
+import type { HeaderEntry, NameValueCondition, Rule, RuleEngine, UrlMatchType } from './types';
 
 const regexCache = new Map<string, RegExp | null>();
 
@@ -41,6 +41,56 @@ export function isRuleApplicableToTab(rule: Pick<Rule, 'scope'>, tabId: number):
   return rule.scope.type === 'global' || rule.scope.tabId === tabId;
 }
 
+/** Valor da condição: vazio = qualquer; com `*` = curinga; senão, igual. */
+function isConditionValueMatching(actual: string, expected: string): boolean {
+  if (expected === '') return true;
+  if (!expected.includes('*')) return actual === expected;
+  return getCachedRegex(convertWildcardToRegex(expected))?.test(actual) ?? false;
+}
+
+/**
+ * Todas as condições casam com a lista? Nome sem caixa nos headers (`ignoreCase`); cada condição
+ * precisa de pelo menos uma entrada com o nome e o valor pedidos. Condição sem nome é ignorada.
+ */
+export function isNameValueConditionMatching(
+  entries: HeaderEntry[],
+  conditions: NameValueCondition[] | undefined,
+  ignoreCase: boolean,
+): boolean {
+  if (!conditions) return true;
+  const normalize = (name: string) => (ignoreCase ? name.trim().toLowerCase() : name.trim());
+  return conditions.every((condition) => {
+    const name = normalize(condition.name);
+    if (!name) return true;
+    return entries.some((entry) => normalize(entry.name) === name && isConditionValueMatching(entry.value, condition.value));
+  });
+}
+
+/** Query params da URL como lista nome/valor (URL inválida = nenhum). */
+export function getQueryEntries(url: string): HeaderEntry[] {
+  try {
+    return [...new URL(url).searchParams.entries()].map(([name, value]) => ({ name, value }));
+  } catch {
+    return [];
+  }
+}
+
+/** Condições de header e query da regra. */
+export function isRequestEntryConditionMatching(
+  rule: Pick<Rule, 'match'>,
+  request: { url: string; headers?: HeaderEntry[] },
+): boolean {
+  return isNameValueConditionMatching(request.headers ?? [], rule.match.requestHeaders, true)
+    && isNameValueConditionMatching(getQueryEntries(request.url), rule.match.queryParams, false);
+}
+
+/** A regra casa nesta chamada pelo sorteio? (sem `probability` = sempre) */
+export function isProbabilityPassing(rule: Pick<Rule, 'match'>, random: () => number = Math.random): boolean {
+  const probability = rule.match.probability;
+  if (probability === undefined || probability >= 100) return true;
+  return random() * 100 < probability;
+}
+
 export interface RequestToMatch {
   url: string;
   method: string;
@@ -48,11 +98,18 @@ export interface RequestToMatch {
   engine: RuleEngine;
   /** Body em texto, para as condições de body (GraphQL, "body contém"). */
   bodyText?: string;
+  /** Headers da requisição, para as condições de header. Ausente = nenhum header. */
+  headers?: HeaderEntry[];
   /** A regra ainda pode ser aplicada? (limite de chamadas). Ausente = sem limite. */
   isWithinHitLimit?: (rule: Pick<Rule, 'id' | 'updatedAt' | 'match'>) => boolean;
+  /** Sorteio da chance de aplicar (0 ≤ n < 1). Ausente = Math.random. */
+  random?: () => number;
 }
 
-/** Primeira regra ativa (na ordem da lista) que casa com a requisição. */
+/**
+ * Primeira regra ativa (na ordem da lista) que casa com a requisição. O sorteio da chance vem
+ * por último: uma regra que não casa por outro motivo não gasta sorteio.
+ */
 export function findMatchingRule<T extends Pick<Rule, 'id' | 'updatedAt' | 'enabled' | 'engine' | 'scope' | 'match'>>(
   rules: T[],
   request: RequestToMatch,
@@ -66,7 +123,9 @@ export function findMatchingRule<T extends Pick<Rule, 'id' | 'updatedAt' | 'enab
       (rule.match.methods.length === 0 || rule.match.methods.includes(method)) &&
       isUrlMatching(request.url, rule.match.url, rule.match.matchType) &&
       isRequestBodyConditionMatching(rule, request) &&
-      (request.isWithinHitLimit?.(rule) ?? true),
+      isRequestEntryConditionMatching(rule, request) &&
+      (request.isWithinHitLimit?.(rule) ?? true) &&
+      isProbabilityPassing(rule, request.random),
   );
 }
 

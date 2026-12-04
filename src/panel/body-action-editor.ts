@@ -2,10 +2,17 @@
  * Seletor de ação de body (manter / substituir / alterar campos JSON / regex) e o campo de cada
  * uma. Serve ao body da resposta e ao body da requisição.
  */
+import { switchBodyActionType } from '../shared/body-action-switch';
 import { createElement } from '../shared/dom';
 import { t } from '../shared/i18n';
 import type { BodyAction } from '../shared/types';
+import { renderJsonPathPicker } from './json-path-picker';
 import { type ListEditorCallbacks, renderJsonPatchEditor } from './list-editors';
+
+/** Abertura do seletor de campos JSON por editor, preservada entre redesenhos. */
+const isJsonPickerOpenByScrollKey = new Map<string, boolean>();
+/** Tamanho máximo da prévia do regex (o resto vira "…"). */
+const REGEX_PREVIEW_LIMIT = 3000;
 
 export interface BodyActionEditorOptions extends ListEditorCallbacks {
   action: BodyAction;
@@ -14,20 +21,13 @@ export interface BodyActionEditorOptions extends ListEditorCallbacks {
   setAction: (action: BodyAction) => void;
   /** Chave da lista de operações JSON (rolagem preservada entre redesenhos). */
   scrollKey: string;
-}
-
-/** Ação nova do tipo escolhido; o texto do "Substituir" é mantido ao ir e voltar. */
-function createDefaultBodyAction(type: BodyAction['type'], previous: BodyAction): BodyAction {
-  switch (type) {
-    case 'none':
-      return { type: 'none' };
-    case 'replace':
-      return { type: 'replace', content: previous.type === 'replace' ? previous.content : '' };
-    case 'jsonPatch':
-      return { type: 'jsonPatch', operations: [{ op: 'set', path: '', value: '' }] };
-    case 'regex':
-      return { type: 'regex', pattern: '', flags: 'g', replacement: '' };
-  }
+  /**
+   * Texto de amostra para testar o regex e escolher campos JSON (a resposta do "Enviar" ou o
+   * body da requisição de teste). undefined = sem amostra: os testes não aparecem.
+   */
+  getSampleText?: () => string | undefined;
+  /** Onde a amostra foi pega, para o texto do teste ("na resposta do Enviar"). */
+  sampleLabel?: string;
 }
 
 function renderSegmentedBodyTypes(options: BodyActionEditorOptions): HTMLElement {
@@ -43,7 +43,8 @@ function renderSegmentedBodyTypes(options: BodyActionEditorOptions): HTMLElement
         type: 'button',
         class: type.value === options.action.type ? 'active' : '',
         onclick: () => {
-          options.setAction(createDefaultBodyAction(type.value, options.action));
+          if (type.value === options.action.type) return;
+          options.setAction(switchBodyActionType(type.value, options.action));
           options.onStructureChanged();
         },
       }, type.label),
@@ -80,29 +81,126 @@ function renderReplaceEditor(action: Extract<BodyAction, { type: 'replace' }>, o
   );
 }
 
-function renderRegexEditor(action: Extract<BodyAction, { type: 'regex' }>, onValueChanged: () => void): HTMLElement {
+function countRegexMatches(text: string, pattern: string, flags: string): number {
+  // Conta com `g` sempre: sem ele, o replace troca só a primeira, mas a contagem diz quantas há.
+  const regex = new RegExp(pattern, flags.includes('g') ? flags : `${flags}g`);
+  let count = 0;
+  for (const match of text.matchAll(regex)) {
+    count++;
+    if (match[0] === '' && count > 10_000) break;
+  }
+  return count;
+}
+
+/** Valida o regex e, com amostra, diz quantas ocorrências ele acha e como fica o resultado. */
+function updateRegexTester(
+  action: Extract<BodyAction, { type: 'regex' }>,
+  status: HTMLElement,
+  preview: HTMLPreElement,
+  options: Pick<BodyActionEditorOptions, 'getSampleText' | 'sampleLabel'>,
+): void {
+  preview.textContent = '';
+  preview.hidden = true;
+  if (!action.pattern) {
+    status.textContent = '';
+    return;
+  }
+  try {
+    new RegExp(action.pattern, action.flags);
+  } catch (error) {
+    status.textContent = t('editor.regexInvalid', { error: (error as Error).message });
+    status.className = 'small status-error';
+    return;
+  }
+  const sample = options.getSampleText?.();
+  if (sample === undefined) {
+    status.textContent = t('editor.regexValidNoSample');
+    status.className = 'small muted';
+    return;
+  }
+  const count = countRegexMatches(sample, action.pattern, action.flags);
+  const where = options.sampleLabel ?? '';
+  status.textContent = count === 0 ? t('editor.regexNoMatches', { where }) : t('editor.regexMatches', { count, where });
+  status.className = `small ${count === 0 ? 'status-warn' : 'status-ok'}`;
+  if (count > 0) {
+    const result = sample.replace(new RegExp(action.pattern, action.flags), action.replacement);
+    preview.textContent = result.length > REGEX_PREVIEW_LIMIT ? `${result.slice(0, REGEX_PREVIEW_LIMIT)}…` : result;
+    preview.hidden = false;
+  }
+}
+
+function renderRegexEditor(
+  action: Extract<BodyAction, { type: 'regex' }>,
+  onValueChanged: () => void,
+  options: Pick<BodyActionEditorOptions, 'getSampleText' | 'sampleLabel'>,
+): HTMLElement {
   const field = (label: string, input: HTMLElement) => createElement('label', { class: 'field' }, label, input);
-  return createElement('div', { class: 'grid-3' },
-    field(t('editor.regexPattern'), createElement('input', {
-      type: 'text', class: 'mono', value: action.pattern, placeholder: '"status":\\s*"\\w+"',
-      oninput: (e: Event) => { action.pattern = (e.target as HTMLInputElement).value; onValueChanged(); },
-    })),
-    field('Flags', createElement('input', {
-      type: 'text', class: 'mono', value: action.flags, placeholder: 'g, gi, gm…',
-      oninput: (e: Event) => { action.flags = (e.target as HTMLInputElement).value; onValueChanged(); },
-    })),
-    field(t('editor.regexReplacement'), createElement('input', {
-      type: 'text', class: 'mono', value: action.replacement, placeholder: t('editor.regexReplacementPlaceholder'),
-      oninput: (e: Event) => { action.replacement = (e.target as HTMLInputElement).value; onValueChanged(); },
-    })),
+  const status = createElement('span', { class: 'small' });
+  const preview = createElement('pre', { class: 'code', style: 'max-height: 200px' });
+  const update = () => updateRegexTester(action, status, preview, options);
+  const onInput = (apply: (value: string) => void) => (e: Event) => {
+    apply((e.target as HTMLInputElement).value);
+    update();
+    onValueChanged();
+  };
+  const editor = createElement('div', { class: 'stack' },
+    createElement('div', { class: 'grid-3' },
+      field(t('editor.regexPattern'), createElement('input', {
+        type: 'text', class: 'mono', value: action.pattern, placeholder: '"status":\\s*"\\w+"',
+        oninput: onInput((value) => { action.pattern = value; }),
+      })),
+      field('Flags', createElement('input', {
+        type: 'text', class: 'mono', value: action.flags, placeholder: 'g, gi, gm…',
+        oninput: onInput((value) => { action.flags = value; }),
+      })),
+      field(t('editor.regexReplacement'), createElement('input', {
+        type: 'text', class: 'mono', value: action.replacement, placeholder: t('editor.regexReplacementPlaceholder'),
+        oninput: onInput((value) => { action.replacement = value; }),
+      })),
+    ),
+    status,
+    preview,
   );
+  update();
+  return editor;
+}
+
+function parseJsonSample(text: string | undefined): { json: unknown } | undefined {
+  if (text === undefined || !/^\s*[[{]/.test(text)) return undefined;
+  try {
+    return { json: JSON.parse(text) };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Operações JSON + "escolher campo" a partir da amostra (quando ela é JSON). */
+function renderJsonPatchWithPicker(action: Extract<BodyAction, { type: 'jsonPatch' }>, options: BodyActionEditorOptions): HTMLElement {
+  const editor = renderJsonPatchEditor(action.operations, options.scrollKey, options);
+  const sample = parseJsonSample(options.getSampleText?.());
+  if (!sample) return editor;
+  const details = createElement('details', { class: 'json-picker' },
+    createElement('summary', { class: 'small' }, t('jsonPicker.title', { where: options.sampleLabel ?? '' })),
+    createElement('div', { class: 'help' }, t('jsonPicker.help')),
+    renderJsonPathPicker(sample.json, (field) => {
+      // Troca a linha em branco do começo em vez de deixar uma operação vazia sobrando.
+      const blank = action.operations.findIndex((op) => !op.path.trim());
+      const operation = { op: 'set' as const, path: field.path, value: field.value };
+      if (blank >= 0) action.operations[blank] = operation;
+      else action.operations.push(operation);
+      options.onStructureChanged();
+    }),
+  );
+  details.open = isJsonPickerOpenByScrollKey.get(options.scrollKey) ?? false;
+  details.addEventListener('toggle', () => isJsonPickerOpenByScrollKey.set(options.scrollKey, details.open));
+  return createElement('div', { class: 'stack' }, editor, details);
 }
 
 export function renderBodyActionEditor(options: BodyActionEditorOptions): HTMLElement {
   const { action, onValueChanged } = options;
   let content: HTMLElement | null = null;
   if (action.type === 'replace') content = renderReplaceEditor(action, onValueChanged);
-  else if (action.type === 'jsonPatch') content = renderJsonPatchEditor(action.operations, options.scrollKey, options);
-  else if (action.type === 'regex') content = renderRegexEditor(action, onValueChanged);
+  else if (action.type === 'jsonPatch') content = renderJsonPatchWithPicker(action, options);
+  else if (action.type === 'regex') content = renderRegexEditor(action, onValueChanged, options);
   return createElement('div', { class: 'stack' }, createElement('div', {}, renderSegmentedBodyTypes(options)), content);
 }

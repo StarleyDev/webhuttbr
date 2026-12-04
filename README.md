@@ -55,13 +55,15 @@ Everything below is built, tested end to end in a real browser, and in the exten
 | | |
 |---|---|
 | **Match a request** | URL that *contains*, *equals*, matches a *wildcard* (`*`) or a *regex*, plus the method. **Test pattern** tells you whether a URL would be intercepted before you save. |
-| **More conditions** | Match only one **GraphQL operation** (`operationName`) on a shared `/graphql`, only when the request body contains some text, or only on the **first N calls** — then the next rule applies, so *fail twice, then succeed* tests your retry. |
+| **More conditions** | Match only one **GraphQL operation** (`operationName`) on a shared `/graphql`, only when the request body contains some text, only with certain **headers or query params** (`X-Tenant: acme*`, `page=2`), only on the **first N calls** or only on **part of them** (*30% failure*) — when it does not match, the next rule applies. |
+| **Responses in sequence** | The 1st call gets one response, the 2nd another, the 3rd another: *fail, fail, succeed* in a single rule, repeating the last one or starting over. |
+| **Only when the server responds** | In change mode, touch only `5xx` responses (or `500, 502-504`) and swap the error for a friendly message; everything else arrives as it came. |
 | **Change, mock or fail** | *Change the real response*: the request goes to the server and what comes back is changed. *Mock*: the request never leaves the browser and the rule is the answer. *Network failure*: offline, timeout, connection refused, or a request that never answers. |
 | **Change the request** | Before it leaves: **redirect** to another URL (production → `localhost`, regex groups keep the path), set or remove headers and query params, rewrite the body. |
-| **Dynamic mocks** | Turn on variables and the rule fills `{{now}}`, `{{uuid}}`, `{{query.id}}`, `{{header.authorization}}`, `{{body.user.id}}` or `{{hit}}` on every request. |
-| **Body** | Keep it, replace it all, **change JSON fields by path** (`data.items[0].price`, `$` for the whole document), or swap with a regex. |
+| **Dynamic mocks** | Turn on variables and the rule fills `{{now}}`, `{{date +1d}}`, `{{uuid}}`, `{{randomName}}`, `{{randomEmail}}`, `{{query.id}}`, `{{header.authorization}}`, `{{body.user.id}}`, `{{hit}}` or `{{vars.baseUrl}}` (from the group) on every request. |
+| **Body** | Keep it, replace it all, **change JSON fields by path** (`data.items[0].price`, `$` for the whole document), or swap with a regex. With the *Send* response, the regex shows its matches and the result live, and **Pick a field** builds the JSON path in one click. Switching between the options keeps what you typed. |
 | **Status, headers, delay** | Turn a 200 into a 401, add or override headers, or hold the response for a few seconds to see your spinners. |
-| **Preview before saving** | *With the rule applied* shows exactly what the page will receive. |
+| **Preview before saving** | *With the rule applied* shows exactly what the page will receive. Closed the panel without saving? The draft comes back when you reopen it. `Ctrl+S` saves, `Ctrl+Enter` sends. |
 | **Rules that fail safe** | A rule that cannot be applied lets the original response through — a broken rule never breaks the site. |
 
 ### Two engines, two scopes
@@ -84,6 +86,7 @@ Everything below is built, tested end to end in a real browser, and in the exten
 | **A rule in one click** | *Create rule: change response* or *mock* opens the editor with the URL, method, pattern and the **real response body** filled in — you only edit what matters. |
 | **Straight into a scenario** | Pick the group new rules go into, and a whole test scenario comes out of one recording. |
 | **Copy as cURL** | Any recorded request, ready for the terminal or a teammate. |
+| **Filter and export** | By text, type, status range or only those changed by a rule; what is on screen goes out as **HAR**, which opens in DevTools and comes back through Import. |
 
 ### A request card, Postman-style
 
@@ -100,9 +103,10 @@ Everything below is built, tested end to end in a real browser, and in the exten
 | **Groups** | One scenario per group (*Payment declined*, *Empty cart*), turned on and off at once. **Drag** a rule onto a group to move it there. |
 | **Priority** | Order is priority: the first active rule that matches wins. Arrows move a rule up and down. |
 | **A list that fits** | Search by name or URL, filter by scope, and drag the list's edge to make it wider. |
-| **Export / import** | Every rule and group in one JSON file. Imports are checked field by field; incomplete rules are skipped and counted. **Import a HAR** from DevTools and every fetch/XHR call becomes a mock, in a new group that starts off. |
+| **Group variables** | `{{vars.baseUrl}}`, `{{vars.token}}`: one set per group. Change a value and every rule in the group follows (dev → staging). |
+| **Export / import** | Every rule and group in one JSON file, or **just one group** to send a scenario to a teammate. Imports are checked field by field; incomplete rules are skipped and counted. **Import a HAR** from DevTools and every fetch/XHR call becomes a mock, in a new group that starts off. |
 | **Long lists stay short** | Headers, params and JSON operations show six rows and scroll the rest, so a request with twenty headers does not push the editor away. |
-| **Log** | Every response changed in this browser session, with the rule that acted. |
+| **Log** | Every response changed in this browser session, with the rule that acted. Click to see **before × after**: original status, redirect and the body line by line. |
 
 ### The popup
 

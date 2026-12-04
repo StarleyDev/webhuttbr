@@ -312,3 +312,45 @@ details[open] > .request-changes-summary::before, details.pm-conditions[open] > 
 details.pm-conditions { padding: 0 2px; }
 details.pm-conditions > summary { color: var(--text-muted); }
 .help code { font-family: var(--mono); font-size: 11px; background: var(--bg-input); padding: 0 4px; border-radius: 3px; }
+
+/* ───────────── Sequência de respostas ───────────── */
+details.sequence > summary, details.json-picker > summary { cursor: pointer; list-style: none; }
+details.sequence > summary::-webkit-details-marker, details.json-picker > summary::-webkit-details-marker { display: none; }
+details.json-picker > summary { color: var(--text-muted); }
+details.json-picker > summary::before { content: '▸'; display: inline-block; margin-right: 6px; transition: transform .12s; }
+details.json-picker[open] > summary::before { transform: rotate(90deg); }
+.sequence-step { border: 1px solid var(--border); border-radius: 6px; padding: 10px; background: var(--bg-sunken); }
+
+/* ───────────── Escolher campo do JSON ───────────── */
+.json-tree {
+  max-height: 260px; overflow: auto; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--bg-input); padding: 6px; font-size: 12px;
+}
+.json-tree .json-node { padding-left: 14px; }
+.json-tree > .json-node { padding-left: 0; }
+.json-tree details.json-node > summary { cursor: pointer; }
+.json-pick {
+  background: none; border: 0; padding: 1px 4px; border-radius: 4px; color: var(--text);
+  font-family: var(--mono); font-size: 12px; cursor: pointer; text-align: left; word-break: break-all;
+}
+.json-pick:hover { background: var(--bg-hover); color: var(--accent-text); }
+
+/* ───────────── Log: antes × depois ───────────── */
+table.log tr.has-change { cursor: pointer; }
+table.log tr.has-change:hover td, table.log tr.selected td { background: var(--bg-selected); }
+table.log tr.log-detail > td { background: var(--bg-sunken); white-space: normal; }
+.log-change { padding: 6px 2px; }
+pre.code.diff { max-height: 360px; white-space: pre-wrap; }
+pre.code.diff .diff-added { color: var(--ok); background: color-mix(in srgb, var(--ok) 10%, transparent); }
+pre.code.diff .diff-removed { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }
+pre.code.diff .diff-same { color: var(--text-muted); }
+
+/* ───────────── Variáveis do grupo ───────────── */
+.icon-button.has-value { color: var(--accent-text); }
+dialog.group-variables-dialog {
+  width: min(560px, calc(100vw - 32px)); border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--bg-elevated); color: var(--text); padding: 16px;
+}
+dialog.group-variables-dialog::backdrop { background: rgb(0 0 0 / 50%); }
+.log-caret-space { display: inline-block; width: 11px; }
+table.log td.nowrap { white-space: nowrap; }

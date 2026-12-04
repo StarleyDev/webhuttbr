@@ -27,7 +27,11 @@ export const HELP_SECTIONS: HelpSection[] = [
   },
   {
     id: 'rules', icon: 'pencil', titleKey: 'help.rulesTitle', paragraphKeys: ['help.rulesText'],
-    itemKeys: ['help.rulesMatch', 'help.rulesConditions', 'help.rulesMode', 'help.rulesBody', 'help.rulesRequest', 'help.rulesTemplates', 'help.rulesExtras'],
+    itemKeys: ['help.rulesMatch', 'help.rulesConditions', 'help.rulesMode', 'help.rulesBody', 'help.rulesRequest', 'help.rulesSequence', 'help.rulesWhenStatus', 'help.rulesTemplates', 'help.rulesExtras'],
+  },
+  {
+    id: 'editor', icon: 'circle-check', tone: 'outgoing', titleKey: 'help.editorTitle', paragraphKeys: ['help.editorText'],
+    itemKeys: ['help.editorSave', 'help.editorSend', 'help.editorEscape'],
   },
   {
     id: 'engines', icon: 'circle-dot', tone: 'ref', titleKey: 'help.enginesTitle', paragraphKeys: ['help.enginesText'],
@@ -39,7 +43,7 @@ export const HELP_SECTIONS: HelpSection[] = [
   },
   {
     id: 'groups', icon: 'folder', tone: 'ref', titleKey: 'help.groupsTitle', paragraphKeys: ['help.groupsText'],
-    itemKeys: ['help.groupsPriority', 'help.groupsToggle', 'help.groupsDrag'],
+    itemKeys: ['help.groupsPriority', 'help.groupsToggle', 'help.groupsDrag', 'help.groupsVariables', 'help.groupsExport'],
   },
   {
     id: 'listen', icon: 'radio', tone: 'incoming', titleKey: 'help.listenTitle', paragraphKeys: ['help.listenText'],

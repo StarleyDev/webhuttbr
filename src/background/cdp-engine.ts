@@ -13,12 +13,14 @@ import {
   mergeResponseHeaders,
 } from '../shared/body-transform';
 import { convertHeaderObjectToEntries, isTextMimeType } from '../shared/capture-to-rule';
+import { buildHitChange } from '../shared/hit-change';
 import { RuleHitCounter } from '../shared/hit-counter';
 import { convertRuleToCdpUrlPattern, findMatchingRule, isRuleApplicableToTab } from '../shared/match';
 import { applyRequestChanges, hasRequestChanges } from '../shared/request-transform';
 import { getCdpStatus, saveCdpStatus } from '../shared/storage';
+import { getRuleModes, isResponseStatusAccepted, resolveRuleForHit } from '../shared/response-sequence';
 import { renderRuleTemplates } from '../shared/template';
-import type { CdpErrorInfo, CdpStatus, HeaderEntry, NetworkFailureReason, Rule } from '../shared/types';
+import type { CdpErrorInfo, CdpStatus, HeaderEntry, HitChange, NetworkFailureReason, Rule } from '../shared/types';
 import { isListeningOnTab } from '../shared/page-rules';
 import type { ListenState } from '../shared/types';
 import { clearPendingRequestsForTab, getCachedListenState, markNetworkRequestModified, processNetworkEvent } from './capture-recorder';
@@ -79,11 +81,12 @@ function getCdpRulesForTab(rules: Rule[], tabId: number): Rule[] {
 }
 
 /**
- * A regra precisa pausar na ida? Mock e falha nem deixam a requisição sair; modify que altera a
- * requisição precisa mexer nela antes. O resto (só a resposta) pausa na volta.
+ * A regra precisa pausar na ida? Mock e falha nem deixam a requisição sair (inclusive num passo
+ * da sequência); modify que altera a requisição precisa mexer nela antes. O resto (só a
+ * resposta) pausa na volta.
  */
 function isRulePausingOnRequest(rule: Rule): boolean {
-  return rule.mode !== 'modify' || hasRequestChanges(rule.request);
+  return getRuleModes(rule).some((mode) => mode !== 'modify') || hasRequestChanges(rule.request);
 }
 
 /** Padrões do Fetch.enable: cada regra pausa na etapa em que age (ver isRulePausingOnRequest). */
@@ -206,7 +209,12 @@ async function continuePausedRequest(tabId: number, requestId: string, intercept
     .catch(() => undefined);
 }
 
-async function fulfillWithMock(tabId: number, params: FetchRequestPausedParams, rule: Rule): Promise<number> {
+interface FulfillResult {
+  status: number;
+  change: HitChange;
+}
+
+async function fulfillWithMock(tabId: number, params: FetchRequestPausedParams, rule: Rule): Promise<FulfillResult> {
   const body = buildMockBody(rule.response.body);
   const status = rule.response.status ?? 200;
   const headers = mergeResponseHeaders([], rule, {
@@ -222,18 +230,23 @@ async function fulfillWithMock(tabId: number, params: FetchRequestPausedParams, 
     responseHeaders: headers,
     body: NULL_BODY_STATUSES.has(status) ? undefined : encodeTextToBase64(body),
   });
-  return status;
+  return { status, change: buildHitChange({ finalBody: body }) };
 }
 
-/** Modify: lê o body real, aplica a regra e devolve. Retorna o status final (ou undefined se não alterou). */
+/**
+ * Modify: lê o body real, aplica a regra e devolve. Retorna o status final e o antes × depois
+ * (ou undefined se não alterou).
+ */
 async function fulfillWithModifiedResponse(
   tabId: number,
   params: FetchRequestPausedParams,
   rule: Rule,
-): Promise<number | undefined> {
+): Promise<FulfillResult | undefined> {
   const originalStatus = params.responseStatusCode ?? 200;
   // Redirecionamento: o navegador precisa seguir o Location original.
   if (originalStatus >= 300 && originalStatus < 400) return undefined;
+  // Fora do "só alterar quando": a resposta segue como veio do servidor.
+  if (!isResponseStatusAccepted(rule, originalStatus)) return undefined;
 
   // Ação de texto em resposta binária (imagem, PDF, fonte) corromperia o conteúdo: só aplica em texto.
   const contentType = params.responseHeaders?.find((h) => h.name.toLowerCase() === 'content-type')?.value ?? '';
@@ -246,11 +259,15 @@ async function fulfillWithModifiedResponse(
   );
 
   let bodyBase64 = base64Encoded ? rawBody : encodeTextToBase64(rawBody);
+  let originalText: string | undefined;
+  let finalText: string | undefined;
   if (changesBody) {
-    const originalText = base64Encoded ? new TextDecoder().decode(decodeBase64ToBytes(rawBody)) : rawBody;
+    originalText = base64Encoded ? new TextDecoder().decode(decodeBase64ToBytes(rawBody)) : rawBody;
     try {
-      bodyBase64 = encodeBytesToBase64(new TextEncoder().encode(applyBodyAction(originalText, rule.response.body)));
+      finalText = applyBodyAction(originalText, rule.response.body);
+      bodyBase64 = encodeBytesToBase64(new TextEncoder().encode(finalText));
     } catch (error) {
+      finalText = originalText;
       console.warn(`[WebHuttBr] Regra "${rule.name}" não aplicada no body de ${params.request.url}:`, error);
     }
   }
@@ -265,7 +282,7 @@ async function fulfillWithModifiedResponse(
     responseHeaders: headers,
     body: NULL_BODY_STATUSES.has(status) ? undefined : bodyBase64,
   });
-  return status;
+  return { status, change: buildHitChange({ originalStatus, originalBody: originalText, finalBody: finalText }) };
 }
 
 /** Erro do Fetch.failRequest para cada motivo do modo falha (`hang` não falha: fica pausada). */
@@ -295,6 +312,8 @@ const hitCounter = new RuleHitCounter();
 interface PendingResponseRule {
   rule: Rule;
   isRequestChanged: boolean;
+  /** URL para onde a regra mandou a requisição (só quando redirecionou). */
+  redirectedTo?: string;
 }
 const pendingResponseRules = new Map<string, PendingResponseRule>();
 
@@ -308,21 +327,21 @@ async function findAndPrepareRule(tabId: number, params: FetchRequestPausedParam
   if (!settings.enabled) return undefined;
   const scope = String(tabId);
   const { url, method, postData } = params.request;
+  const headers = convertHeaderObjectToEntries(params.request.headers);
   const rule = findMatchingRule(rules, {
-    url, method, tabId, engine: 'cdp', bodyText: postData,
+    url, method, tabId, engine: 'cdp', bodyText: postData, headers,
     isWithinHitLimit: (r) => hitCounter.isWithinHitLimit(r, scope),
   });
   if (!rule) return undefined;
   const hitCount = hitCounter.registerHit(rule, scope);
-  return renderRuleTemplates(rule, {
-    url, method, headers: convertHeaderObjectToEntries(params.request.headers), bodyText: postData, hitCount,
-  });
+  return renderRuleTemplates(resolveRuleForHit(rule, hitCount), { url, method, headers, bodyText: postData, hitCount });
 }
 
-function recordRuleHit(tabId: number, params: FetchRequestPausedParams, rule: Rule, status: number): void {
+function recordRuleHit(tabId: number, params: FetchRequestPausedParams, rule: Rule, status: number, change?: HitChange): void {
   saveRuleHit({
     at: Date.now(), tabId, ruleId: rule.id, ruleName: rule.name, engine: 'cdp',
     method: params.request.method, url: params.request.url, status,
+    ...(change ? { change } : {}),
   });
 }
 
@@ -334,9 +353,9 @@ async function processPausedRequestStage(tabId: number, params: FetchRequestPaus
     return;
   }
   if (rule.mode === 'mock') {
-    const status = await fulfillWithMock(tabId, params, rule);
+    const { status, change } = await fulfillWithMock(tabId, params, rule);
     markNetworkRequestModified(params.networkId, rule);
-    recordRuleHit(tabId, params, rule, status);
+    recordRuleHit(tabId, params, rule, status, change);
     return;
   }
   if (rule.mode === 'fail') {
@@ -349,7 +368,11 @@ async function processPausedRequestStage(tabId: number, params: FetchRequestPaus
   const request = { url: params.request.url, headers: convertHeaderObjectToEntries(params.request.headers), bodyText: params.request.postData };
   const changed = hasRequestChanges(rule.request) ? applyRequestChanges(rule, rule.request, request) : undefined;
   const isHeaderListChanged = !!changed && (rule.request!.headers.some((op) => op.name.trim()) || changed.bodyText !== undefined);
-  pendingResponseRules.set(getPendingKey(tabId, params.requestId), { rule, isRequestChanged: !!changed });
+  pendingResponseRules.set(getPendingKey(tabId, params.requestId), {
+    rule,
+    isRequestChanged: !!changed,
+    ...(changed && changed.url !== params.request.url ? { redirectedTo: changed.url } : {}),
+  });
   await sendCdpCommand(tabId, 'Fetch.continueRequest', {
     requestId: params.requestId,
     interceptResponse: true,
@@ -371,15 +394,17 @@ async function processPausedResponseStage(tabId: number, params: FetchRequestPau
     await continuePausedRequest(tabId, params.requestId);
     return;
   }
-  let finalStatus = await fulfillWithModifiedResponse(tabId, params, rule);
-  if (finalStatus === undefined) {
+  let result = await fulfillWithModifiedResponse(tabId, params, rule);
+  if (result === undefined) {
     await continuePausedRequest(tabId, params.requestId);
     // Só a requisição mudou: a regra agiu, mesmo com a resposta intacta.
     if (!pending?.isRequestChanged) return;
-    finalStatus = params.responseStatusCode ?? 0;
+    const status = params.responseStatusCode ?? 0;
+    result = { status, change: buildHitChange({ originalStatus: status }) };
   }
+  if (pending?.redirectedTo) result.change.redirectedTo = pending.redirectedTo;
   markNetworkRequestModified(params.networkId, rule);
-  recordRuleHit(tabId, params, rule, finalStatus);
+  recordRuleHit(tabId, params, rule, result.status, result.change);
 }
 
 async function processPausedRequest(tabId: number, params: FetchRequestPausedParams): Promise<void> {
