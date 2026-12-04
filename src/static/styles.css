@@ -354,3 +354,15 @@ dialog.group-variables-dialog {
 dialog.group-variables-dialog::backdrop { background: rgb(0 0 0 / 50%); }
 .log-caret-space { display: inline-block; width: 11px; }
 table.log td.nowrap { white-space: nowrap; }
+
+/* ───── Editor: chips e prévia ───── */
+.template-chips { gap: 4px; }
+.template-chip {
+  font-size: 11px; padding: 1px 7px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--bg-elevated); color: var(--accent-text); cursor: pointer;
+}
+.template-chip:hover { background: var(--bg-hover); border-color: var(--accent); }
+.badge.json-live-badge { text-transform: none; letter-spacing: 0; }
+.badge.json-live-valid { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.badge.json-live-invalid { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
+.rule-preview-summary { gap: 12px; }

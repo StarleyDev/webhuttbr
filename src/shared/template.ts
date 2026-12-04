@@ -195,3 +195,23 @@ export function renderRuleTemplates<T extends Pick<Rule, 'response' | 'request' 
       : {}),
   };
 }
+
+// ───────────────────────────── validação de JSON com variáveis ─────────────────────────────
+
+/** Valor neutro no lugar de cada {{…}}: vale tanto dentro de aspas quanto como número solto. */
+const TEMPLATE_PLACEHOLDER_VALUE = '0';
+
+/**
+ * O texto é um JSON válido, considerando as variáveis {{…}} já trocadas? undefined = vazio ou
+ * claramente não é JSON (não começa com `{` nem `[`): o editor não mostra selo.
+ */
+export function isJsonTextIgnoringTemplates(text: string): boolean | undefined {
+  const replaced = text.replace(TEMPLATE_PATTERN, TEMPLATE_PLACEHOLDER_VALUE).trim();
+  if (!replaced.startsWith('{') && !replaced.startsWith('[')) return undefined;
+  try {
+    JSON.parse(replaced);
+    return true;
+  } catch {
+    return false;
+  }
+}

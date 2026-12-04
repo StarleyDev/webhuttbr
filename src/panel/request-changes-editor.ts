@@ -6,7 +6,7 @@ import { createElement } from '../shared/dom';
 import { t } from '../shared/i18n';
 import { createIcon } from '../shared/icons';
 import { createEmptyRequestChanges } from '../shared/request-transform';
-import type { RequestChanges, Rule } from '../shared/types';
+import type { RequestChanges, Rule, UrlMatchType } from '../shared/types';
 import { renderBodyActionEditor } from './body-action-editor';
 import { renderNameValueOperationsEditor } from './list-editors';
 
@@ -19,6 +19,13 @@ function countRequestChanges(changes: RequestChanges | undefined): number {
     + changes.headers.filter((op) => op.name.trim()).length
     + changes.queryParams.filter((op) => op.name.trim()).length
     + (changes.body.type !== 'none' ? 1 : 0);
+}
+
+/** Ajuda do redirecionamento: com regex e "começa com" o destino troca só o trecho casado. */
+function getRedirectHelp(matchType: UrlMatchType): string {
+  if (matchType === 'regex') return t('requestChanges.redirectRegexHelp');
+  if (matchType === 'startsWith') return t('requestChanges.redirectStartsWithHelp');
+  return t('requestChanges.redirectHelp');
 }
 
 export interface RequestChangesEditorCallbacks {
@@ -41,9 +48,10 @@ export function renderRequestChangesCard(draft: Rule, { commitDraftChange, onVal
   details.addEventListener('toggle', () => openStateByRuleId.set(draft.id, details.open));
 
   const isRegex = draft.match.matchType === 'regex';
+  const isPrefixSwap = isRegex || draft.match.matchType === 'startsWith';
   const redirectInput = createElement('input', {
     type: 'text', class: 'mono', value: changes.redirectUrl, spellcheck: 'false',
-    placeholder: isRegex ? 'http://localhost:3000' : 'http://localhost:3000/api/produtos',
+    placeholder: isPrefixSwap ? 'http://localhost:3000' : 'http://localhost:3000/api/produtos',
     oninput: (e: Event) => { changes.redirectUrl = (e.target as HTMLInputElement).value; callbacks.onValueChanged(); },
   });
 
@@ -59,7 +67,7 @@ export function renderRequestChangesCard(draft: Rule, { commitDraftChange, onVal
       createElement('label', { class: 'field' },
         t('requestChanges.redirect'),
         redirectInput,
-        createElement('span', { class: 'help' }, isRegex ? t('requestChanges.redirectRegexHelp') : t('requestChanges.redirectHelp')),
+        createElement('span', { class: 'help' }, getRedirectHelp(draft.match.matchType)),
       ),
       createElement('div', { class: 'stack' },
         createElement('span', { class: 'muted small' }, t('requestChanges.headers')),
@@ -82,6 +90,7 @@ export function renderRequestChangesCard(draft: Rule, { commitDraftChange, onVal
           scrollKey: 'request-change-json-patch',
           getSampleText: () => draft.curl?.body,
           sampleLabel: t('editor.sampleRequestBody'),
+          areTemplatesEnabled: !!draft.templatesEnabled,
           ...callbacks,
         }),
       ),

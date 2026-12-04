@@ -14,6 +14,8 @@ import { getQueryEntries, isNameValueConditionMatching, isUrlMatching } from '..
 import { isRequestBodyConditionMatching, isRuleNeedingRequestBody } from '../shared/request-transform';
 import { HIT_LIMIT_MAX } from '../shared/rule-validation';
 import { renderRuleTemplates } from '../shared/template';
+import { isResponseStatusAccepted, resolveRuleForHit } from '../shared/response-sequence';
+import { type DiffLine, diffLines } from '../shared/hit-change';
 import type { CurlExecutionResult, CurlRequest, HeaderEntry, Rule, RuntimeMessage, UrlMatchType } from '../shared/types';
 import { createKvScrollArea, getKvRowAttributes, scrollKvAreaToEndOnNextRender } from './kv-scroll';
 import { renderNameValueListEditor } from './list-editors';
@@ -23,6 +25,7 @@ export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS',
 /** Guarda a chave, não o texto: o idioma pode mudar com o painel aberto. */
 const MATCH_TYPE_LABEL_KEYS: Record<UrlMatchType, TranslationKey> = {
   contains: 'match.contains',
+  startsWith: 'match.startsWith',
   equals: 'match.equals',
   wildcard: 'match.wildcard',
   regex: 'match.regex',
@@ -522,6 +525,60 @@ function renderRequestTabContent(draft: Rule, state: RequestCardUiState, commitD
 
 // ───────────────────────────── resposta ─────────────────────────────
 
+/** Linhas do antes × depois, com o mesmo visual do log. */
+function renderDiffBlock(lines: DiffLine[]): HTMLElement {
+  return createElement('pre', { class: 'code diff' },
+    ...lines.map((line) => createElement('div', { class: `diff-${line.kind}` },
+      `${line.kind === 'added' ? '+ ' : line.kind === 'removed' ? '- ' : '  '}${line.text}`)));
+}
+
+/**
+ * Aba "Com a regra aplicada": compara a resposta real do Enviar com o que a página receberia na
+ * 1ª chamada (1ª resposta da sequência), com status original → novo, atraso e o body linha a linha.
+ */
+function renderRulePreview(draft: Rule, result: CurlExecutionResult): HTMLElement {
+  const parts: HTMLElement[] = [createElement('div', { class: 'help' }, t('request.previewHelp'))];
+  try {
+    const request = ensureCurlRequest(draft);
+    // Mostra as variáveis {{…}} já trocadas, como na primeira chamada desta requisição de teste.
+    const rule = renderRuleTemplates(resolveRuleForHit(draft, 1), {
+      url: request.url, method: request.method, headers: request.headers, bodyText: request.body, hitCount: 1,
+    });
+    if ((draft.sequence?.steps.length ?? 0) > 0) {
+      parts.push(createElement('div', { class: 'muted small' }, t('request.previewFirstOfSequence')));
+    }
+    if (rule.mode === 'fail') {
+      parts.push(createElement('div', { class: 'status-warn small' }, t('request.previewFail')));
+      return createElement('div', { class: 'stack rule-preview' }, ...parts);
+    }
+    if (!isResponseStatusAccepted(rule, result.status)) {
+      parts.push(createElement('div', { class: 'status-warn small' },
+        t('request.previewStatusNotAccepted', { status: result.status, filter: rule.response.whenStatus ?? '' })));
+      return createElement('div', { class: 'stack rule-preview' }, ...parts);
+    }
+    const body = rule.mode === 'mock' ? buildMockBody(rule.response.body) : applyBodyAction(result.body, rule.response.body);
+    const status = rule.response.status ?? (rule.mode === 'mock' ? 200 : result.status);
+    parts.push(createElement('div', { class: 'row wrap small rule-preview-summary' },
+      createElement('span', {}, status === result.status
+        ? t('request.previewStatusSame', { status })
+        : t('request.previewStatusChanged', { from: result.status, to: status })),
+      rule.delayMs > 0 ? createElement('span', { class: 'muted' }, t('request.previewDelay', { ms: rule.delayMs })) : null,
+    ));
+    // Resposta binária não vira texto comparável: mostra só o que a página receberia.
+    const lines = result.isBinary
+      ? tryFormatJson(body).split('\n').map((text) => ({ kind: 'added' as const, text }))
+      : diffLines(tryFormatJson(result.body), tryFormatJson(body));
+    const hasChanges = lines.some((line) => line.kind !== 'same');
+    parts.push(
+      createElement('div', { class: 'muted small' }, hasChanges ? t('request.previewBodyDiff') : t('request.previewBodyUnchanged')),
+      renderDiffBlock(lines),
+    );
+  } catch (error) {
+    parts.push(createElement('div', { class: 'status-error small' }, t('request.previewError', { error: (error as Error).message })));
+  }
+  return createElement('div', { class: 'stack rule-preview' }, ...parts);
+}
+
 function renderResponsePanel(
   draft: Rule,
   state: RequestCardUiState,
@@ -541,27 +598,7 @@ function renderResponsePanel(
   if (state.responseTab === 'headers') {
     content = createElement('pre', { class: 'code' }, result.headers.map((h) => `${h.name}: ${h.value}`).join('\n'));
   } else if (state.responseTab === 'preview') {
-    let preview: string;
-    try {
-      const request = ensureCurlRequest(draft);
-      // Mostra as variáveis {{…}} já trocadas, como na primeira chamada desta requisição de teste.
-      const rule = renderRuleTemplates(draft, {
-        url: request.url, method: request.method, headers: request.headers, bodyText: request.body, hitCount: 1,
-      });
-      if (rule.mode === 'fail') {
-        preview = t('request.previewFail');
-      } else {
-        const body = rule.mode === 'mock' ? buildMockBody(rule.response.body) : applyBodyAction(result.body, rule.response.body);
-        const status = rule.response.status ?? (rule.mode === 'mock' ? 200 : result.status);
-        preview = `Status ${status}\n\n${tryFormatJson(body)}`;
-      }
-    } catch (error) {
-      preview = t('request.previewError', { error: (error as Error).message });
-    }
-    content = createElement('div', { class: 'stack' },
-      createElement('div', { class: 'help' }, t('request.previewHelp')),
-      createElement('pre', { class: 'code' }, preview),
-    );
+    content = renderRulePreview(draft, result);
   } else if (result.isBinary) {
     content = createElement('div', { class: 'muted small' },
       t('request.binaryResponse', { size: formatSize(result.totalBytes), type: result.contentType || t('listen.noContentType') }));

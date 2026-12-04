@@ -54,16 +54,16 @@ Tudo abaixo está pronto, testado de ponta a ponta num navegador de verdade, e n
 
 | | |
 |---|---|
-| **Casar a requisição** | URL que *contém*, *é igual*, casa com *curinga* (`*`) ou *regex*, mais o método. **Testar padrão** diz se uma URL seria interceptada antes de salvar. |
+| **Casar a requisição** | URL que *contém*, *começa com*, *é igual*, casa com *curinga* (`*`) ou *regex*, mais o método. **Testar padrão** diz se uma URL seria interceptada antes de salvar. |
 | **Mais condições** | Casar só uma **operação GraphQL** (`operationName`) no mesmo `/graphql`, só quando o body da requisição contém um texto, só com certos **headers ou query params** (`X-Tenant: acme*`, `page=2`), só nas **N primeiras chamadas** ou só numa **parte delas** (*30% de falha*) — quando não casa, vale a próxima regra. |
 | **Respostas em sequência** | A 1ª chamada recebe uma resposta, a 2ª outra, a 3ª outra: *falha, falha, sucesso* numa regra só, repetindo a última ou recomeçando. |
 | **Só quando o servidor responder** | No modo alterar, mexa só nas respostas `5xx` (ou `500, 502-504`) e troque o erro por uma mensagem amigável; o resto chega como veio. |
 | **Alterar, mockar ou derrubar** | *Alterar a resposta real*: a requisição vai ao servidor e o que volta é alterado. *Mock*: a requisição nem sai do navegador e a regra é a resposta. *Falha de rede*: offline, timeout, conexão recusada ou uma requisição que nunca responde. |
-| **Alterar a requisição** | Antes de sair: **redirecionar** para outra URL (produção → `localhost`; com regex os grupos mantêm o caminho), definir ou remover headers e query params, reescrever o body. |
+| **Alterar a requisição** | Antes de sair: **redirecionar** para outra URL (produção → `localhost`; com *começa com* só o prefixo é trocado, com regex os grupos mantêm o caminho), definir ou remover headers e query params, reescrever o body. |
 | **Mocks dinâmicos** | Ligue as variáveis e a regra preenche `{{now}}`, `{{date +1d}}`, `{{uuid}}`, `{{randomName}}`, `{{randomEmail}}`, `{{query.id}}`, `{{header.authorization}}`, `{{body.user.id}}`, `{{hit}}` ou `{{vars.baseUrl}}` (do grupo) a cada requisição. |
-| **Body** | Manter, trocar tudo, **alterar campos do JSON pelo caminho** (`data.items[0].price`, `$` para o documento inteiro) ou substituir por regex. Com a resposta do *Enviar*, o regex mostra as ocorrências e o resultado ao vivo, e **Escolher campo** monta o caminho JSON com um clique. Ir e voltar entre as opções não perde nada. |
+| **Body** | Manter, trocar tudo, **alterar campos do JSON pelo caminho** (`data.items[0].price`, `$` para o documento inteiro) ou substituir por regex. Com a resposta do *Enviar*, o regex mostra as ocorrências e o resultado ao vivo, e **Escolher campo** monta o caminho JSON com um clique. Ir e voltar entre as opções não perde nada. Em *Substituir*, atalhos inserem variáveis `{{…}}` no cursor e um selo diz ao vivo se o JSON é válido. |
 | **Status, headers, atraso** | Transforme um 200 em 401, adicione ou sobrescreva headers, ou segure a resposta alguns segundos para ver os loadings. |
-| **Prévia antes de salvar** | *Com a regra aplicada* mostra exatamente o que a página vai receber. Fechou o painel sem salvar? O rascunho volta ao reabrir. `Ctrl+S` salva, `Ctrl+Enter` envia. |
+| **Prévia antes de salvar** | *Com a regra aplicada* compara a resposta real com o que a página vai receber: status original → novo, atraso e o body linha a linha (respeita a sequência e o *Só alterar quando*). Fechou o painel sem salvar? O rascunho volta ao reabrir. `Ctrl+S` salva, `Ctrl+Enter` envia. |
 | **Regras que falham com segurança** | Uma regra que não consegue ser aplicada deixa passar a resposta original — regra quebrada nunca quebra o site. |
 
 ### Dois motores, dois escopos

@@ -447,6 +447,92 @@ try {
   await extrasPanel.close();
   await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.groups': [] }));
 
+  // ── 20. "Começa com" nos dois motores, atalhos de variáveis, selo de JSON e prévia antes × depois ──
+  const makePrefixRules = (engine) => [
+    makeRule({ name: `prefixo ${engine}`, engine, mode: 'mock', match: { url: `${origin}/api/pref`, matchType: 'startsWith', methods: [] },
+      response: { headers: [], body: { type: 'replace', content: `{"prefixo":"${engine}"}` } } }),
+    makeRule({ name: `prefixo redirect ${engine}`, engine, match: { url: `${origin}/api/inspect`, matchType: 'startsWith', methods: [] },
+      request: { redirectUrl: `${origin}/api/v2/inspect`, headers: [], queryParams: [], body: { type: 'none' } } }),
+  ];
+  const fetchPrefixCases = (page) => page.evaluate(async () => ({
+    prefixed: await fetch('/api/prefixo/x').then((r) => r.json()),
+    // Contém o texto, mas não começa com ele: segue para o servidor (404).
+    elsewhere: await fetch('/outro/api/pref').then((r) => r.status),
+    redirected: await fetch('/api/inspect?id=5').then((r) => r.json()),
+  }));
+  await setRules(makePrefixRules('page'));
+  await pageF.reload();
+  await delay(300);
+  const pagePrefix = await fetchPrefixCases(pageF);
+  check('page: "Começa com" casa só pelo prefixo', pagePrefix.prefixed.prefixo === 'page' && pagePrefix.elsewhere === 404, JSON.stringify(pagePrefix));
+  check('page: redirect com "Começa com" troca só o prefixo', pagePrefix.redirected.path === '/api/v2/inspect' && pagePrefix.redirected.query.id === '5', JSON.stringify(pagePrefix.redirected));
+  await setRules(makePrefixRules('cdp'));
+  await delay(800);
+  const cdpPrefix = await fetchPrefixCases(pageB);
+  check('cdp: "Começa com" casa só pelo prefixo', cdpPrefix.prefixed.prefixo === 'cdp' && cdpPrefix.elsewhere === 404, JSON.stringify(cdpPrefix));
+  check('cdp: redirect com "Começa com" troca só o prefixo', cdpPrefix.redirected.path === '/api/v2/inspect' && cdpPrefix.redirected.query.id === '5', JSON.stringify(cdpPrefix.redirected));
+
+  const chipsRule = makeRule({
+    name: 'atalhos de variáveis', match: { url: '/api/data', matchType: 'contains', methods: [] },
+    curl: { url: `${origin}/api/data`, method: 'GET', headers: [] },
+    response: { status: 201, headers: [], body: { type: 'replace', content: '{"id": ""}' } },
+    delayMs: 150,
+  });
+  await setRules([chipsRule]);
+  const chipsPanel = await browser.newPage();
+  await chipsPanel.setViewport({ width: 1400, height: 1000 });
+  const chipsPanelErrors = [];
+  chipsPanel.on('pageerror', (e) => chipsPanelErrors.push(e.message));
+  await chipsPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${chipsRule.id}`);
+  await delay(500);
+  // Cursor entre as aspas do "id": o chip insere ali, não no fim.
+  await chipsPanel.evaluate(() => {
+    const textarea = document.querySelector('.template-chips-area ~ textarea');
+    textarea.focus();
+    textarea.setSelectionRange(8, 8);
+  });
+  const chipIndex = await chipsPanel.$$eval('.template-chip', (chips) => chips.findIndex((chip) => chip.textContent === '{{uuid}}'));
+  await (await chipsPanel.$$('.template-chip'))[chipIndex].click();
+  await delay(100);
+  const chipsState = await chipsPanel.evaluate(() => ({
+    value: document.querySelector('.template-chips-area ~ textarea').value,
+    badge: document.querySelector('.json-live-badge')?.textContent ?? '',
+    hint: !!document.querySelector('.template-chips-area .status-warn'),
+  }));
+  check('UI/editor: chip insere a variável no cursor, selo de JSON e dica de "Usar variáveis"',
+    chipsState.value === '{"id": "{{uuid}}"}' && chipsState.badge.includes('JSON válido') && chipsState.hint, JSON.stringify(chipsState));
+  await chipsPanel.evaluate(() => {
+    const textarea = document.querySelector('.template-chips-area ~ textarea');
+    textarea.value = '{"id": ';
+    textarea.dispatchEvent(new Event('input'));
+  });
+  const invalidBadge = await chipsPanel.$eval('.json-live-badge', (badge) => badge.textContent);
+  check('UI/editor: selo muda para JSON inválido ao digitar', invalidBadge.includes('JSON inválido'), invalidBadge);
+  await chipsPanel.evaluate(() => {
+    const textarea = document.querySelector('.template-chips-area ~ textarea');
+    textarea.value = '{"user": {"name": "Ana"}, "price": 99}';
+    textarea.dispatchEvent(new Event('input'));
+  });
+  await chipsPanel.click('.pm-send');
+  await delay(800);
+  await chipsPanel.evaluate(() => {
+    [...document.querySelectorAll('.pm-response .pm-tabs button')].find((button) => button.textContent === 'Com a regra aplicada')?.click();
+  });
+  await delay(200);
+  const previewState = await chipsPanel.evaluate(() => ({
+    lines: [...document.querySelectorAll('.rule-preview pre.diff > div')].map((line) => `${line.className}|${line.textContent}`),
+    summary: document.querySelector('.rule-preview-summary')?.textContent ?? '',
+  }));
+  check('UI/prévia: antes × depois com status e atraso',
+    previewState.summary.includes('200 → 201') && previewState.summary.includes('150 ms')
+      && previewState.lines.some((line) => line.startsWith('diff-removed') && line.includes('"price": 10'))
+      && previewState.lines.some((line) => line.startsWith('diff-added') && line.includes('"price": 99'))
+      && previewState.lines.some((line) => line.startsWith('diff-same') && line.includes('"name": "Ana"')),
+    JSON.stringify(previewState));
+  await chipsPanel.screenshot({ path: path.join(screenshotDir, 'editor-chips-previa.png'), fullPage: true });
+  check('UI/atalhos e prévia: sem erros de JavaScript', chipsPanelErrors.length === 0, chipsPanelErrors.join(' | '));
+  await chipsPanel.close();
+
   // HAR do DevTools → mocks num grupo novo desligado; editor com lista longa rola depois de 6 linhas.
   const harPath = path.join(userDataDir, 'tela.har');
   await writeFile(harPath, JSON.stringify({ log: { entries: [

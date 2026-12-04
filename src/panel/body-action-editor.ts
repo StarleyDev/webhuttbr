@@ -5,6 +5,7 @@
 import { switchBodyActionType } from '../shared/body-action-switch';
 import { createElement } from '../shared/dom';
 import { t } from '../shared/i18n';
+import { isJsonTextIgnoringTemplates, TEMPLATE_VARIABLES } from '../shared/template';
 import type { BodyAction } from '../shared/types';
 import { renderJsonPathPicker } from './json-path-picker';
 import { type ListEditorCallbacks, renderJsonPatchEditor } from './list-editors';
@@ -28,6 +29,8 @@ export interface BodyActionEditorOptions extends ListEditorCallbacks {
   getSampleText?: () => string | undefined;
   /** Onde a amostra foi pega, para o texto do teste ("na resposta do Enviar"). */
   sampleLabel?: string;
+  /** A regra tem "Usar variáveis" ligado? Desligado = os atalhos de variável mostram uma dica. */
+  areTemplatesEnabled?: boolean;
 }
 
 function renderSegmentedBodyTypes(options: BodyActionEditorOptions): HTMLElement {
@@ -52,13 +55,59 @@ function renderSegmentedBodyTypes(options: BodyActionEditorOptions): HTMLElement
   );
 }
 
-function renderReplaceEditor(action: Extract<BodyAction, { type: 'replace' }>, onValueChanged: () => void): HTMLElement {
+/** Selo "JSON válido/inválido" ao vivo; {{…}} não contam como erro. Sem selo para texto vazio ou não-JSON. */
+function setLiveJsonBadge(badge: HTMLElement, text: string): void {
+  const isValid = isJsonTextIgnoringTemplates(text);
+  // `.badge` define display, então o atributo hidden não bastaria.
+  badge.style.display = isValid === undefined ? 'none' : '';
+  if (isValid === undefined) return;
+  badge.className = `badge json-live-badge ${isValid ? 'json-live-valid' : 'json-live-invalid'}`;
+  badge.textContent = isValid ? `✓ ${t('editor.jsonLiveValid')}` : `✕ ${t('editor.jsonLiveInvalid')}`;
+}
+
+/** Insere o texto onde está o cursor do textarea (ou troca a seleção) e deixa o cursor depois dele. */
+function insertTextAtCursor(textarea: HTMLTextAreaElement, text: string): void {
+  const start = textarea.selectionStart ?? textarea.value.length;
+  const end = textarea.selectionEnd ?? start;
+  textarea.setRangeText(text, start, end, 'end');
+  textarea.focus();
+}
+
+/** Atalhos das variáveis {{…}}: cada chip insere a variável no cursor do textarea. */
+function renderTemplateVariableChips(
+  textarea: HTMLTextAreaElement,
+  areTemplatesEnabled: boolean,
+  onTextInserted: () => void,
+): HTMLElement {
+  return createElement('div', { class: 'stack template-chips-area' },
+    createElement('div', { class: 'row wrap template-chips' },
+      createElement('span', { class: 'muted small' }, t('editor.templateChipsLabel')),
+      ...TEMPLATE_VARIABLES.map((variable) =>
+        createElement('button', {
+          type: 'button', class: 'template-chip mono', title: t('editor.templateChipTitle'),
+          // mousedown sem foco: o textarea não perde a posição do cursor antes do clique.
+          onmousedown: (e: Event) => e.preventDefault(),
+          onclick: () => { insertTextAtCursor(textarea, variable); onTextInserted(); },
+        }, variable)),
+    ),
+    areTemplatesEnabled ? null : createElement('div', { class: 'help status-warn' }, t('editor.templateChipsDisabledHint')),
+  );
+}
+
+function renderReplaceEditor(action: Extract<BodyAction, { type: 'replace' }>, options: BodyActionEditorOptions): HTMLElement {
+  const { onValueChanged } = options;
+  const liveBadge = createElement('span', { class: 'badge json-live-badge' });
   const textarea = createElement('textarea', {
     rows: 14, spellcheck: 'false',
     placeholder: t('editor.bodyReplacePlaceholder'),
-    oninput: (e: Event) => { action.content = (e.target as HTMLTextAreaElement).value; onValueChanged(); },
+    oninput: (e: Event) => {
+      action.content = (e.target as HTMLTextAreaElement).value;
+      setLiveJsonBadge(liveBadge, action.content);
+      onValueChanged();
+    },
   });
   textarea.value = action.content;
+  setLiveJsonBadge(liveBadge, action.content);
   const jsonStatus = createElement('span', { class: 'small' });
   const formatJson = () => {
     try {
@@ -66,16 +115,24 @@ function renderReplaceEditor(action: Extract<BodyAction, { type: 'replace' }>, o
       textarea.value = action.content;
       jsonStatus.textContent = t('editor.jsonValid');
       jsonStatus.className = 'small status-ok';
+      setLiveJsonBadge(liveBadge, action.content);
       onValueChanged();
     } catch (error) {
       jsonStatus.textContent = t('editor.jsonInvalid', { error: (error as Error).message });
       jsonStatus.className = 'small status-error';
     }
   };
+  const onVariableInserted = () => {
+    action.content = textarea.value;
+    setLiveJsonBadge(liveBadge, action.content);
+    onValueChanged();
+  };
   return createElement('div', { class: 'stack' },
+    renderTemplateVariableChips(textarea, options.areTemplatesEnabled ?? false, onVariableInserted),
     textarea,
-    createElement('div', { class: 'row' },
+    createElement('div', { class: 'row wrap' },
       createElement('button', { class: 'btn', onclick: formatJson }, t('editor.formatJson')),
+      liveBadge,
       jsonStatus,
     ),
   );
@@ -199,7 +256,7 @@ function renderJsonPatchWithPicker(action: Extract<BodyAction, { type: 'jsonPatc
 export function renderBodyActionEditor(options: BodyActionEditorOptions): HTMLElement {
   const { action, onValueChanged } = options;
   let content: HTMLElement | null = null;
-  if (action.type === 'replace') content = renderReplaceEditor(action, onValueChanged);
+  if (action.type === 'replace') content = renderReplaceEditor(action, options);
   else if (action.type === 'jsonPatch') content = renderJsonPatchWithPicker(action, options);
   else if (action.type === 'regex') content = renderRegexEditor(action, onValueChanged, options);
   return createElement('div', { class: 'stack' }, createElement('div', {}, renderSegmentedBodyTypes(options)), content);

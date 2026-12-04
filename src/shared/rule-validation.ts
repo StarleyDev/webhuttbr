@@ -1,4 +1,5 @@
 import { t } from './i18n';
+import { isUrlMatchType } from './match';
 import { parseStatusFilter } from './response-sequence';
 import type {
   BodyAction, CurlRequest, HeaderEntry, JsonPatchOperation, NameValueCondition, NameValueOperation, NetworkFailureReason,
@@ -239,7 +240,7 @@ export function convertImportedDataToRule(data: unknown): Rule | undefined {
   const { match, response } = data;
   if (!isString(match.url)) return undefined;
   const matchType = match.matchType ?? 'contains';
-  if (matchType !== 'contains' && matchType !== 'equals' && matchType !== 'wildcard' && matchType !== 'regex') return undefined;
+  if (!isUrlMatchType(matchType)) return undefined;
   const methods = match.methods ?? [];
   if (!Array.isArray(methods) || !methods.every(isString)) return undefined;
 
