@@ -116,6 +116,7 @@ function renderStep(draft: Rule, step: ResponseSequenceStep, index: number, call
           onValueChanged,
           getSampleText: callbacks.getSampleText,
           sampleLabel: callbacks.sampleLabel,
+          areTemplatesEnabled: !!draft.templatesEnabled,
         })
       : null,
   );

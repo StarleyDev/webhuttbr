@@ -10,7 +10,8 @@ export type RuleScope =
  */
 export type RuleEngine = 'page' | 'cdp';
 
-export type UrlMatchType = 'contains' | 'equals' | 'wildcard' | 'regex';
+/** `startsWith` = a URL começa com o texto (prefixo). */
+export type UrlMatchType = 'contains' | 'startsWith' | 'equals' | 'wildcard' | 'regex';
 
 /**
  * - `modify`: a requisição vai ao servidor e a resposta real é alterada.

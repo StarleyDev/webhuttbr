@@ -74,7 +74,8 @@ export function hasRequestChanges(changes: RequestChanges | undefined): changes 
 
 /**
  * URL para onde a requisição vai. Com regex, troca só o trecho que casou (aceita $1…), o que
- * permite trocar o host e manter o caminho. Nos outros tipos, `redirectUrl` é a URL inteira.
+ * permite trocar o host e manter o caminho. Com "começa com", troca só o prefixo casado e mantém
+ * o resto da URL. Nos outros tipos, `redirectUrl` é a URL inteira.
  */
 export function buildRedirectUrl(match: Rule['match'], redirectUrl: string, url: string): string {
   const target = redirectUrl.trim();
@@ -85,6 +86,9 @@ export function buildRedirectUrl(match: Rule['match'], redirectUrl: string, url:
     } catch {
       return url;
     }
+  }
+  if (match.matchType === 'startsWith' && match.url && url.startsWith(match.url)) {
+    return target + url.slice(match.url.length);
   }
   return target;
 }

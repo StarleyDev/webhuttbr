@@ -1,6 +1,14 @@
 import { isRequestBodyConditionMatching } from './request-transform';
 import type { HeaderEntry, NameValueCondition, Rule, RuleEngine, UrlMatchType } from './types';
 
+/** Tipos de casamento de URL aceitos (ordem do select do editor). */
+export const URL_MATCH_TYPES: readonly UrlMatchType[] = ['contains', 'startsWith', 'equals', 'wildcard', 'regex'];
+
+/** O valor (lido de um JSON importado, por exemplo) é um tipo de casamento conhecido? */
+export function isUrlMatchType(value: unknown): value is UrlMatchType {
+  return URL_MATCH_TYPES.includes(value as UrlMatchType);
+}
+
 const regexCache = new Map<string, RegExp | null>();
 
 function getCachedRegex(source: string): RegExp | null {
@@ -28,6 +36,8 @@ export function isUrlMatching(url: string, pattern: string, matchType: UrlMatchT
   switch (matchType) {
     case 'contains':
       return url.includes(pattern);
+    case 'startsWith':
+      return url.startsWith(pattern);
     case 'equals':
       return url === pattern;
     case 'wildcard':
@@ -138,6 +148,8 @@ export function convertRuleToCdpUrlPattern(rule: Rule): string {
   switch (rule.match.matchType) {
     case 'contains':
       return `*${url.replace(/[*?\\]/g, (c) => '\\' + c)}*`;
+    case 'startsWith':
+      return `${url.replace(/[*?\\]/g, (c) => '\\' + c)}*`;
     case 'equals':
       return url.replace(/[*?\\]/g, (c) => '\\' + c);
     case 'wildcard':

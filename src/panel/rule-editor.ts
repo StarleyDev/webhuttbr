@@ -151,6 +151,7 @@ function renderResponseEditor(draft: Rule, commitDraftChange: () => void, onValu
         onValueChanged,
         getSampleText: () => getTestResponseBody(draft.id),
         sampleLabel: t('editor.sampleResponse'),
+        areTemplatesEnabled: !!draft.templatesEnabled,
       }),
     ),
     renderTemplatesToggle(draft, commitDraftChange),

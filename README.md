@@ -54,16 +54,16 @@ Everything below is built, tested end to end in a real browser, and in the exten
 
 | | |
 |---|---|
-| **Match a request** | URL that *contains*, *equals*, matches a *wildcard* (`*`) or a *regex*, plus the method. **Test pattern** tells you whether a URL would be intercepted before you save. |
+| **Match a request** | URL that *contains*, *starts with*, *equals*, matches a *wildcard* (`*`) or a *regex*, plus the method. **Test pattern** tells you whether a URL would be intercepted before you save. |
 | **More conditions** | Match only one **GraphQL operation** (`operationName`) on a shared `/graphql`, only when the request body contains some text, only with certain **headers or query params** (`X-Tenant: acme*`, `page=2`), only on the **first N calls** or only on **part of them** (*30% failure*) — when it does not match, the next rule applies. |
 | **Responses in sequence** | The 1st call gets one response, the 2nd another, the 3rd another: *fail, fail, succeed* in a single rule, repeating the last one or starting over. |
 | **Only when the server responds** | In change mode, touch only `5xx` responses (or `500, 502-504`) and swap the error for a friendly message; everything else arrives as it came. |
 | **Change, mock or fail** | *Change the real response*: the request goes to the server and what comes back is changed. *Mock*: the request never leaves the browser and the rule is the answer. *Network failure*: offline, timeout, connection refused, or a request that never answers. |
-| **Change the request** | Before it leaves: **redirect** to another URL (production → `localhost`, regex groups keep the path), set or remove headers and query params, rewrite the body. |
+| **Change the request** | Before it leaves: **redirect** to another URL (production → `localhost`; with *starts with* only the prefix is swapped, regex groups keep the path), set or remove headers and query params, rewrite the body. |
 | **Dynamic mocks** | Turn on variables and the rule fills `{{now}}`, `{{date +1d}}`, `{{uuid}}`, `{{randomName}}`, `{{randomEmail}}`, `{{query.id}}`, `{{header.authorization}}`, `{{body.user.id}}`, `{{hit}}` or `{{vars.baseUrl}}` (from the group) on every request. |
-| **Body** | Keep it, replace it all, **change JSON fields by path** (`data.items[0].price`, `$` for the whole document), or swap with a regex. With the *Send* response, the regex shows its matches and the result live, and **Pick a field** builds the JSON path in one click. Switching between the options keeps what you typed. |
+| **Body** | Keep it, replace it all, **change JSON fields by path** (`data.items[0].price`, `$` for the whole document), or swap with a regex. With the *Send* response, the regex shows its matches and the result live, and **Pick a field** builds the JSON path in one click. Switching between the options keeps what you typed. In *Replace*, shortcuts insert `{{…}}` variables at the cursor and a badge tells you live whether the JSON is valid. |
 | **Status, headers, delay** | Turn a 200 into a 401, add or override headers, or hold the response for a few seconds to see your spinners. |
-| **Preview before saving** | *With the rule applied* shows exactly what the page will receive. Closed the panel without saving? The draft comes back when you reopen it. `Ctrl+S` saves, `Ctrl+Enter` sends. |
+| **Preview before saving** | *With the rule applied* compares the real response with what the page will receive: original status → new, delay and the body line by line (honors the sequence and *Only when the server responds*). Closed the panel without saving? The draft comes back when you reopen it. `Ctrl+S` saves, `Ctrl+Enter` sends. |
 | **Rules that fail safe** | A rule that cannot be applied lets the original response through — a broken rule never breaks the site. |
 
 ### Two engines, two scopes
