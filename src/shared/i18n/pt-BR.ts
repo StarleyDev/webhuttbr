@@ -216,7 +216,7 @@ export const ptBR = {
   'log.status': 'Status',
   'log.tab': 'Aba',
   'log.time': 'Hora',
-  'log.title': 'Respostas alteradas nesta sessão do navegador',
+  'log.title': 'Log de execução das regras',
   'log.url': 'URL',
 
   'match.contains': 'Contém',
@@ -624,6 +624,15 @@ export const ptBR = {
   'popup.groupEmptyForTab': 'Nenhuma regra deste grupo vale nesta aba.',
   'popup.ruleToggleTitle': 'Liga/desliga a regra',
   'popup.badgeModify': 'altera',
+  'panel.groupMoreActions': 'Mais ações do grupo',
+  'panel.groupMenuVariables': 'Variáveis do grupo',
+  'panel.groupMenuExport': 'Exportar grupo',
+  'panel.listenRecordingTitle': 'Escuta gravando',
+  'log.subtitle': 'Histórico das regras aplicadas nesta sessão do navegador: status, motor e o antes × depois de cada resposta.',
+  'log.endpoint': 'Chamada',
+  'log.action': 'Ação',
+  'log.inspectDiff': 'Ver antes × depois',
+  'log.hideDiff': 'Ocultar comparação',
 } as const;
 
 export type TranslationKey = keyof typeof ptBR;

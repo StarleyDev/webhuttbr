@@ -14,6 +14,7 @@ import {
   getEnvironments,
   getGroups,
   getHitLog,
+  getListenState,
   getEditorDraft,
   getRules,
   getSettings,
@@ -30,7 +31,7 @@ import {
 import { convertImportedDataToRule } from '../shared/rule-validation';
 import { convertHarToRules, isHarFile } from '../shared/har-import';
 import { createRuleBehaviorBadges } from '../shared/rule-badges';
-import type { BodyAction, Environment, HitChange, HitLogEntry, Rule, RuleGroup, RuntimeMessage } from '../shared/types';
+import type { BodyAction, Environment, HitChange, HitLogEntry, ListenState, Rule, RuleGroup, RuntimeMessage } from '../shared/types';
 import { diffLines, HIT_BODY_LIMIT } from '../shared/hit-change';
 import { stringifyWithSortedKeys } from '../shared/stable-json';
 import { buildHitLogExport } from '../shared/hit-log-export';
@@ -60,7 +61,7 @@ type PanelView = 'rules' | 'listen' | 'log' | 'settings' | 'help';
 
 /** Colunas da tabela do log (guarda a chave, não o texto: o idioma pode mudar com o painel aberto). */
 const LOG_COLUMN_KEYS: TranslationKey[] = [
-  'log.time', 'log.tab', 'log.rule', 'log.engine', 'log.method', 'log.status', 'log.url',
+  'log.time', 'log.rule', 'log.endpoint', 'log.status', 'log.tab', 'log.engine', 'log.action',
 ];
 
 let rules: Rule[] = [];
@@ -333,6 +334,16 @@ function makeRuleRowDraggable(row: HTMLElement, rule: Rule): void {
   });
 }
 
+/** "GET,POST https://..." com cada método na cor dele (GET verde, POST âmbar...). */
+function renderRuleMethodAndUrl(rule: Rule): HTMLElement {
+  const methods = rule.match.methods.length ? rule.match.methods : ['*'];
+  const methodSpans = methods.flatMap((method, index) => [
+    index > 0 ? ',' : '',
+    createElement('span', { class: `rule-method ${method === '*' ? 'method-options' : `method-${method.toLowerCase()}`}` }, method),
+  ]);
+  return createElement('div', { class: 'rule-url', title: rule.match.url }, ...methodSpans, ` ${truncateText(rule.match.url, 90)}`);
+}
+
 function renderRuleRow(rule: Rule, group: RuleGroup | undefined): HTMLElement {
   // Grupo desligado desliga a regra nos motores: o switch mostra o estado efetivo (desligado) e
   // fica travado até ligar o grupo, para a lista não parecer que a regra ainda está valendo.
@@ -345,11 +356,7 @@ function renderRuleRow(rule: Rule, group: RuleGroup | undefined): HTMLElement {
     group && !group.enabled ? 'group-off' : '',
   ].join(' ');
   const row = createElement('div', { class: classes, onclick: () => selectRule(rule.id) },
-    createElement('div', { class: 'order-buttons', onclick: (e: Event) => e.stopPropagation() },
-      createElement('button', { title: t('panel.priorityUp'), onclick: () => void moveRule(rule.id, -1) }, createIcon('chevron-up', { size: 11 })),
-      createElement('button', { title: t('panel.priorityDown'), onclick: () => void moveRule(rule.id, 1) }, createIcon('chevron-down', { size: 11 })),
-    ),
-    createElement('label', { class: 'switch', onclick: (e: Event) => e.stopPropagation() },
+    createElement('label', { class: 'switch switch-sm', onclick: (e: Event) => e.stopPropagation() },
       createElement('input', {
         type: 'checkbox', checked: rule.enabled && !isPausedByGroup, disabled: isPausedByGroup,
         title: isPausedByGroup ? t('panel.rulePausedByGroupTitle', { group: group.name }) : '',
@@ -357,32 +364,83 @@ function renderRuleRow(rule: Rule, group: RuleGroup | undefined): HTMLElement {
       }),
       createElement('span'),
     ),
-    createElement('div', { class: 'grow' },
+    createElement('div', { class: 'rule-body' },
       createElement('div', { class: 'rule-title' }, rule.name),
-      createElement('div', { class: 'rule-url muted small mono' },
-        `${rule.match.methods.join(',') || '*'} ${truncateText(rule.match.url, 60)}`),
-      createElement('div', { class: 'row wrap', style: 'gap: 4px; margin-top: 3px' },
+      renderRuleMethodAndUrl(rule),
+      createElement('div', { class: 'rule-badges' },
         renderScopeBadge(rule),
+        rule.delayMs > 0 ? createElement('span', { class: 'badge badge-delay-ms' }, `${rule.delayMs}ms`) : null,
         isPausedByGroup && rule.enabled
           ? createElement('span', { class: 'badge badge-paused', title: t('panel.rulePausedByGroupTitle', { group: group.name }) }, t('panel.rulePausedByGroup'))
           : null,
         ...createRuleBehaviorBadges(rule),
       ),
     ),
+    // Prioridade: aparece no hover da regra (ou no foco pelo teclado).
+    createElement('div', { class: 'order-buttons', onclick: (e: Event) => e.stopPropagation() },
+      createElement('button', { title: t('panel.priorityUp'), 'aria-label': t('panel.priorityUp'), onclick: () => void moveRule(rule.id, -1) }, createIcon('chevron-up', { size: 11 })),
+      createElement('button', { title: t('panel.priorityDown'), 'aria-label': t('panel.priorityDown'), onclick: () => void moveRule(rule.id, 1) }, createIcon('chevron-down', { size: 11 })),
+    ),
   );
   makeRuleRowDraggable(row, rule);
   return row;
 }
 
+// ───────────────────────────── menu "⋯" do grupo ─────────────────────────────
+
+/** Grupo com o menu "⋯" aberto (sobrevive ao redesenho da lista). */
+let openGroupMenuId: string | undefined;
+
+/** Fecha o menu "⋯" aberto (clique fora ou Esc). */
+function closeGroupMenu(): void {
+  if (openGroupMenuId === undefined) return;
+  openGroupMenuId = undefined;
+  renderRuleList();
+}
+
+function openGroupVariablesEditor(group: RuleGroup): void {
+  openGroupVariablesDialog(group, (variables) => void updateGroup(group.id, { variables: variables.length ? variables : undefined }));
+}
+
+/** Ações extras do grupo (ordem, renomear, variáveis, exportar, excluir), fora do cabeçalho. */
+function renderGroupMenu(group: RuleGroup): HTMLElement {
+  const runMenuAction = (action: () => void) => (e: Event) => {
+    e.stopPropagation();
+    openGroupMenuId = undefined;
+    renderRuleList();
+    action();
+  };
+  const variablesCount = group.variables?.length ?? 0;
+  return createElement('div', { class: 'group-menu', role: 'menu', onclick: (e: Event) => e.stopPropagation() },
+    createElement('button', { role: 'menuitem', onclick: runMenuAction(() => void moveGroup(group.id, -1)) }, createIcon('chevron-up'), t('panel.groupMoveUp')),
+    createElement('button', { role: 'menuitem', onclick: runMenuAction(() => void moveGroup(group.id, 1)) }, createIcon('chevron-down'), t('panel.groupMoveDown')),
+    createElement('button', { role: 'menuitem', onclick: runMenuAction(() => void renameGroup(group)) }, createIcon('pencil'), t('panel.groupRename')),
+    createElement('button', {
+      role: 'menuitem',
+      title: variablesCount ? t('panel.groupVariablesCount', { count: variablesCount }) : t('panel.groupVariables'),
+      onclick: runMenuAction(() => openGroupVariablesEditor(group)),
+    }, createIcon('braces', { tone: 'ref' }), variablesCount ? `${t('panel.groupMenuVariables')} (${variablesCount})` : t('panel.groupMenuVariables')),
+    createElement('button', { role: 'menuitem', title: t('panel.groupExport'), onclick: runMenuAction(() => void exportRules(group.id)) },
+      createIcon('upload', { tone: 'outgoing' }), t('panel.groupMenuExport')),
+    createElement('hr'),
+    createElement('button', { role: 'menuitem', class: 'is-danger', onclick: runMenuAction(() => void deleteGroup(group)) }, createIcon('trash'), t('panel.groupDelete')),
+  );
+}
+
 function renderGroupHeader(group: RuleGroup, groupRules: Rule[]): HTMLElement {
   const activeCount = groupRules.filter((r) => r.enabled).length;
   const stop = (e: Event) => e.stopPropagation();
+  const isMenuOpen = openGroupMenuId === group.id;
+  const variablesCount = group.variables?.length ?? 0;
+  const folderIcon = createIcon('folder', { tone: group.enabled ? 'ref' : 'shelf' });
+  folderIcon.classList.add('group-folder');
   return createElement('div', {
-    class: `group-header ${group.enabled ? '' : 'disabled'}`,
+    class: `group-header ${group.enabled ? '' : 'disabled'} ${isMenuOpen ? 'menu-open' : ''}`,
     onclick: () => void updateGroup(group.id, { collapsed: !group.collapsed }),
     title: t('panel.groupToggleCollapse'),
   },
-    createElement('button', { class: 'caret' }, createIcon(group.collapsed ? 'chevron-right' : 'chevron-down')),
+    createElement('button', { class: 'caret', 'aria-label': t('panel.groupToggleCollapse') },
+      createIcon(group.collapsed ? 'chevron-right' : 'chevron-down', { size: 12 })),
     createElement('label', { class: 'switch', onclick: stop, title: t('panel.groupToggleEnabled') },
       createElement('input', {
         type: 'checkbox', checked: group.enabled,
@@ -390,25 +448,33 @@ function renderGroupHeader(group: RuleGroup, groupRules: Rule[]): HTMLElement {
       }),
       createElement('span'),
     ),
-    createElement('span', { class: 'group-name grow' }, createIcon('folder', { tone: group.enabled ? 'ref' : 'shelf' }), ` ${group.name}`),
-    createElement('span', { class: 'muted small', title: t('panel.groupActiveCount') }, `${activeCount}/${groupRules.length}`),
-    createElement('button', { class: 'icon-button', title: t('panel.groupNewRule'), onclick: (e: Event) => {
-      stop(e);
-      startNewRule({ groupId: group.id });
-    } }, createIcon('plus', { tone: 'outgoing' })),
-    createElement('button', { class: 'icon-button', title: t('panel.groupMoveUp'), onclick: (e: Event) => { stop(e); void moveGroup(group.id, -1); } }, createIcon('chevron-up')),
-    createElement('button', { class: 'icon-button', title: t('panel.groupMoveDown'), onclick: (e: Event) => { stop(e); void moveGroup(group.id, 1); } }, createIcon('chevron-down')),
-    createElement('button', { class: 'icon-button', title: t('panel.groupRename'), onclick: (e: Event) => { stop(e); void renameGroup(group); } }, createIcon('pencil')),
-    createElement('button', {
-      class: `icon-button ${group.variables?.length ? 'has-value' : ''}`,
-      title: group.variables?.length ? t('panel.groupVariablesCount', { count: group.variables.length }) : t('panel.groupVariables'),
+    createElement('span', { class: 'group-name grow' }, folderIcon, createElement('span', { class: 'group-name-text' }, group.name)),
+    // Com variáveis definidas, o "{}" fica à vista (atalho para o diálogo).
+    variablesCount > 0 && createElement('button', {
+      class: 'icon-button has-value', title: t('panel.groupVariablesCount', { count: variablesCount }),
       onclick: (e: Event) => {
         stop(e);
-        openGroupVariablesDialog(group, (variables) => void updateGroup(group.id, { variables: variables.length ? variables : undefined }));
+        openGroupVariablesEditor(group);
       },
-    }, createIcon('braces', { tone: 'ref' })),
-    createElement('button', { class: 'icon-button', title: t('panel.groupExport'), onclick: (e: Event) => { stop(e); void exportRules(group.id); } }, createIcon('upload', { tone: 'outgoing' })),
-    createElement('button', { class: 'icon-button', title: t('panel.groupDelete'), onclick: (e: Event) => { stop(e); void deleteGroup(group); } }, createIcon('trash', { tone: 'guard' })),
+    }, createIcon('braces', { size: 12 })),
+    createElement('span', { class: 'group-count', title: t('panel.groupActiveCount') }, `${activeCount}/${groupRules.length}`),
+    createElement('button', {
+      class: 'group-add', title: t('panel.groupNewRule'), 'aria-label': t('panel.groupNewRule'),
+      onclick: (e: Event) => {
+        stop(e);
+        startNewRule({ groupId: group.id });
+      },
+    }, '+'),
+    createElement('button', {
+      class: 'icon-button group-menu-button', title: t('panel.groupMoreActions'), 'aria-label': t('panel.groupMoreActions'),
+      'aria-haspopup': 'menu', 'aria-expanded': String(isMenuOpen),
+      onclick: (e: Event) => {
+        stop(e);
+        openGroupMenuId = isMenuOpen ? undefined : group.id;
+        renderRuleList();
+      },
+    }, createIcon('ellipsis')),
+    isMenuOpen && renderGroupMenu(group),
   );
 }
 
@@ -434,29 +500,40 @@ function renderRuleList(): void {
   for (const group of groups) {
     const groupRules = visible.filter((r) => getRuleGroupKey(r) === group.id);
     if (isFiltering && groupRules.length === 0) continue;
-    list.append(addRuleDropTarget(renderGroupHeader(group, rules.filter((r) => getRuleGroupKey(r) === group.id)), group.id));
     // Filtrando, mostra o conteúdo mesmo com o grupo recolhido (senão o resultado some).
-    if (group.collapsed && !isFiltering) continue;
-    if (groupRules.length === 0) {
-      list.append(addRuleDropTarget(createElement('div', { class: 'muted small group-empty' },
-        t('panel.groupEmpty')), group.id));
+    const isCollapsed = group.collapsed && !isFiltering;
+    const header = renderGroupHeader(group, rules.filter((r) => getRuleGroupKey(r) === group.id));
+    // O cartão inteiro recebe a regra arrastada; o cabeçalho só acende junto.
+    header.setAttribute(DROP_GROUP_ATTRIBUTE, group.id);
+    const card = createElement('div', { class: `group-card ${isCollapsed ? 'is-collapsed' : ''}` }, header);
+    if (!isCollapsed) {
+      card.append(createElement('div', { class: 'group-rules' },
+        groupRules.length === 0 && createElement('div', { class: 'group-empty' }, t('panel.groupEmpty')),
+        ...groupRules.map((rule) => renderRuleRow(rule, group)),
+      ));
     }
-    groupRules.forEach((rule) => list.append(addRuleDropTarget(renderRuleRow(rule, group), group.id)));
+    list.append(addRuleDropTarget(card, group.id));
   }
 
   const ungrouped = visible.filter((r) => getRuleGroupKey(r) === NO_GROUP_KEY);
   // Com grupos, "Sem grupo" aparece sempre: é onde se solta a regra para tirá-la do grupo.
-  if (groups.length > 0 && (ungrouped.length > 0 || !isFiltering)) {
-    list.append(addRuleDropTarget(createElement('div', { class: 'group-header' },
-      createElement('span', { class: 'group-name grow muted' }, t('panel.noGroup')),
-      createElement('span', { class: 'muted small' }, String(ungrouped.length)),
-    ), NO_GROUP_KEY));
-    if (ungrouped.length === 0) {
-      list.append(addRuleDropTarget(createElement('div', { class: 'muted small group-empty drag-only-hint' },
-        t('panel.dropToUngroup')), NO_GROUP_KEY));
+  const isUngroupedHeaderShown = groups.length > 0 && (ungrouped.length > 0 || !isFiltering);
+  if (isUngroupedHeaderShown || ungrouped.length > 0) {
+    const section = createElement('div', { class: 'ungrouped-section' });
+    if (isUngroupedHeaderShown) {
+      const header = createElement('div', { class: 'group-header group-header-ungrouped' },
+        createElement('span', { class: 'group-name-text' }, t('panel.noGroup')),
+        createElement('span', { class: 'group-count' }, String(ungrouped.length)),
+      );
+      header.setAttribute(DROP_GROUP_ATTRIBUTE, NO_GROUP_KEY);
+      section.append(header);
+      if (ungrouped.length === 0) {
+        section.append(createElement('div', { class: 'group-empty drag-only-hint' }, t('panel.dropToUngroup')));
+      }
     }
+    section.append(...ungrouped.map((rule) => renderRuleRow(rule, undefined)));
+    list.append(addRuleDropTarget(section, NO_GROUP_KEY));
   }
-  ungrouped.forEach((rule) => list.append(addRuleDropTarget(renderRuleRow(rule, undefined), NO_GROUP_KEY)));
 
   if (isFiltering && visible.length === 0) {
     list.append(createElement('div', { class: 'empty' }, t('panel.noRulesInFilter')));
@@ -555,6 +632,11 @@ let listenExchangeCount = 0;
 function setListenTabCount(count: number): void {
   listenExchangeCount = count;
   setViewTabCount('listen', count, 'panel.tabCountListen');
+}
+
+/** Ponto verde pulsando na aba Escuta enquanto a gravação está ligada (o CSS troca o ícone). */
+function setListenTabRecording(isRecording: boolean): void {
+  document.querySelector('.view-tabs .btn[data-view="listen"]')?.classList.toggle('is-recording', isRecording);
 }
 
 async function refreshLogTabCount(): Promise<void> {
@@ -746,11 +828,27 @@ function renderHitChange(change: HitChange, finalStatus: number): HTMLElement {
   return createElement('div', { class: 'stack log-change' }, ...parts);
 }
 
+/** Abre/fecha o antes × depois de uma entrada do log. */
+function toggleLogEntryChange(key: string): void {
+  if (expandedLogEntries.has(key)) expandedLogEntries.delete(key);
+  else expandedLogEntries.add(key);
+  void renderLog();
+}
+
+/** Status final, com o original antes quando a regra trocou ("200 → 503"). */
+function renderLogStatusCell(hit: HitLogEntry): HTMLElement {
+  const statusClass = hit.status === 0 || hit.status >= 500 ? 'status-error' : hit.status >= 400 ? 'status-warn' : 'status-ok';
+  return createElement('td', { class: `log-status ${statusClass}` },
+    hit.change?.originalStatus !== undefined && hit.change.originalStatus !== hit.status
+      ? `${hit.change.originalStatus} → ${hit.status}`
+      : String(hit.status));
+}
+
 async function renderLog(): Promise<void> {
   const container = getElementById('log-table');
   const hits = (await getHitLog()).slice().reverse();
   if (hits.length === 0) {
-    container.replaceChildren(createElement('div', { class: 'empty' }, t('panel.logEmpty')));
+    container.replaceChildren(createElement('div', { class: 'log-card' }, createElement('div', { class: 'empty' }, t('panel.logEmpty'))));
     return;
   }
   const rows = hits.flatMap((hit) => {
@@ -760,17 +858,13 @@ async function renderLog(): Promise<void> {
       class: `log-row ${hit.change ? 'has-change' : ''} ${isExpanded ? 'selected' : ''}`,
       title: hit.change ? t('log.expandTitle') : '',
       onclick: () => {
-        if (!hit.change) return;
-        if (isExpanded) expandedLogEntries.delete(key);
-        else expandedLogEntries.add(key);
-        void renderLog();
+        if (hit.change) toggleLogEntryChange(key);
       },
     },
-      createElement('td', { class: 'nowrap' },
+      createElement('td', { class: 'log-time' },
         hit.change ? createIcon(isExpanded ? 'chevron-down' : 'chevron-right', { size: 11 }) : createElement('span', { class: 'log-caret-space' }),
         ` ${formatTime(hit.at)}`),
-      createElement('td', {}, `#${hit.tabId}`),
-      createElement('td', {},
+      createElement('td', { class: 'log-rule' },
         createElement('a', { href: `?rule=${hit.ruleId}`, onclick: (e: Event) => {
           e.preventDefault();
           e.stopPropagation();
@@ -778,13 +872,21 @@ async function renderLog(): Promise<void> {
           selectRule(hit.ruleId);
         } }, hit.ruleName),
       ),
-      createElement('td', {}, createElement('span', { class: `badge ${hit.engine === 'cdp' ? 'badge-cdp' : ''}` }, hit.engine)),
-      createElement('td', { class: 'mono' }, hit.method),
-      createElement('td', { class: 'mono' },
-        hit.change?.originalStatus !== undefined && hit.change.originalStatus !== hit.status
-          ? `${hit.change.originalStatus} → ${hit.status}`
-          : String(hit.status)),
-      createElement('td', { class: 'url' }, getDisplayedLogText(hit.url)),
+      createElement('td', { class: 'log-endpoint' },
+        createElement('span', { class: `rule-method method-${hit.method.toLowerCase()}` }, hit.method),
+        ` ${getDisplayedLogText(hit.url)}`),
+      renderLogStatusCell(hit),
+      createElement('td', { class: 'log-tab' }, `#${hit.tabId}`),
+      createElement('td', { class: 'log-engine' }, createElement('span', { class: `badge ${hit.engine === 'cdp' ? 'badge-cdp' : ''}` }, hit.engine)),
+      createElement('td', { class: 'log-action-cell' },
+        hit.change && createElement('button', {
+          class: 'log-action', type: 'button',
+          onclick: (e: Event) => {
+            e.stopPropagation();
+            toggleLogEntryChange(key);
+          },
+        }, t(isExpanded ? 'log.hideDiff' : 'log.inspectDiff')),
+      ),
     );
     if (!isExpanded || !hit.change) return [row];
     return [row, createElement('tr', { class: 'log-detail' },
@@ -792,12 +894,14 @@ async function renderLog(): Promise<void> {
   });
   container.replaceChildren(
     ...(hits.some(isHitMasked) ? [createElement('div', { class: 'masked-notice-bar' }, createMaskedDataNotice())] : []),
-    createElement('table', { class: 'log' },
-      createElement('thead', {}, createElement('tr', {},
-        ...LOG_COLUMN_KEYS.map((key) => createElement('th', {}, t(key))),
-      )),
-      createElement('tbody', {}, ...rows),
-    ),
+    createElement('div', { class: 'log-card' }, createElement('div', { class: 'log-card-scroll' },
+      createElement('table', { class: 'log' },
+        createElement('thead', {}, createElement('tr', {},
+          ...LOG_COLUMN_KEYS.map((key) => createElement('th', {}, t(key))),
+        )),
+        createElement('tbody', {}, ...rows),
+      ),
+    )),
   );
 }
 
@@ -1090,6 +1194,9 @@ async function initPanel(): Promise<void> {
     if (STORAGE_KEYS.environments in changes || STORAGE_KEYS.activeEnvironmentId in changes) {
       void getActiveEnvironment().then((environment) => { activeEnvironment = environment; });
     }
+    if (STORAGE_KEYS.listenState in changes) {
+      setListenTabRecording(!!(changes[STORAGE_KEYS.listenState].newValue as ListenState | undefined)?.active);
+    }
     if (STORAGE_KEYS.hitLog in changes) {
       void refreshLogTabCount();
       if (!getElementById('log-view').classList.contains('hidden')) void renderLog();
@@ -1128,6 +1235,12 @@ async function initPanel(): Promise<void> {
     onExchangeCountChanged: setListenTabCount,
   });
   void refreshLogTabCount();
+  void getListenState().then((state) => setListenTabRecording(state.active));
+  // Menu "⋯" do grupo: fecha com clique fora ou Esc.
+  document.addEventListener('click', closeGroupMenu);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeGroupMenu();
+  });
 
   // Só depois da escuta pronta: o redesenho usa o estado dela.
   watchLanguageChanges(redrawPanelInCurrentLanguage);
