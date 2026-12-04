@@ -28,6 +28,8 @@ export interface RuleEditorOptions {
   onSave: () => void;
   onDelete: () => void;
   onDuplicate: () => void;
+  /** Cópia da regra com as variáveis do grupo e do ambiente ativo (prévia da resposta). */
+  attachRuntimeVariables: (rule: Rule) => Rule;
 }
 
 function renderSegmented<T extends string>(
@@ -323,7 +325,7 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
       // Em área larga vira duas colunas: a resposta real (Enviar) fica ao lado do mock/patch.
       createElement('div', { class: 'editor-split' },
         createElement('div', { class: 'editor-column' },
-          renderRequestCard(draft, { redrawEditor, commitDraftChange, onValueChanged: onDraftChanged }),
+          renderRequestCard(draft, { redrawEditor, commitDraftChange, onValueChanged: onDraftChanged, attachRuntimeVariables: options.attachRuntimeVariables }),
         ),
         createElement('div', { class: 'editor-column' },
           draft.mode === 'modify' ? renderRequestChangesCard(draft, { commitDraftChange, onValueChanged: onDraftChanged }) : null,

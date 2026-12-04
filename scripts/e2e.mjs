@@ -940,6 +940,20 @@ try {
   const patternAfterBlur = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'][0].match.url);
   check('editor: padrão da URL só salva ao sair do campo', patternWhileTyping === '/api/autosave' && patternAfterBlur === '/api/novo-padrao',
     JSON.stringify({ patternWhileTyping, patternAfterBlur }));
+  // Ambientes também salvam sozinhos, sem botão e sem tirar o foco.
+  const autoSaveEnvironment = { id: crypto.randomUUID(), name: 'Dev', variables: [{ name: 'baseUrl', value: 'http://a' }] };
+  await worker.evaluate((environments) => chrome.storage.local.set({ 'webhutt.environments': environments }), [autoSaveEnvironment]);
+  await autoSavePanel.goto(`chrome-extension://${extensionId}/panel.html?view=settings`);
+  await autoSavePanel.waitForSelector('.environment-card');
+  const environmentValueInput = (await autoSavePanel.$$('.environment-card .list-row input'))[1];
+  await environmentValueInput.click({ clickCount: 3 });
+  await environmentValueInput.type('http://b');
+  await delay(1400);
+  const savedEnvironmentValue = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.environments'))['webhutt.environments'][0].variables[0].value);
+  const environmentFocus = await autoSavePanel.evaluate(() => document.activeElement?.value);
+  check('ambientes: alteração salva sozinha, sem perder o foco', savedEnvironmentValue === 'http://b' && environmentFocus === 'http://b',
+    JSON.stringify({ savedEnvironmentValue, environmentFocus }));
+  await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.environments': [] }));
   await autoSavePanel.close();
   await setRules([makeRule({
     name: 'no grupo', groupId,
@@ -1161,7 +1175,7 @@ try {
     saved: (await chrome.storage.local.get('webhutt.language'))['webhutt.language'],
   }));
   check('idioma: painel troca para inglês na hora e salva a escolha', panelInEnglish.lang === 'en' && panelInEnglish.saved === 'en'
-    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Log|Settings|Help' && panelInEnglish.search === 'Search rules (Ctrl+K)'
+    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Log|Settings|Help' && panelInEnglish.search === 'Search (Ctrl+K)'
     && panelInEnglish.credit?.includes('with ♥ from Starley - Mestre Jedi') && panelInEnglish.settingsTitle === 'Settings',
     JSON.stringify(panelInEnglish));
   const popupInEnglish = await popupForLanguage.evaluate(() => ({

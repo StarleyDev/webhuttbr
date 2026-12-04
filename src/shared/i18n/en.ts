@@ -292,7 +292,7 @@ export const en: Record<TranslationKey, string> = {
   'panel.ruleMovedToGroup': '"{rule}" moved to the group "{group}".',
   'panel.ruleSaved': 'Rule saved.',
   'panel.ruleSavedGroupOff': 'Rule saved, but the group "{group}" is off.',
-  'panel.searchRules': 'Search rules (Ctrl+K)',
+  'panel.searchRules': 'Search (Ctrl+K)',
   'panel.sidebarResizeTitle': 'Drag to widen the list (double-click goes back to the minimum size)',
 
   'popup.cdpActive': 'Full debugger (CDP) active on this tab',

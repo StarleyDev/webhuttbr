@@ -1,9 +1,11 @@
 /**
  * Seção "Ambientes" das Configurações: criar, renomear, excluir e editar as variáveis
- * `{{env.nome}}` de cada ambiente, sem limite de quantidade. Cada cartão guarda a edição
- * num rascunho até "Salvar", então uma mudança vinda de fora não apaga o que está sendo digitado.
+ * `{{env.nome}}` de cada ambiente, sem limite de quantidade. As alterações são salvas sozinhas
+ * logo depois de digitar (se válidas); a gravação própria não redesenha a seção, para o campo em
+ * edição não perder o foco.
  */
-import { createElement, showToast } from '../shared/dom';
+import { createElement, formatTime } from '../shared/dom';
+import { stringifyWithSortedKeys } from '../shared/stable-json';
 import { getCleanEnvironmentVariables, getEnvironmentTone, isEnvironmentVariableNameValid } from '../shared/environments';
 import { t } from '../shared/i18n';
 import { createIcon } from '../shared/icons';
@@ -18,6 +20,11 @@ export const ENVIRONMENTS_SECTION_ID = 'environments-settings';
 
 /** Edições ainda não salvas, por id do ambiente. */
 const environmentDrafts = new Map<string, Environment>();
+/** Espera entre a última tecla e o salvamento automático do ambiente. */
+const ENVIRONMENT_AUTO_SAVE_DELAY_MS = 700;
+const autoSaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+/** Listas gravadas por este painel: o storage.onChanged delas não redesenha a seção. */
+const ownSavedEnvironmentSignatures = new Set<string>();
 let sectionContainer: HTMLElement | undefined;
 let isStorageListenerInstalled = false;
 
@@ -27,18 +34,30 @@ function getEnvironmentSaveError(environment: Environment): string | undefined {
   return invalid ? t('groupVars.invalidName', { name: invalid.name }) : undefined;
 }
 
-async function saveEnvironmentDraft(environmentId: string, error: HTMLElement): Promise<void> {
+/** Salva o rascunho do ambiente se ele estiver válido; senão mostra o motivo no cartão. */
+async function saveEnvironmentDraft(environmentId: string, status: HTMLElement): Promise<void> {
   const draft = environmentDrafts.get(environmentId);
   if (!draft) return;
   const saveError = getEnvironmentSaveError(draft);
   if (saveError) {
-    error.textContent = saveError;
+    status.textContent = t('editor.autoSaveBlocked', { error: saveError });
+    status.className = 'small status-warn';
     return;
   }
   const cleaned: Environment = { id: draft.id, name: draft.name.trim(), variables: getCleanEnvironmentVariables(draft.variables) };
   environmentDrafts.delete(environmentId);
-  await updateEnvironments((environments) => environments.map((e) => (e.id === environmentId ? cleaned : e)));
-  showToast(t('environment.saved', { name: cleaned.name }));
+  await updateEnvironments((environments) => {
+    const next = environments.map((e) => (e.id === environmentId ? cleaned : e));
+    ownSavedEnvironmentSignatures.add(stringifyWithSortedKeys(next));
+    return next;
+  });
+  status.textContent = t('editor.autoSaved', { time: formatTime(Date.now()) });
+  status.className = 'small status-ok';
+}
+
+function scheduleEnvironmentAutoSave(environmentId: string, status: HTMLElement): void {
+  clearTimeout(autoSaveTimers.get(environmentId));
+  autoSaveTimers.set(environmentId, setTimeout(() => void saveEnvironmentDraft(environmentId, status), ENVIRONMENT_AUTO_SAVE_DELAY_MS));
 }
 
 async function removeEnvironmentAfterConfirm(environment: Environment, isActive: boolean): Promise<void> {
@@ -57,15 +76,15 @@ async function addEnvironment(currentCount: number): Promise<void> {
 
 function renderEnvironmentCard(stored: Environment, isActive: boolean): HTMLElement {
   const draft = environmentDrafts.get(stored.id) ?? structuredClone(stored);
-  const isDirty = environmentDrafts.has(stored.id);
-  const error = createElement('div', { class: 'small status-error' });
+  const status = createElement('div', { class: 'small muted' }, t('editor.autoSaveHint'));
   const markDirty = () => {
-    error.textContent = '';
-    if (environmentDrafts.has(stored.id)) return;
     environmentDrafts.set(stored.id, draft);
-    card.classList.add('environment-card-dirty');
+    scheduleEnvironmentAutoSave(stored.id, status);
   };
-  const redrawCard = () => card.replaceWith(renderEnvironmentCard(stored, isActive));
+  const redrawCard = () => {
+    const newCard = renderEnvironmentCard(stored, isActive);
+    card.replaceWith(newCard);
+  };
 
   const variablesContainer = createElement('div', {},
     renderNameValueListEditor(draft.variables, `environment-${stored.id}`, {
@@ -75,7 +94,7 @@ function renderEnvironmentCard(stored: Environment, isActive: boolean): HTMLElem
       onValueChanged: markDirty,
     }));
 
-  const card: HTMLElement = createElement('div', { class: `environment-card stack ${isDirty ? 'environment-card-dirty' : ''}`, 'data-environment-id': stored.id },
+  const card: HTMLElement = createElement('div', { class: 'environment-card stack', 'data-environment-id': stored.id },
     createElement('div', { class: 'row' },
       createElement('span', { class: `environment-dot environment-dot-${getEnvironmentTone(draft.name)}` }),
       createElement('input', {
@@ -93,14 +112,7 @@ function renderEnvironmentCard(stored: Environment, isActive: boolean): HTMLElem
       }, createIcon('trash')),
     ),
     variablesContainer,
-    error,
-    createElement('div', { class: 'row' },
-      createElement('button', { class: 'btn btn-primary', onclick: () => void saveEnvironmentDraft(stored.id, error) }, t('editor.save')),
-      createElement('button', {
-        class: 'btn environment-discard',
-        onclick: () => { environmentDrafts.delete(stored.id); redrawCard(); },
-      }, t('environment.discard')),
-    ),
+    status,
   );
   queueMicrotask(() => limitKvScrollAreas(variablesContainer));
   return card;
@@ -132,9 +144,13 @@ export function createEnvironmentsSection(): HTMLElement {
   if (!isStorageListenerInstalled) {
     isStorageListenerInstalled = true;
     chrome.storage.onChanged.addListener((changes, area) => {
-      if (area === 'local' && (STORAGE_KEYS.environments in changes || STORAGE_KEYS.activeEnvironmentId in changes)) {
-        void renderEnvironmentsSection();
-      }
+      if (area !== 'local' || !(STORAGE_KEYS.environments in changes || STORAGE_KEYS.activeEnvironmentId in changes)) return;
+      // Gravação feita aqui mesmo pelo salvamento automático: a tela já mostra isso.
+      const environmentsChange = changes[STORAGE_KEYS.environments];
+      const signature = environmentsChange && !(STORAGE_KEYS.activeEnvironmentId in changes)
+        ? stringifyWithSortedKeys(environmentsChange.newValue ?? []) : undefined;
+      if (signature && ownSavedEnvironmentSignatures.delete(signature)) return;
+      void renderEnvironmentsSection();
     });
   }
   return sectionContainer;

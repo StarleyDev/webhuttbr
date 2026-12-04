@@ -365,10 +365,8 @@ table.log td.nowrap { white-space: nowrap; }
 .environment-dot-accent { background: var(--accent); }
 .environment-dot-none { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-muted); }
 .environment-card { padding: 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-sunken); }
-.environment-card-dirty { border-color: var(--warn); }
 .environment-card .environment-name { width: 240px; }
 .environment-active-badge { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
-.environment-card:not(.environment-card-dirty) .environment-discard { display: none; }
 /* ───── Painel: aviso, filtros e contadores ───── */
 .hazard-banner {
   display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 6px 16px; font-size: 12px;
@@ -449,8 +447,8 @@ body.popup-page { width: 376px; }
 .popup-power { display: inline-flex; align-items: center; gap: 5px; margin-left: 2px; cursor: pointer; }
 .popup-power #global-label { font-size: 10px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; min-width: 20px; text-align: right; }
 
-/* Faixa âmbar: atraso alto ou falha de rede ativos nesta aba. */
-.hazard-banner {
+/* Faixa âmbar: atraso alto ou falha de rede ativos nesta aba (o painel tem a sua, .hazard-banner). */
+.popup-hazard-banner {
   display: flex; flex-direction: column; gap: 4px; padding: 7px 12px; font-size: 12px; color: var(--warn);
   background: color-mix(in srgb, var(--warn) 12%, var(--bg)); border-bottom: 1px solid color-mix(in srgb, var(--warn) 35%, var(--border));
 }

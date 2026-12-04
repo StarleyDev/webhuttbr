@@ -290,7 +290,7 @@ export const ptBR = {
   'panel.ruleMovedToGroup': '"{rule}" movida para o grupo "{group}".',
   'panel.ruleSaved': 'Regra salva.',
   'panel.ruleSavedGroupOff': 'Regra salva, mas o grupo "{group}" está desligado.',
-  'panel.searchRules': 'Buscar regras (Ctrl+K)',
+  'panel.searchRules': 'Buscar (Ctrl+K)',
   'panel.sidebarResizeTitle': 'Arraste para alargar a lista (duplo clique volta ao tamanho mínimo)',
 
   'popup.cdpActive': 'Debugger completo (CDP) ativo nesta aba',

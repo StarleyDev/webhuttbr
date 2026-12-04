@@ -10,6 +10,7 @@ import {
   createEmptyRule,
   createGroup,
   createRuleId,
+  getActiveEnvironment,
   getEnvironments,
   getGroups,
   getHitLog,
@@ -29,8 +30,9 @@ import {
 import { convertImportedDataToRule } from '../shared/rule-validation';
 import { convertHarToRules, isHarFile } from '../shared/har-import';
 import { createRuleBehaviorBadges } from '../shared/rule-badges';
-import type { BodyAction, HitChange, HitLogEntry, Rule, RuleGroup, RuntimeMessage } from '../shared/types';
+import type { BodyAction, Environment, HitChange, HitLogEntry, Rule, RuleGroup, RuntimeMessage } from '../shared/types';
 import { diffLines, HIT_BODY_LIMIT } from '../shared/hit-change';
+import { stringifyWithSortedKeys } from '../shared/stable-json';
 import { buildHitLogExport } from '../shared/hit-log-export';
 import { applyGroupStateToRules } from '../shared/page-rules';
 import { isRuleListFilter, isRuleMatchingListFilter, isRuleMatchingSearch } from '../shared/panel-lists';
@@ -68,6 +70,8 @@ let selectedRuleId: string | undefined;
 let draft: Rule | undefined;
 let isDraftNew = false;
 let isDraftDirty = false;
+/** Ambiente ativo, para a prévia do editor trocar {{env.*}} como os motores. */
+let activeEnvironment: Environment | undefined;
 
 const editorContainer = () => getElementById('editor-container');
 
@@ -89,13 +93,6 @@ function markDraftDirty(): void {
     if (draft && isDraftDirty) void saveEditorDraft({ rule: cloneRule(draft), isNew: isDraftNew, savedAt: Date.now() });
   }, DRAFT_SAVE_DELAY_MS);
   scheduleDraftAutoSave();
-}
-
-/** JSON com as chaves em ordem: o chrome.storage devolve os objetos com as chaves reordenadas. */
-function stringifyWithSortedKeys(value: unknown): string {
-  return JSON.stringify(value, (_key, item: unknown) => (item && typeof item === 'object' && !Array.isArray(item)
-    ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)))
-    : item));
 }
 
 /** Mesma regra, ignorando a hora de atualização (que o saveRule troca) e a ordem das chaves. */
@@ -591,6 +588,7 @@ function renderEditor(): void {
     onSave: () => void saveDraft(),
     onDelete: () => void deleteDraft(),
     onDuplicate: () => duplicateDraft(),
+    attachRuntimeVariables: (rule) => applyGroupStateToRules([rule], groups, activeEnvironment)[0],
   });
 }
 
@@ -1054,7 +1052,7 @@ async function initPanel(): Promise<void> {
   }
   insertIconsFromDataAttributes();
   getElementById('made-by').replaceWith(createMadeByCredit());
-  [rules, groups, openTabs] = await Promise.all([getRules(), getGroups(), getOpenTabs()]);
+  [rules, groups, openTabs, activeEnvironment] = await Promise.all([getRules(), getGroups(), getOpenTabs(), getActiveEnvironment()]);
   await initPrivacyMask();
   renderPrivacyToggle();
   getElementById('privacy-toggle').addEventListener('click', () => void toggleSensitiveDataMaskFromPanel());
@@ -1089,6 +1087,9 @@ async function initPanel(): Promise<void> {
   chrome.storage.onChanged.addListener((changes) => {
     if (STORAGE_KEYS.rules in changes || STORAGE_KEYS.groups in changes) void refreshRulesFromStorage();
     if (STORAGE_KEYS.settings in changes) void renderGlobalToggle();
+    if (STORAGE_KEYS.environments in changes || STORAGE_KEYS.activeEnvironmentId in changes) {
+      void getActiveEnvironment().then((environment) => { activeEnvironment = environment; });
+    }
     if (STORAGE_KEYS.hitLog in changes) {
       void refreshLogTabCount();
       if (!getElementById('log-view').classList.contains('hidden')) void renderLog();

@@ -539,12 +539,13 @@ function renderDiffBlock(lines: DiffLine[]): HTMLElement {
  * Aba "Com a regra aplicada": compara a resposta real do Enviar com o que a página receberia na
  * 1ª chamada (1ª resposta da sequência), com status original → novo, atraso e o body linha a linha.
  */
-function renderRulePreview(draft: Rule, result: CurlExecutionResult): HTMLElement {
+function renderRulePreview(draft: Rule, result: CurlExecutionResult, attachRuntimeVariables: (rule: Rule) => Rule): HTMLElement {
   const parts: HTMLElement[] = [createElement('div', { class: 'help' }, t('request.previewHelp'))];
   try {
     const request = ensureCurlRequest(draft);
     // Mostra as variáveis {{…}} já trocadas, como na primeira chamada desta requisição de teste.
-    const rule = renderRuleTemplates(resolveRuleForHit(draft, 1), {
+    // Com as variáveis do grupo ({{vars.*}}) e do ambiente ativo ({{env.*}}), como os motores aplicam.
+    const rule = renderRuleTemplates(resolveRuleForHit(attachRuntimeVariables(draft), 1), {
       url: request.url, method: request.method, headers: request.headers, bodyText: request.body, hitCount: 1,
     });
     if ((draft.sequence?.steps.length ?? 0) > 0) {
@@ -585,7 +586,7 @@ function renderRulePreview(draft: Rule, result: CurlExecutionResult): HTMLElemen
 function renderResponsePanel(
   draft: Rule,
   state: RequestCardUiState,
-  { redrawEditor, commitDraftChange }: Pick<RequestCardCallbacks, 'redrawEditor' | 'commitDraftChange'>,
+  { redrawEditor, commitDraftChange, attachRuntimeVariables }: Pick<RequestCardCallbacks, 'redrawEditor' | 'commitDraftChange' | 'attachRuntimeVariables'>,
 ): HTMLElement {
   const result = state.result;
   if (state.isSending) return createElement('div', { class: 'pm-response muted' }, t('request.sending'));
@@ -601,7 +602,7 @@ function renderResponsePanel(
   if (state.responseTab === 'headers') {
     content = createElement('pre', { class: 'code' }, result.headers.map((h) => `${h.name}: ${h.value}`).join('\n'));
   } else if (state.responseTab === 'preview') {
-    content = renderRulePreview(draft, result);
+    content = renderRulePreview(draft, result, attachRuntimeVariables);
   } else if (result.isBinary) {
     content = createElement('div', { class: 'muted small' },
       t('request.binaryResponse', { size: formatSize(result.totalBytes), type: result.contentType || t('listen.noContentType') }));
@@ -647,6 +648,8 @@ export interface RequestCardCallbacks {
   commitDraftChange: () => void;
   /** A regra mudou num campo de texto (sem redesenhar, para não perder o foco). */
   onValueChanged: () => void;
+  /** Cópia da regra com as variáveis do grupo e do ambiente ativo, para a prévia. */
+  attachRuntimeVariables: (rule: Rule) => Rule;
 }
 
 /** Card completo: barra, padrão de interceptação, abas da requisição e resposta. */
@@ -669,6 +672,6 @@ export function renderRequestCard(draft: Rule, callbacks: RequestCardCallbacks):
     renderMatchConditions(draft, commitDraftChange, onValueChanged),
     renderTabs(requestTabs, state.requestTab, (tab) => { state.requestTab = tab; redrawEditor(); }),
     renderRequestTabContent(draft, state, commitDraftChange, onValueChanged),
-    renderResponsePanel(draft, state, { redrawEditor, commitDraftChange }),
+    renderResponsePanel(draft, state, { redrawEditor, commitDraftChange, attachRuntimeVariables: callbacks.attachRuntimeVariables }),
   );
 }
