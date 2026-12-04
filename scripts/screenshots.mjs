@@ -209,9 +209,9 @@ async function captureLanguage(language) {
       await delay(700);
     };
     const selectProductsRequest = async () => {
-      const rows = await panel.$$('#listen-list tbody tr');
+      const rows = await panel.$$('#listen-list .listen-item');
       const productsRow = await panel.evaluateHandle(() =>
-        [...document.querySelectorAll('#listen-list tbody tr')].find((row) => row.textContent.includes('/api/products')));
+        [...document.querySelectorAll('#listen-list .listen-item')].find((row) => row.textContent.includes('/api/products')));
       await (productsRow.asElement() ?? rows[0])?.click();
       await delay(600);
     };
