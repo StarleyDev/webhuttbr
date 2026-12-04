@@ -567,7 +567,7 @@ try {
   });
   await lgpdPanel.type('#listen-search', 'lgpd=1');
   await delay(200);
-  await lgpdPanel.click('#listen-list tbody tr');
+  await lgpdPanel.click('#listen-list .listen-item');
   await delay(300);
   const readLgpdOutputs = async () => {
     const [copyButton] = await lgpdPanel.$$('xpath/.//button[contains(., "Copiar cURL")]');
@@ -946,7 +946,7 @@ try {
   await worker.evaluate((environments) => chrome.storage.local.set({ 'webhutt.environments': environments }), [autoSaveEnvironment]);
   await autoSavePanel.goto(`chrome-extension://${extensionId}/panel.html?view=settings`);
   await autoSavePanel.waitForSelector('.environment-card');
-  const environmentValueInput = (await autoSavePanel.$$('.environment-card .list-row input'))[1];
+  const environmentValueInput = (await autoSavePanel.$$('.environment-card .environment-variable-value'))[0];
   await environmentValueInput.click({ clickCount: 3 });
   await environmentValueInput.type('http://b');
   await delay(1400);
@@ -1034,10 +1034,10 @@ try {
   await delay(500);
   await ui.type('#listen-search', 'origem=escuta');
   await delay(200);
-  await ui.click('#listen-list tbody tr');
+  await ui.click('#listen-list .listen-item');
   await delay(300);
   await ui.screenshot({ path: path.join(screenshotDir, 'escuta.png') });
-  const [createButton] = await ui.$$('xpath/.//button[contains(., "Criar regra: alterar resposta")]');
+  const [createButton] = await ui.$$('xpath/.//button[contains(., "Criar regra da requisição")]');
   await createButton.click();
   await delay(300);
   const fromCapture = await ui.evaluate(() => ({

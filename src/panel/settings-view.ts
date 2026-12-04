@@ -9,6 +9,12 @@ import {
 } from '../shared/storage';
 import type { Language, PaletteId, PrivacySettings } from '../shared/types';
 import { createEnvironmentsSection } from './environments-settings';
+import { createSettingsCard } from './settings-card';
+
+/** Linha de opção: o texto à esquerda e o controle (checkbox, select) à direita. */
+function createSettingsOptionRow(text: Node, control: HTMLElement, tag: 'label' | 'div' = 'label'): HTMLElement {
+  return createElement(tag, { class: 'settings-option-row' }, createElement('span', { class: 'settings-option-text' }, text), control);
+}
 
 /** Miniatura da interface pintada com a paleta: fundo, cartão, botão de destaque e texto. */
 function createPalettePreview(option: PaletteOption): HTMLElement {
@@ -47,7 +53,6 @@ function createPaletteCard(option: PaletteOption, selected: PaletteId, onSelect:
 function createLanguageSection(savedLanguage: Language | undefined, onLanguageApplied: () => void): HTMLElement {
   const select = createElement('select', {
     id: 'language-select',
-    style: 'width: 240px',
     onchange: async (e: Event) => {
       const value = (e.target as HTMLSelectElement).value;
       const isAutomatic = value === AUTOMATIC_LANGUAGE_VALUE;
@@ -61,10 +66,8 @@ function createLanguageSection(savedLanguage: Language | undefined, onLanguageAp
     createElement('option', { value: AUTOMATIC_LANGUAGE_VALUE, selected: !isLanguage(savedLanguage) }, t('settings.languageAutomatic')),
     ...LANGUAGE_OPTIONS.map((option) =>
       createElement('option', { value: option.id, selected: option.id === savedLanguage }, option.name)));
-  return createElement('section', { class: 'card stack' },
-    createElement('h3', { class: 'row', style: 'gap: 6px' }, createIcon('globe', { tone: 'ref' }), t('settings.language')),
-    createElement('div', { class: 'help' }, t('settings.languageHelp')),
-    select,
+  return createSettingsCard({ title: t('settings.language'), description: t('settings.languageHelp') },
+    createSettingsOptionRow(createElement('span', {}, t('settings.languageLabel')), select),
   );
 }
 
@@ -80,11 +83,16 @@ function createPrivacySection(privacy: PrivacySettings): HTMLElement {
       showToast(t(maskSensitiveData ? 'privacy.enabledToast' : 'privacy.disabledToast'));
     },
   });
-  return createElement('section', { class: 'card stack' },
-    createElement('h3', { class: 'row', style: 'gap: 6px' }, createIcon('shield-check', { tone: 'outgoing' }), t('settings.privacy')),
-    createElement('label', { class: 'row', style: 'gap: 8px' }, checkbox, createElement('strong', {}, t('settings.maskSensitiveData'))),
-    createElement('div', { class: 'help' }, t('settings.maskSensitiveDataHelp')),
-    createElement('div', { class: 'help' }, t('settings.maskSensitiveDataCaveat')),
+  const statusBadge = createElement('span', { class: `settings-status-badge ${privacy.maskSensitiveData ? 'is-on' : ''}` },
+    t(privacy.maskSensitiveData ? 'settings.privacyOn' : 'settings.privacyOff'));
+  return createSettingsCard({ title: t('settings.privacy'), description: t('settings.privacyHelp'), aside: statusBadge },
+    createElement('div', { class: 'settings-option-list' },
+      createSettingsOptionRow(createElement('span', { class: 'settings-option-stack' },
+        createElement('strong', {}, t('settings.maskSensitiveData')),
+        createElement('span', { class: 'settings-option-help' }, t('settings.maskSensitiveDataHelp')),
+      ), checkbox),
+    ),
+    createElement('p', { class: 'settings-card-note' }, t('settings.maskSensitiveDataCaveat')),
   );
 }
 
@@ -104,18 +112,16 @@ export async function renderSettingsView(): Promise<void> {
   };
 
   getElementById('settings-view').replaceChildren(
-    createElement('div', { class: 'settings-content stack' },
-      createElement('h2', { class: 'row', style: 'gap: 8px' }, createIcon('settings', { size: 16 }), t('tab.settings')),
-      createLanguageSection(savedLanguage, onLanguageAppliedInPanel),
+    createElement('div', { class: 'settings-content' },
+      createElement('h2', { class: 'settings-page-title' }, t('tab.settings')),
+      createPrivacySection(privacy),
       createEnvironmentsSection(),
-      createElement('section', { class: 'card stack' },
-        createElement('h3', { class: 'row', style: 'gap: 6px' }, createIcon('palette', { tone: 'shelf' }), t('settings.appearance')),
-        createElement('div', { class: 'help' }, t('settings.appearanceHelp')),
+      createLanguageSection(savedLanguage, onLanguageAppliedInPanel),
+      createSettingsCard({ title: t('settings.appearance'), description: t('settings.appearanceHelp') },
         createElement('div', { class: 'palette-grid' },
           ...PALETTE_OPTIONS.map((option) => createPaletteCard(option, appearance.palette, (id) => void selectPalette(id))),
         ),
       ),
-      createPrivacySection(privacy),
     ),
   );
 }

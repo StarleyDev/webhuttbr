@@ -166,17 +166,20 @@
   </div>
 
   <div id="listen-view" class="hidden">
-    <div id="listen-controls"></div>
-    <div class="listen-filters row">
-      <input type="search" id="listen-search" placeholder="Filtrar por URL ou método (Ctrl+K)" data-i18n-placeholder="listen.searchPlaceholder" data-i18n-title="listen.searchTitle" class="grow" />
-      <select id="listen-type-filter" style="width: 160px"></select>
-      <select id="listen-status-filter" style="width: 150px"></select>
-      <label class="check small"><input type="checkbox" id="listen-only-errors" /> <span data-i18n="listen.onlyErrors">Só erros (4xx/5xx)</span></label>
-      <label class="check small"><input type="checkbox" id="listen-only-applied" /> <span data-i18n="listen.onlyApplied">Só alteradas por regra</span></label>
-      <span class="muted small" id="listen-count"></span>
-      <button class="btn" id="listen-export-har" data-icon="upload" data-tone="outgoing" data-i18n-title="listen.exportHarTitle" data-i18n="listen.exportHar">Exportar HAR</button>
+    <!-- Gravação (Gravar/Parar, escopo, motor, grupo de destino, Limpar): listen-view.ts -->
+    <div id="listen-controls" class="listen-record-bar"></div>
+    <!-- Chips com contagem + busca, tipo e faixa de status + Exportar HAR -->
+    <div class="listen-filter-bar">
+      <div id="listen-quick-filters" class="listen-chips"></div>
+      <div class="listen-filter-tools">
+        <input type="search" id="listen-search" placeholder="Filtrar por URL ou método (Ctrl+K)" data-i18n-placeholder="listen.searchPlaceholder" data-i18n-title="listen.searchTitle" />
+        <select id="listen-type-filter"></select>
+        <select id="listen-status-filter"></select>
+        <span class="listen-count" id="listen-count"></span>
+        <button type="button" class="listen-action-button" id="listen-export-har" data-i18n-title="listen.exportHarTitle">Exportar HAR</button>
+      </div>
     </div>
-    <div class="listen-body">
+    <div class="listen-split">
       <div id="listen-list"></div>
       <div id="listen-detail"></div>
     </div>
