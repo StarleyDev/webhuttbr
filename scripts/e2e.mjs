@@ -657,7 +657,7 @@ try {
     attribute: document.documentElement.dataset.palette ?? null,
     accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
   }));
-  check('config: Capivara é a paleta padrão', defaultPalette.attribute === null && defaultPalette.accent === '#ea580c',
+  check('config: Capivara é a paleta padrão', defaultPalette.attribute === null && defaultPalette.accent === '#f97316',
     JSON.stringify(defaultPalette));
   const [oceanCard] = await ui.$$('xpath/.//button[contains(@class,"palette-card")][contains(., "Oceano")]');
   await oceanCard.click();

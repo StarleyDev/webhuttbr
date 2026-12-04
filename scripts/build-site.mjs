@@ -92,8 +92,8 @@ function renderHead(lang, page, { title, description, forceDark = false }) {
     ? `<meta property="og:image" content="${SITE_URL}/assets/og-image-${lang.shot}.jpg" />\n<meta name="twitter:card" content="summary_large_image" />`
     : '';
   const themeColor = forceDark
-    ? '<meta name="color-scheme" content="dark" />\n<meta name="theme-color" content="#13100d" />'
-    : '<meta name="color-scheme" content="light dark" />\n<meta name="theme-color" content="#fbf8f4" media="(prefers-color-scheme: light)" />\n<meta name="theme-color" content="#13100d" media="(prefers-color-scheme: dark)" />';
+    ? '<meta name="color-scheme" content="dark" />\n<meta name="theme-color" content="#121110" />'
+    : '<meta name="color-scheme" content="light dark" />\n<meta name="theme-color" content="#fbf8f4" media="(prefers-color-scheme: light)" />\n<meta name="theme-color" content="#121110" media="(prefers-color-scheme: dark)" />';
   return `<!doctype html>
 <html lang="${lang.code}" dir="ltr"${forceDark ? ' class="dark"' : ''}>
 <head>

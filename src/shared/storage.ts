@@ -1,4 +1,4 @@
-import type { Appearance, CdpStatus, EditorDraft, Language, PanelLayout, HitLogEntry, ListenState, Rule, RuleGroup, Settings } from './types';
+import type { Appearance, CdpStatus, EditorDraft, Environment, PrivacySettings, Language, PanelLayout, HitLogEntry, ListenState, Rule, RuleGroup, Settings } from './types';
 
 /**
  * Chaves de storage — cada uma guarda um único tipo de dado.
@@ -15,6 +15,9 @@ export const STORAGE_KEYS = {
   cdpStatus: 'webhutt.cdpStatus', // session — CdpStatus
   listenState: 'webhutt.listenState', // session — ListenState (os content scripts recebem por mensagem)
   editorDraft: 'webhutt.editorDraft', // session — EditorDraft (regra em edição ainda não salva)
+  environments: 'webhutt.environments', // local — Environment[] (ambientes cadastrados, na ordem da lista)
+  activeEnvironmentId: 'webhutt.activeEnvironmentId', // local — string (id do ambiente ativo; ausente = nenhum)
+  privacy: 'webhutt.privacy', // local — PrivacySettings (máscara LGPD)
 } as const;
 
 export const DEFAULT_LISTEN_STATE: ListenState = { active: false, scope: { type: 'global' }, engine: 'page' };
@@ -174,6 +177,48 @@ export async function getListenState(): Promise<ListenState> {
 
 export async function saveListenState(state: ListenState): Promise<void> {
   await chrome.storage.session.set({ [STORAGE_KEYS.listenState]: state });
+}
+
+export async function getEnvironments(): Promise<Environment[]> {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.environments);
+  return (data[STORAGE_KEYS.environments] as Environment[] | undefined) ?? [];
+}
+
+export async function saveEnvironments(environments: Environment[]): Promise<void> {
+  await chrome.storage.local.set({ [STORAGE_KEYS.environments]: environments });
+}
+
+export function createEnvironment(name: string): Environment {
+  return { id: crypto.randomUUID(), name, variables: [] };
+}
+
+/** Id do ambiente ativo; undefined = nenhum (as variáveis {{env.*}} ficam como estão). */
+export async function getActiveEnvironmentId(): Promise<string | undefined> {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.activeEnvironmentId);
+  return data[STORAGE_KEYS.activeEnvironmentId] as string | undefined;
+}
+
+export async function saveActiveEnvironmentId(environmentId: string | undefined): Promise<void> {
+  if (environmentId === undefined) await chrome.storage.local.remove(STORAGE_KEYS.activeEnvironmentId);
+  else await chrome.storage.local.set({ [STORAGE_KEYS.activeEnvironmentId]: environmentId });
+}
+
+/** O ambiente ativo, se ainda existir na lista. */
+export async function getActiveEnvironment(): Promise<Environment | undefined> {
+  const [environments, activeId] = await Promise.all([getEnvironments(), getActiveEnvironmentId()]);
+  return environments.find((environment) => environment.id === activeId);
+}
+
+/** Máscara LGPD ligada por padrão: quem compartilha um HAR ou um log não vaza dado de cliente sem querer. */
+export const DEFAULT_PRIVACY_SETTINGS: PrivacySettings = { maskSensitiveData: true };
+
+export async function getPrivacySettings(): Promise<PrivacySettings> {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.privacy);
+  return { ...DEFAULT_PRIVACY_SETTINGS, ...(data[STORAGE_KEYS.privacy] as Partial<PrivacySettings> | undefined) };
+}
+
+export async function savePrivacySettings(settings: PrivacySettings): Promise<void> {
+  await chrome.storage.local.set({ [STORAGE_KEYS.privacy]: settings });
 }
 
 /** Regra em edição que ainda não foi salva (sobrevive a fechar e reabrir o painel). */

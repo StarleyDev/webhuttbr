@@ -3,36 +3,36 @@
  * usa var(...). A escolha fica em <html data-palette="..."> (src/shared/appearance.ts).
  * Sem data-palette vale a padrão (Capivara, o laranja do mascote), que também é a dos HTML antes do script rodar.
  */
-/* Capivara (padrão): o laranja do mascote. */
+/* Capivara (padrão): o laranja do mascote sobre pedra escura (tons stone). */
 :root {
-  --bg: #13100d;
-  --bg-elevated: #1c1712;
-  --bg-input: #261f18;
-  --bg-sunken: #17130f;
-  --bg-hover: #1f1913;
-  --bg-selected: #2c1d10;
-  --border: #3a2e23;
-  --text: #f1e9e1;
-  --text-muted: #a89a8c;
-  --accent: #ea580c;
-  --accent-hover: #c2410c;
+  --bg: #121110;
+  --bg-elevated: #1b1917;
+  --bg-input: #24211e;
+  --bg-sunken: #151312;
+  --bg-hover: #221f1c;
+  --bg-selected: #2a211b;
+  --border: #2f2a26;
+  --text: #e7e5e4;
+  --text-muted: #a8a29e;
+  --accent: #f97316;
+  --accent-hover: #ea580c;
   --accent-contrast: #fff;
   --accent-text: #fdba74;
   --link: #fb923c;
   --tab-indicator: #22d3ee;
-  --switch-off: #4a3d31;
-  --ok: #22c55e;
-  --warn: #f59e0b;
-  --danger: #ef4444;
+  --switch-off: #44403c;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --danger: #f87171;
   --tone-incoming: #fb923c;
-  --tone-ref: #60a5fa;
-  --method-get: #4ade80;
+  --tone-ref: #38bdf8;
+  --method-get: #34d399;
   --method-post: #fbbf24;
   --method-put: #60a5fa;
   --method-patch: #c084fc;
   --method-delete: #f87171;
   --method-other: #a1a1aa;
-  --badge-bg: #3a2e23;
+  --badge-bg: #2f2a26;
   --radius: 8px;
   --mono: ui-monospace, 'JetBrains Mono', 'Fira Code', Menlo, Consolas, monospace;
   color-scheme: dark;

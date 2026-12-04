@@ -17,7 +17,7 @@ const markImage = await readFile(path.resolve('docs/webhuttbr-mark.png'));
 const STORE_SCREENSHOT_SIZE = { width: 1280, height: 800 };
 const STORE_PROMO_TILE_SIZE = { width: 440, height: 280 };
 /** Cores da paleta Capivara (src/shared/appearance.ts). */
-const CAPYBARA = { bg: '#13100d', elevated: '#1c1712', accent: '#ea580c', text: '#f1e9e1' };
+const CAPYBARA = { bg: '#121110', elevated: '#1b1917', accent: '#f97316', text: '#e7e5e4' };
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Loja de demonstração: a página chama a API como um site de verdade. */

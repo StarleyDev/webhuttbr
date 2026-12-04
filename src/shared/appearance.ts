@@ -17,7 +17,7 @@ export interface PaletteOption {
 
 export const PALETTE_OPTIONS: PaletteOption[] = [
   { id: 'capybara', nameKey: 'palette.capybara', descriptionKey: 'palette.capybaraDescription',
-    swatches: { bg: '#13100d', elevated: '#1c1712', accent: '#ea580c', text: '#f1e9e1' } },
+    swatches: { bg: '#121110', elevated: '#1b1917', accent: '#f97316', text: '#e7e5e4' } },
   { id: 'purple', nameKey: 'palette.purple', descriptionKey: 'palette.purpleDescription',
     swatches: { bg: '#0f1117', elevated: '#171a23', accent: '#7c3aed', text: '#e6e8ef' } },
   { id: 'ocean', nameKey: 'palette.ocean', descriptionKey: 'palette.oceanDescription',

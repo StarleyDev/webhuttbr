@@ -182,6 +182,22 @@ export interface Rule {
   updatedAt: number;
 }
 
+/**
+ * Ambiente (Dev, Homologação, Local…): um conjunto de variáveis `{{env.nome}}` para as regras que
+ * usam variáveis. O usuário cadastra quantos quiser e escolhe o ativo no painel ou no popup.
+ */
+export interface Environment {
+  id: string;
+  name: string;
+  variables: HeaderEntry[];
+}
+
+/** Privacidade (Configurações): máscara LGPD nos logs, cópias e exportações. */
+export interface PrivacySettings {
+  /** Mascara CPF, tokens Bearer/JWT e headers sensíveis no que sai da extensão ou aparece no log. */
+  maskSensitiveData: boolean;
+}
+
 /** Rascunho do editor guardado no storage.session (regra alterada e ainda não salva). */
 export interface EditorDraft {
   rule: Rule;
