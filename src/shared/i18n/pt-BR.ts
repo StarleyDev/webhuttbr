@@ -624,18 +624,6 @@ export const ptBR = {
   'popup.groupEmptyForTab': 'Nenhuma regra deste grupo vale nesta aba.',
   'popup.ruleToggleTitle': 'Liga/desliga a regra',
   'popup.badgeModify': 'altera',
-  'popup.quickRuleTitle': 'Regra rápida da aba',
-  'popup.quickRuleMethod': 'Método',
-  'popup.quickRuleAnyMethod': 'Qualquer',
-  'popup.quickRulePath': 'Caminho (contém)',
-  'popup.quickRulePathPlaceholder': '/api/usuario',
-  'popup.quickRuleStatus': 'Status do mock',
-  'popup.quickRuleDelay': 'Atraso (ms)',
-  'popup.quickRuleSave': 'Salvar e ativar na aba',
-  'popup.quickRuleOpenEditor': 'Abrir no editor completo',
-  'popup.quickRulePathRequired': 'Informe um trecho da URL.',
-  'popup.quickRuleSaved': 'Regra criada e ativa nesta aba.',
-  'popup.closeQuickRule': 'Fechar a regra rápida',
 } as const;
 
 export type TranslationKey = keyof typeof ptBR;

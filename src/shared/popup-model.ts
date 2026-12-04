@@ -1,9 +1,8 @@
 /**
  * Regras puras do popup (sem DOM nem chrome.*): ciclo de ambientes, selo de cada regra, zerar
- * atrasos altos, regra rápida da aba e contagem da escuta. Testadas em tests/popup.test.ts.
+ * atrasos altos e contagem da escuta. Testadas em tests/popup.test.ts.
  */
 import { HIGH_DELAY_MS } from './rule-hazards';
-import { createEmptyRule } from './storage';
 import type { CapturedExchange, Environment, HitLogEntry, ListenState, Rule } from './types';
 
 // ───────────── Ambientes ─────────────
@@ -82,45 +81,6 @@ export function getShortUrlPath(url: string): string {
   } catch {
     return url;
   }
-}
-
-// ───────────── Regra rápida da aba ─────────────
-
-export const QUICK_RULE_STATUSES = [200, 401, 429, 500] as const;
-export const QUICK_RULE_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
-
-export interface QuickTabRuleInput {
-  /** Vazio = qualquer método. */
-  method: string;
-  /** Trecho da URL (padrão "contém"). */
-  path: string;
-  status: number;
-  delayMs: number;
-  tab: { id: number; title?: string; url?: string };
-}
-
-/** Body JSON do mock rápido: `{}` no 2xx, `{"status":N}` nos erros (a tela costuma ler o status). */
-function getQuickMockBody(status: number): string {
-  return status < 300 ? '{}' : JSON.stringify({ status });
-}
-
-/** Regra mock que vale só na aba, pelo motor página, já ativa. */
-export function createQuickTabRule(input: QuickTabRuleInput): Rule {
-  const path = input.path.trim();
-  const methods = input.method ? [input.method] : [];
-  return createEmptyRule({
-    name: `${getRuleMethodLabel(methods)} ${path} → ${input.status}`,
-    scope: { type: 'tab', tabId: input.tab.id, tabTitle: input.tab.title, tabUrl: input.tab.url },
-    engine: 'page',
-    mode: 'mock',
-    match: { url: path, matchType: 'contains', methods },
-    response: {
-      status: input.status,
-      headers: [{ name: 'Content-Type', value: 'application/json' }],
-      body: { type: 'replace', content: getQuickMockBody(input.status) },
-    },
-    delayMs: Math.max(0, Math.round(input.delayMs) || 0),
-  });
 }
 
 // ───────────── Escuta e log ─────────────

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  createQuickTabRule, formatElapsedClock, getEnvironmentPillLabel, getNextEnvironmentId, getRecentTabHits,
+  formatElapsedClock, getEnvironmentPillLabel, getNextEnvironmentId, getRecentTabHits,
   getRuleHeadlineBadge, getRuleMethodLabel, getShortUrlPath, isExchangeInListenSession, isExtensionAllowedOnUrl,
   isProductionEnvironmentName, removeHighDelaysFromRule,
 } from '../src/shared/popup-model';
@@ -82,32 +82,6 @@ describe('zerar atrasos altos', () => {
   it('regra sem sequência continua sem sequência', () => {
     expect(removeHighDelaysFromRule(createEmptyRule({ delayMs: 500 }))).not.toHaveProperty('sequence');
     expect(removeHighDelaysFromRule(createEmptyRule({ delayMs: 500 })).delayMs).toBe(500);
-  });
-});
-
-describe('regra rápida da aba', () => {
-  it('cria mock ativo, escopo aba, motor página, padrão "contém"', () => {
-    const rule = createQuickTabRule({
-      method: 'POST', path: ' /api/login ', status: 401, delayMs: 1200,
-      tab: { id: 7, title: 'Login', url: 'https://exemplo.com/login' },
-    });
-    expect(rule).toMatchObject({
-      enabled: true,
-      engine: 'page',
-      mode: 'mock',
-      delayMs: 1200,
-      scope: { type: 'tab', tabId: 7, tabTitle: 'Login', tabUrl: 'https://exemplo.com/login' },
-      match: { url: '/api/login', matchType: 'contains', methods: ['POST'] },
-      response: { status: 401, body: { type: 'replace', content: '{"status":401}' } },
-    });
-    expect(rule.name).toBe('POST /api/login → 401');
-  });
-
-  it('sem método vale para qualquer um; atraso inválido vira 0', () => {
-    const rule = createQuickTabRule({ method: '', path: '/x', status: 200, delayMs: Number.NaN, tab: { id: 1 } });
-    expect(rule.match.methods).toEqual([]);
-    expect(rule.delayMs).toBe(0);
-    expect(rule.response.body).toEqual({ type: 'replace', content: '{}' });
   });
 });
 

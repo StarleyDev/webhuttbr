@@ -740,19 +740,6 @@ try {
     const bannerHidden = await tabPopup.$eval('#hazard-banner', (el) => el.classList.contains('hidden'));
     check('popup: faixa some depois de zerar', bannerHidden);
 
-    await tabPopup.click('#new-tab-rule');
-    await tabPopup.waitForSelector('#quick-rule-drawer:not(.hidden)', { timeout: 2000 });
-    await tabPopup.select('#quick-rule-method', 'POST');
-    await tabPopup.type('#quick-rule-path', '/api/rapida');
-    await tabPopup.select('#quick-rule-status', '429');
-    await tabPopup.click('#quick-rule-save');
-    await delay(500);
-    const quickRule = (await readStoredRules()).find((r) => r.match.url === '/api/rapida');
-    check('popup: gaveta cria mock na aba (motor página, ativo)', quickRule?.enabled === true && quickRule.mode === 'mock'
-      && quickRule.engine === 'page' && quickRule.scope.type === 'tab' && quickRule.scope.tabId === tabB
-      && quickRule.match.methods.join() === 'POST' && quickRule.response.status === 429, JSON.stringify(quickRule));
-    const quickStatus = await pageB.evaluate(() => fetch('/api/rapida', { method: 'POST' }).then((r) => r.status));
-    check('popup: regra rápida vale na aba na hora', quickStatus === 429, String(quickStatus));
 
     const readEnvironment = async () => ({
       pill: await tabPopup.$eval('#environment-pill', (el) => ({ text: el.textContent, prod: el.classList.contains('is-prod') })),
@@ -783,7 +770,21 @@ try {
       JSON.stringify(popupLayout));
     await tabPopup.screenshot({ path: path.join(screenshotDir, 'popup.png'), fullPage: true });
     check('popup: sem erros de JavaScript no redesenho', tabPopupErrors.length === 0, tabPopupErrors.join(' | '));
-    await tabPopup.close();
+    // Por último: o popup se fecha sozinho depois de abrir o painel.
+    // "+ Regra na aba" abre o painel (editor completo) com uma regra nova presa a esta aba.
+    const tabRulePanelTarget = browser.waitForTarget((target) => target.url().includes('panel.html')
+      && target.url().includes(`newForTab=${tabB}`), { timeout: 4000 }).catch(() => undefined);
+    await tabPopup.click('#new-tab-rule');
+    const tabRulePanel = await tabRulePanelTarget;
+    let tabRuleScope = 'painel não abriu';
+    if (tabRulePanel) {
+      const tabRulePage = await tabRulePanel.page();
+      await tabRulePage.waitForSelector('.editor', { timeout: 3000 });
+      tabRuleScope = await tabRulePage.$$eval('.editor select', (selects) => selects.map((s) => s.selectedOptions[0]?.textContent ?? '').join(' | '));
+      await tabRulePage.close();
+    }
+    check('popup: "+ Regra na aba" abre o painel com regra nova presa à aba', tabRuleScope.includes(`#${tabB}`), tabRuleScope);
+    if (!tabPopup.isClosed()) await tabPopup.close();
     await setRules([]);
     await worker.evaluate(() => chrome.storage.local.remove('webhutt.environments'));
   }

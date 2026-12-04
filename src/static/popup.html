@@ -62,32 +62,6 @@
     <div id="hits-list" class="popup-hits"></div>
   </section>
 
-  <form id="quick-rule-drawer" class="quick-rule-drawer hidden" novalidate>
-    <div class="popup-section-head">
-      <h3 class="grow" data-i18n="popup.quickRuleTitle">Regra rápida da aba</h3>
-      <button class="popup-icon-btn" id="close-quick-rule" type="button" data-icon="x" title="Fechar" data-i18n-title="popup.closeQuickRule"></button>
-    </div>
-    <div class="quick-rule-grid">
-      <label class="field"><span data-i18n="popup.quickRuleMethod">Método</span>
-        <select id="quick-rule-method"></select>
-      </label>
-      <label class="field quick-rule-path"><span data-i18n="popup.quickRulePath">Caminho (contém)</span>
-        <input type="text" id="quick-rule-path" class="mono" data-i18n-placeholder="popup.quickRulePathPlaceholder" />
-      </label>
-      <label class="field"><span data-i18n="popup.quickRuleStatus">Status do mock</span>
-        <select id="quick-rule-status"></select>
-      </label>
-      <label class="field"><span data-i18n="popup.quickRuleDelay">Atraso (ms)</span>
-        <input type="number" id="quick-rule-delay" min="0" step="100" value="0" />
-      </label>
-    </div>
-    <div id="quick-rule-error" class="small status-error hidden"></div>
-    <div class="quick-rule-actions">
-      <a href="#" id="quick-rule-open-editor" class="small" data-i18n="popup.quickRuleOpenEditor">Abrir no editor completo</a>
-      <button class="btn btn-primary" id="quick-rule-save" type="submit" data-icon="check" data-i18n="popup.quickRuleSave">Salvar e ativar na aba</button>
-    </div>
-  </form>
-
   <footer class="popup-footer">
     <button class="btn btn-primary" id="new-tab-rule" type="button" data-icon="plus" title="Nova regra que vale só nesta aba" data-i18n-title="popup.newTabRuleTitle" data-i18n="popup.newTabRule">Regra na aba</button>
     <button class="btn" id="new-global-rule" type="button" data-icon="globe" data-tone="outgoing" title="Nova regra que vale em todas as abas" data-i18n-title="popup.newGlobalRuleTitle" data-i18n="popup.newGlobalRule">Regra global</button>

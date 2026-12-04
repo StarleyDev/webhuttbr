@@ -1,4 +1,4 @@
-import { createElement, formatTime, getElementById, showToast, truncateText } from '../shared/dom';
+import { createElement, formatTime, getElementById, truncateText } from '../shared/dom';
 import { applySavedPaletteAndWatchChanges } from '../shared/appearance';
 import { createMadeByCredit, redrawMadeByCredit } from '../shared/brand';
 import { CAPTURE_CHANNEL_NAME, getCapturedExchanges, type CaptureChannelMessage } from '../shared/capture-db';
@@ -7,7 +7,7 @@ import { loadSavedLanguage, t, translateStaticElements, watchLanguageChanges } f
 import { isRuleApplicableToTab } from '../shared/match';
 import { applyGroupStateToRules } from '../shared/page-rules';
 import {
-  QUICK_RULE_METHODS, QUICK_RULE_STATUSES, createQuickTabRule, formatElapsedClock, getEnvironmentPillLabel,
+  formatElapsedClock, getEnvironmentPillLabel,
   getNextEnvironmentId, getRecentTabHits, getRuleHeadlineBadge, getRuleMethodLabel, getShortUrlPath,
   isExchangeInListenSession, isExtensionAllowedOnUrl, isProductionEnvironmentName, removeHighDelaysFromRule,
 } from '../shared/popup-model';
@@ -26,7 +26,6 @@ import {
   saveActiveEnvironmentId,
   saveListenState,
   savePrivacySettings,
-  saveRule,
   saveSettings,
   updateGroups,
   updateRules,
@@ -177,7 +176,6 @@ function renderTabSummary(): void {
   getElementById<HTMLButtonElement>('listen-toggle').disabled = !isAllowed;
   getElementById<HTMLButtonElement>('new-tab-rule').disabled = !isAllowed;
   getElementById<HTMLButtonElement>('reload-without-cache').disabled = currentTab?.id === undefined;
-  if (!isAllowed) getElementById('quick-rule-drawer').classList.add('hidden');
 }
 
 /** Texto do último erro do CDP no idioma atual (o service worker grava só os dados). */
@@ -458,62 +456,10 @@ async function renderHits(): Promise<void> {
   }
 }
 
-// ───────────── Gaveta "Regra rápida da aba" ─────────────
-
-function fillQuickRuleOptions(): void {
-  const methodSelect = getElementById<HTMLSelectElement>('quick-rule-method');
-  const selectedMethod = methodSelect.value;
-  methodSelect.replaceChildren(
-    createElement('option', { value: '' }, t('popup.quickRuleAnyMethod')),
-    ...QUICK_RULE_METHODS.map((method) => createElement('option', { value: method }, method)),
-  );
-  methodSelect.value = selectedMethod || 'GET';
-  const statusSelect = getElementById<HTMLSelectElement>('quick-rule-status');
-  const selectedStatus = statusSelect.value;
-  const statusNames: Record<number, string> = { 200: 'OK', 401: 'Unauthorized', 429: 'Too Many Requests', 500: 'Server Error' };
-  statusSelect.replaceChildren(...QUICK_RULE_STATUSES.map((status) =>
-    createElement('option', { value: String(status) }, `${status} ${statusNames[status]}`)));
-  statusSelect.value = selectedStatus || '200';
-}
-
-function switchQuickRuleDrawer(isOpen: boolean): void {
-  const drawer = getElementById('quick-rule-drawer');
-  drawer.classList.toggle('hidden', !isOpen);
-  getElementById('new-tab-rule').setAttribute('aria-expanded', String(isOpen));
-  if (isOpen) {
-    getElementById('quick-rule-error').classList.add('hidden');
-    getElementById<HTMLInputElement>('quick-rule-path').focus();
-    drawer.scrollIntoView({ block: 'nearest' });
-  }
-}
-
-async function saveQuickTabRule(): Promise<void> {
-  if (currentTab?.id === undefined || !isCurrentTabAllowed()) return;
-  const path = getElementById<HTMLInputElement>('quick-rule-path').value.trim();
-  const error = getElementById('quick-rule-error');
-  if (!path) {
-    error.textContent = t('popup.quickRulePathRequired');
-    error.classList.remove('hidden');
-    getElementById<HTMLInputElement>('quick-rule-path').focus();
-    return;
-  }
-  await saveRule(createQuickTabRule({
-    method: getElementById<HTMLSelectElement>('quick-rule-method').value,
-    path,
-    status: Number(getElementById<HTMLSelectElement>('quick-rule-status').value),
-    delayMs: Number(getElementById<HTMLInputElement>('quick-rule-delay').value),
-    tab: { id: currentTab.id, title: currentTab.title, url: currentTab.url },
-  }));
-  getElementById<HTMLInputElement>('quick-rule-path').value = '';
-  switchQuickRuleDrawer(false);
-  showToast(t('popup.quickRuleSaved'));
-}
-
 // ───────────── Montagem ─────────────
 
 async function renderPopupContent(): Promise<void> {
   renderTabSummary();
-  fillQuickRuleOptions();
   await Promise.all([
     renderGlobalToggle(), renderEnvironmentPill(), refreshListenState(), renderRulesByGroup(), renderHits(),
     renderCdpStatus(), renderPageEngineStatus(), renderHazardBanner(),
@@ -535,17 +481,9 @@ function addPopupEventListeners(): void {
     e.preventDefault();
     void openPanel({ view: 'listen' });
   });
+  // Abre o painel com uma regra nova presa a esta aba (o editor completo).
   getElementById('new-tab-rule').addEventListener('click', () => {
-    switchQuickRuleDrawer(getElementById('quick-rule-drawer').classList.contains('hidden'));
-  });
-  getElementById('close-quick-rule').addEventListener('click', () => switchQuickRuleDrawer(false));
-  getElementById('quick-rule-drawer').addEventListener('submit', (e) => {
-    e.preventDefault();
-    void saveQuickTabRule();
-  });
-  getElementById('quick-rule-open-editor').addEventListener('click', (e) => {
-    e.preventDefault();
-    if (currentTab?.id !== undefined) void openPanel({ newForTab: String(currentTab.id) });
+    if (currentTab?.id !== undefined && isCurrentTabAllowed()) void openPanel({ newForTab: String(currentTab.id) });
   });
   getElementById('new-global-rule').addEventListener('click', () => void openPanel({ new: 'global' }));
   getElementById('open-panel').addEventListener('click', () => void openPanel());
