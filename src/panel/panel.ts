@@ -254,6 +254,9 @@ function makeRuleRowDraggable(row: HTMLElement, rule: Rule): void {
 }
 
 function renderRuleRow(rule: Rule, group: RuleGroup | undefined): HTMLElement {
+  // Grupo desligado desliga a regra nos motores: o switch mostra o estado efetivo (desligado) e
+  // fica travado até ligar o grupo, para a lista não parecer que a regra ainda está valendo.
+  const isPausedByGroup = !!group && !group.enabled;
   const classes = [
     'rule-row',
     rule.id === selectedRuleId ? 'selected' : '',
@@ -268,7 +271,8 @@ function renderRuleRow(rule: Rule, group: RuleGroup | undefined): HTMLElement {
     ),
     createElement('label', { class: 'switch', onclick: (e: Event) => e.stopPropagation() },
       createElement('input', {
-        type: 'checkbox', checked: rule.enabled,
+        type: 'checkbox', checked: rule.enabled && !isPausedByGroup, disabled: isPausedByGroup,
+        title: isPausedByGroup ? t('panel.rulePausedByGroupTitle', { group: group.name }) : '',
         onchange: (e: Event) => void toggleRuleFromList(rule.id, (e.target as HTMLInputElement).checked),
       }),
       createElement('span'),
@@ -279,6 +283,9 @@ function renderRuleRow(rule: Rule, group: RuleGroup | undefined): HTMLElement {
         `${rule.match.methods.join(',') || '*'} ${truncateText(rule.match.url, 60)}`),
       createElement('div', { class: 'row wrap', style: 'gap: 4px; margin-top: 3px' },
         renderScopeBadge(rule),
+        isPausedByGroup && rule.enabled
+          ? createElement('span', { class: 'badge badge-paused', title: t('panel.rulePausedByGroupTitle', { group: group.name }) }, t('panel.rulePausedByGroup'))
+          : null,
         ...createRuleBehaviorBadges(rule),
       ),
     ),

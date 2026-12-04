@@ -693,6 +693,43 @@ try {
   const groupOn = await fetchJson(pageB, '/api/data');
   check('grupo ligado: regra aplicada', groupOn.price === 42, JSON.stringify(groupOn));
 
+  // Painel: desligar o grupo pelo switch da lista para as regras dele nos dois motores, na hora.
+  await setRules([
+    makeRule({ name: 'grupo página', groupId, match: { url: '/api/data', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'jsonPatch', operations: [{ op: 'set', path: 'price', value: '42' }] } } }),
+    makeRule({ name: 'grupo cdp', groupId, engine: 'cdp', mode: 'mock', match: { url: '/api/grupo-cdp', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'replace', content: '{"mock":"cdp"}' } } }),
+  ]);
+  await delay(800);
+  const groupPanel = await browser.newPage();
+  await groupPanel.goto(`chrome-extension://${extensionId}/panel.html`);
+  await groupPanel.waitForSelector('.group-header .switch input');
+  const fetchGroupResults = async () => ({
+    page: (await fetchJson(pageB, '/api/data')).price,
+    cdp: await pageB.evaluate(() => fetch('/api/grupo-cdp').then((r) => r.status === 200 ? r.json().then((b) => b.mock ?? 'servidor') : r.status)),
+  });
+  const beforeGroupClick = await fetchGroupResults();
+  await groupPanel.click('.group-header .switch span');
+  await delay(900);
+  const afterGroupOff = await fetchGroupResults();
+  const ruleSwitchesWhileOff = await groupPanel.$$eval('.rule-row.in-group .switch input', (inputs) => inputs.map((input) => input.checked));
+  check('painel: switch do grupo desliga as regras dele (página e CDP)',
+    beforeGroupClick.page === 42 && beforeGroupClick.cdp === 'cdp' && afterGroupOff.page === 10 && afterGroupOff.cdp === 404,
+    JSON.stringify({ beforeGroupClick, afterGroupOff }));
+  check('painel: com o grupo desligado, as regras aparecem desligadas', ruleSwitchesWhileOff.length === 2 && ruleSwitchesWhileOff.every((checked) => !checked),
+    JSON.stringify(ruleSwitchesWhileOff));
+  await groupPanel.click('.group-header .switch span');
+  await delay(900);
+  const afterGroupOn = await fetchGroupResults();
+  check('painel: religar o grupo volta a aplicar', afterGroupOn.page === 42 && afterGroupOn.cdp === 'cdp', JSON.stringify(afterGroupOn));
+  await groupPanel.close();
+  await setRules([makeRule({
+    name: 'no grupo', groupId,
+    match: { url: '/api/data', matchType: 'contains', methods: [] },
+    response: { headers: [], body: { type: 'jsonPatch', operations: [{ op: 'set', path: 'price', value: '42' }] } },
+  })]);
+  await delay(400);
+
   // Popup: a regra aparece dentro do grupo, e o switch dela desliga só a regra.
   const groupPopup = await browser.newPage();
   await groupPopup.goto(`chrome-extension://${extensionId}/popup.html`);

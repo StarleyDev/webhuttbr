@@ -403,3 +403,7 @@ table.log td.nowrap { white-space: nowrap; }
   color: var(--ok); font-size: 11px; white-space: nowrap;
 }
 .masked-notice-bar { padding: 6px 10px; }
+
+/* ───── Regra pausada pelo grupo ───── */
+.badge.badge-paused { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
+.rule-row .switch input:disabled + span { opacity: .45; cursor: not-allowed; }

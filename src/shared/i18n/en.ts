@@ -578,4 +578,6 @@ export const en: Record<TranslationKey, string> = {
   'settings.maskSensitiveDataHelp': 'Hides CPF numbers, Bearer/JWT tokens, fields such as password and token, and credential headers (Authorization, Cookie, X-API-Key…) in everything that leaves the extension or shows up on inspection screens: copy cURL and response, Listen HAR, rule export (the saved cURL) and the Log. It does not change what rules deliver to the page. Shortcut: Alt+L.',
   'settings.maskSensitiveDataCaveat': 'Heads-up: any 11 loose digits are treated as a CPF, so a phone number or numeric id may come out masked too. Turn the mask off when you need the original value.',
   'help.dataPrivacy': 'LGPD mask (on by default): hides CPF numbers, Bearer/JWT tokens and credential headers in copied cURL, HAR, rule export and the Log. Toggle it with the LGPD button in the header, in Settings or with Alt+L.',
+  'panel.rulePausedByGroup': 'group off',
+  'panel.rulePausedByGroupTitle': 'The group "{group}" is off: this rule is not applied until the group is turned on.',
 };

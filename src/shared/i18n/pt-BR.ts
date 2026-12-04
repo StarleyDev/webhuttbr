@@ -576,6 +576,8 @@ export const ptBR = {
   'settings.maskSensitiveDataHelp': 'Esconde CPF, tokens Bearer/JWT, campos como password e token, e headers de credencial (Authorization, Cookie, X-API-Key…) em tudo que sai da extensão ou aparece nas telas de inspeção: copiar cURL e resposta, HAR da Escuta, exportação de regras (o cURL guardado) e o Log. Não muda o que as regras entregam à página. Atalho: Alt+L.',
   'settings.maskSensitiveDataCaveat': 'Atenção: 11 dígitos soltos são tratados como CPF, então um telefone ou id numérico também pode sair mascarado. Desligue a máscara quando precisar do valor original.',
   'help.dataPrivacy': 'Máscara LGPD (ligada por padrão): esconde CPF, tokens Bearer/JWT e headers de credencial no cURL copiado, no HAR, na exportação de regras e no Log. Liga e desliga no botão LGPD do cabeçalho, em Configurações ou com Alt+L.',
+  'panel.rulePausedByGroup': 'grupo desligado',
+  'panel.rulePausedByGroupTitle': 'O grupo "{group}" está desligado: esta regra não é aplicada até ligar o grupo.',
 } as const;
 
 export type TranslationKey = keyof typeof ptBR;

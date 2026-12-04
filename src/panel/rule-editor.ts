@@ -246,6 +246,8 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
     fail: t('editor.modeFailHelp'),
   };
 
+  // Regra ligada num grupo desligado não vale: o cabeçalho avisa, como a lista.
+  const pausingGroup = options.groups.find((g) => g.id === draft.groupId && !g.enabled);
   const header = createElement('div', { class: 'row' },
     createElement('input', {
       type: 'text', value: draft.name, placeholder: t('editor.ruleNamePlaceholder'), style: 'font-size: 16px; font-weight: 600',
@@ -261,6 +263,9 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
       ),
       t('editor.ruleEnabled'),
     ),
+    pausingGroup && draft.enabled
+      ? createElement('span', { class: 'badge badge-paused', title: t('panel.rulePausedByGroupTitle', { group: pausingGroup.name }) }, t('panel.rulePausedByGroup'))
+      : null,
   );
 
   const general = createElement('div', { class: 'card stack' },
