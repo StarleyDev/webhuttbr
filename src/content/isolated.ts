@@ -1,5 +1,5 @@
 import { applyGroupStateToRules, buildPageRulesPayload, isListeningOnTab } from '../shared/page-rules';
-import { DEFAULT_LISTEN_STATE, STORAGE_KEYS, getGroups, getRules, getSettings } from '../shared/storage';
+import { DEFAULT_LISTEN_STATE, STORAGE_KEYS, getActiveEnvironment, getGroups, getRules, getSettings } from '../shared/storage';
 import type { HitLogEntry, PageCapturePayload, PageRulesPayload, RuntimeMessage } from '../shared/types';
 import { BRIDGE_EVENTS, dispatchBridgeEvent, isAlreadyInjected, parseBridgeEventDetail } from './bridge-events';
 
@@ -28,13 +28,13 @@ function installContentBridge(): void {
   }
 
   /**
-   * Recalcula localmente quando regras, grupos ou configurações mudam (storage.local), mantendo
+   * Recalcula localmente quando regras, grupos, ambientes ou configurações mudam (storage.local), mantendo
    * a escuta do payload atual. Calcular aqui evita pedir ao service worker antes do cache dele
    * ter visto a mudança.
    */
   async function getUpdatedPageRules(current: PageRulesPayload): Promise<PageRulesPayload> {
-    const [rules, groups, settings] = await Promise.all([getRules(), getGroups(), getSettings()]);
-    const payload = buildPageRulesPayload(current.tabId, applyGroupStateToRules(rules, groups), settings, DEFAULT_LISTEN_STATE);
+    const [rules, groups, settings, activeEnvironment] = await Promise.all([getRules(), getGroups(), getSettings(), getActiveEnvironment()]);
+    const payload = buildPageRulesPayload(current.tabId, applyGroupStateToRules(rules, groups, activeEnvironment), settings, DEFAULT_LISTEN_STATE);
     return { ...payload, capture: current.capture };
   }
 
@@ -63,7 +63,8 @@ function installContentBridge(): void {
   // Listeners registrados sempre, mesmo se o primeiro pedido falhar (antes só depois dele).
   chrome.storage.onChanged.addListener(async (changes, area) => {
     const isRelevant = area === 'local'
-      && (STORAGE_KEYS.rules in changes || STORAGE_KEYS.groups in changes || STORAGE_KEYS.settings in changes);
+      && (STORAGE_KEYS.rules in changes || STORAGE_KEYS.groups in changes || STORAGE_KEYS.settings in changes
+        || STORAGE_KEYS.environments in changes || STORAGE_KEYS.activeEnvironmentId in changes);
     if (!isRelevant) return;
     if (lastPayload) sendRulesToMainWorld(await getUpdatedPageRules(lastPayload));
     else await refreshPageRulesFromExtension();

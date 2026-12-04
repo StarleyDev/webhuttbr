@@ -1,11 +1,12 @@
 import { applyGroupStateToRules } from '../shared/page-rules';
-import { STORAGE_KEYS, getGroups, getRules, getSettings } from '../shared/storage';
+import { STORAGE_KEYS, getActiveEnvironment, getGroups, getRules, getSettings } from '../shared/storage';
 import type { Rule, Settings } from '../shared/types';
 
 /**
  * Cópia em memória das regras e configurações: o motor CDP consulta a cada requisição
  * pausada e não pode esperar uma leitura do storage toda vez.
- * As regras já vêm com o estado dos grupos aplicado (grupo desligado desliga as regras).
+ * As regras já vêm com o estado dos grupos aplicado (grupo desligado desliga as regras) e com as
+ * variáveis do ambiente ativo; trocar o ambiente invalida o cache.
  * O service worker pode ser encerrado a qualquer momento, então a carga é preguiçosa.
  */
 let cachedRules: Rule[] | undefined;
@@ -14,8 +15,8 @@ const changeListeners: Array<() => void> = [];
 
 export async function getCachedRules(): Promise<Rule[]> {
   if (!cachedRules) {
-    const [rules, groups] = await Promise.all([getRules(), getGroups()]);
-    cachedRules = applyGroupStateToRules(rules, groups);
+    const [rules, groups, activeEnvironment] = await Promise.all([getRules(), getGroups(), getActiveEnvironment()]);
+    cachedRules = applyGroupStateToRules(rules, groups, activeEnvironment);
   }
   return cachedRules;
 }
@@ -32,7 +33,9 @@ export function addRulesChangeListener(listener: () => void): void {
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
   let changed = false;
-  if (STORAGE_KEYS.rules in changes || STORAGE_KEYS.groups in changes) {
+  const isRulesInputChanged = STORAGE_KEYS.rules in changes || STORAGE_KEYS.groups in changes
+    || STORAGE_KEYS.environments in changes || STORAGE_KEYS.activeEnvironmentId in changes;
+  if (isRulesInputChanged) {
     cachedRules = undefined;
     changed = true;
   }

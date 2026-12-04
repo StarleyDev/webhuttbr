@@ -104,6 +104,7 @@ Tudo abaixo está pronto, testado de ponta a ponta num navegador de verdade, e n
 | **Prioridade** | A ordem é a prioridade: vence a primeira regra ativa que casar. As setas sobem e descem a regra. |
 | **Uma lista que se ajusta** | Busca por nome ou URL, filtro por escopo, e a borda da lista pode ser arrastada para alargá-la. |
 | **Variáveis do grupo** | `{{vars.baseUrl}}`, `{{vars.token}}`: um conjunto por grupo. Troque o valor e todas as regras do grupo mudam juntas (dev → homologação). |
+| **Ambientes** | Cadastre quantos quiser (Dev, Homologação, Localhost…) com variáveis como `{{env.baseUrl}}` e escolha o ativo no topo do painel: todas as regras com variáveis mudam na hora, sem salvar nenhuma. |
 | **Exportar / importar** | Todas as regras e grupos num JSON, ou **só um grupo** para mandar um cenário a um colega. A importação confere campo a campo; regras incompletas são ignoradas e contadas. **Importe um HAR** do DevTools e cada chamada fetch/XHR vira um mock, num grupo novo que começa desligado. |
 | **Listas longas ficam curtas** | Headers, params e operações JSON mostram seis linhas e rolam o resto: uma requisição com vinte headers não empurra o editor para longe. |
 | **Log** | Toda resposta alterada nesta sessão do navegador, com a regra que agiu. Clique para ver o **antes × depois**: status original, redirecionamento e o body linha a linha. |

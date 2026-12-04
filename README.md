@@ -104,6 +104,7 @@ Everything below is built, tested end to end in a real browser, and in the exten
 | **Priority** | Order is priority: the first active rule that matches wins. Arrows move a rule up and down. |
 | **A list that fits** | Search by name or URL, filter by scope, and drag the list's edge to make it wider. |
 | **Group variables** | `{{vars.baseUrl}}`, `{{vars.token}}`: one set per group. Change a value and every rule in the group follows (dev → staging). |
+| **Environments** | Create as many as you want (Dev, Staging, Localhost…) with variables like `{{env.baseUrl}}` and pick the active one at the top of the panel: every rule with variables switches right away, without saving any. |
 | **Export / import** | Every rule and group in one JSON file, or **just one group** to send a scenario to a teammate. Imports are checked field by field; incomplete rules are skipped and counted. **Import a HAR** from DevTools and every fetch/XHR call becomes a mock, in a new group that starts off. |
 | **Long lists stay short** | Headers, params and JSON operations show six rows and scroll the rest, so a request with twenty headers does not push the editor away. |
 | **Log** | Every response changed in this browser session, with the rule that acted. Click to see **before × after**: original status, redirect and the body line by line. |

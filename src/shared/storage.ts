@@ -188,6 +188,19 @@ export async function saveEnvironments(environments: Environment[]): Promise<voi
   await chrome.storage.local.set({ [STORAGE_KEYS.environments]: environments });
 }
 
+/** Trava dos ambientes: painel e popup podem gravar a lista ao mesmo tempo. */
+const ENVIRONMENTS_LOCK = 'webhutt.environments';
+
+/** Lê os ambientes atuais, aplica a alteração e grava, sob a trava. Devolve a lista gravada. */
+export async function updateEnvironments(changeEnvironments: (environments: Environment[]) => Environment[]): Promise<Environment[]> {
+  let next: Environment[] = [];
+  await navigator.locks.request(ENVIRONMENTS_LOCK, async () => {
+    next = changeEnvironments(await getEnvironments());
+    await saveEnvironments(next);
+  });
+  return next;
+}
+
 export function createEnvironment(name: string): Environment {
   return { id: crypto.randomUUID(), name, variables: [] };
 }

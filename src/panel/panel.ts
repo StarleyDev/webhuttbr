@@ -10,6 +10,7 @@ import {
   createEmptyRule,
   createGroup,
   createRuleId,
+  getEnvironments,
   getGroups,
   getHitLog,
   getEditorDraft,
@@ -21,6 +22,7 @@ import {
   removeRule,
   saveRule,
   updateGroups,
+  updateEnvironments,
   updateRules,
   saveSettings,
 } from '../shared/storage';
@@ -34,6 +36,9 @@ import { initListenView, redrawListenView, refreshListenControls } from './liste
 import { renderHelpView } from './help-view';
 import { initSidebarResizer } from './sidebar-resizer';
 import { initSettingsView, renderSettingsView } from './settings-view';
+import { initEnvironmentSelector, renderEnvironmentSelector } from './environment-selector';
+import { ENVIRONMENTS_SECTION_ID } from './environments-settings';
+import { convertImportedDataToEnvironments } from '../shared/environments';
 import { type OpenTabOption, renderRuleEditor } from './rule-editor';
 
 /** Formato do arquivo exportado (o identificador antigo continua, para importar exportações anteriores). */
@@ -307,7 +312,7 @@ function renderGroupHeader(group: RuleGroup, groupRules: Rule[]): HTMLElement {
         openGroupVariablesDialog(group, (variables) => void updateGroup(group.id, { variables: variables.length ? variables : undefined }));
       },
     }, createIcon('braces', { tone: 'ref' })),
-    createElement('button', { class: 'icon-button', title: t('panel.groupExport'), onclick: (e: Event) => { stop(e); exportRules(group.id); } }, createIcon('upload', { tone: 'outgoing' })),
+    createElement('button', { class: 'icon-button', title: t('panel.groupExport'), onclick: (e: Event) => { stop(e); void exportRules(group.id); } }, createIcon('upload', { tone: 'outgoing' })),
     createElement('button', { class: 'icon-button', title: t('panel.groupDelete'), onclick: (e: Event) => { stop(e); void deleteGroup(group); } }, createIcon('trash', { tone: 'guard' })),
   );
 }
@@ -443,6 +448,7 @@ function trimEmptyEntries(rule: Rule): Rule {
   if (cleaned.sequence?.steps.length) cleaned.sequence.steps.forEach((step) => removeBlankJsonOperations(step.body));
   else delete cleaned.sequence;
   delete cleaned.groupVariables;
+  delete cleaned.environmentVariables;
   return cleaned;
 }
 
@@ -605,13 +611,21 @@ function toFileNamePart(text: string): string {
   return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'grupo';
 }
 
-/** Todas as regras e grupos, ou só um grupo e as regras dele (mesmo formato: importa igual). */
-function exportRules(groupId?: string): void {
+/**
+ * Todas as regras, grupos e ambientes (sem o ativo), ou só um grupo e as regras dele (mesmo
+ * formato: importa igual). A exportação de um grupo não leva ambientes: importá-la várias
+ * vezes duplicaria os ambientes de quem recebe.
+ */
+async function exportRules(groupId?: string): Promise<void> {
   const date = new Date().toISOString().slice(0, 10);
   const group = groupId ? groups.find((g) => g.id === groupId) : undefined;
   const exportedGroups = group ? [group] : groups;
   const exportedRules = group ? rules.filter((r) => r.groupId === group.id) : rules;
-  const data = { format: EXPORT_FORMAT, version: EXPORT_VERSION, exportedAt: new Date().toISOString(), groups: exportedGroups, rules: exportedRules };
+  const environments = group ? undefined : await getEnvironments();
+  const data = {
+    format: EXPORT_FORMAT, version: EXPORT_VERSION, exportedAt: new Date().toISOString(), groups: exportedGroups, rules: exportedRules,
+    ...(environments?.length ? { environments } : {}),
+  };
   downloadJsonFile(data, group ? `webhuttbr-grupo-${toFileNamePart(group.name)}-${date}.json` : `webhuttbr-regras-${date}.json`);
   if (group) showToast(t('panel.groupExported', { group: group.name, count: exportedRules.length }));
 }
@@ -622,7 +636,7 @@ function exportRules(groupId?: string): void {
  */
 async function importRulesFromFile(file: File): Promise<void> {
   try {
-    const data = JSON.parse(await file.text()) as { format?: string; rules?: unknown; groups?: RuleGroup[] };
+    const data = JSON.parse(await file.text()) as { format?: string; rules?: unknown; groups?: RuleGroup[]; environments?: unknown };
     if (isHarFile(data)) {
       await importHarFile(data, file.name);
       return;
@@ -653,10 +667,14 @@ async function importRulesFromFile(file: File): Promise<void> {
       if (rule) importedRules.push({ ...rule, groupId: rule.groupId ? groupIdMap.get(rule.groupId) : undefined });
     }
     const skippedCount = dataRules.length - importedRules.length;
+    // Ambientes são ADICIONADOS (ids novos); o ativo de quem importa não muda.
+    const importedEnvironments = convertImportedDataToEnvironments(data.environments);
     await updateGroups((current) => [...current, ...importedGroups]);
     await updateRules((current) => [...current, ...importedRules]);
+    if (importedEnvironments.length) await updateEnvironments((current) => [...current, ...importedEnvironments]);
     showToast(
       t('panel.importDone', { rules: importedRules.length, groups: importedGroups.length })
+        + (importedEnvironments.length ? ` ${t('panel.importEnvironments', { count: importedEnvironments.length })}` : '')
         + (skippedCount > 0 ? ` ${t('panel.importSkipped', { count: skippedCount })}` : ''),
       skippedCount > 0 ? 'error' : 'ok',
     );
@@ -738,6 +756,7 @@ function redrawPanelInCurrentLanguage(): void {
   translateStaticElements();
   redrawMadeByCredit();
   void renderGlobalToggle();
+  void renderEnvironmentSelector();
   renderRuleList();
   renderEditor();
   if (!getElementById('log-view').classList.contains('hidden')) void renderLog();
@@ -781,7 +800,7 @@ async function initPanel(): Promise<void> {
     await clearHitLog();
     void renderLog();
   });
-  getElementById('export-rules').addEventListener('click', () => exportRules());
+  getElementById('export-rules').addEventListener('click', () => void exportRules());
   getElementById('import-rules').addEventListener('click', () => getElementById('import-file').click());
   getElementById<HTMLInputElement>('import-file').addEventListener('change', (e) => {
     const input = e.target as HTMLInputElement;
@@ -818,6 +837,10 @@ async function initPanel(): Promise<void> {
 
   void initSidebarResizer();
   initSettingsView(redrawPanelInCurrentLanguage);
+  initEnvironmentSelector(() => {
+    switchView('settings');
+    document.getElementById(ENVIRONMENTS_SECTION_ID)?.scrollIntoView({ block: 'start' });
+  });
   renderHelpView();
   await initListenView({
     getOpenTabs: () => openTabs,

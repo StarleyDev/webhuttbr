@@ -17,13 +17,15 @@ export interface TemplateContext {
   hitCount: number;
   /** Variáveis do grupo (`{{vars.nome}}`). Ausente = as da própria regra (`groupVariables`). */
   variables?: HeaderEntry[];
+  /** Variáveis do ambiente ativo (`{{env.nome}}`). Ausente = as da própria regra (`environmentVariables`). */
+  environmentVariables?: HeaderEntry[];
 }
 
 /** Variáveis aceitas, para a ajuda do editor (o texto de cada uma fica no i18n). */
 export const TEMPLATE_VARIABLES = [
   '{{now}}', '{{timestamp}}', '{{date +1d}}', '{{uuid}}', '{{randomInt 1 100}}', '{{randomName}}', '{{randomEmail}}', '{{hit}}',
   '{{request.method}}', '{{request.url}}', '{{request.path}}',
-  '{{query.id}}', '{{header.authorization}}', '{{body.user.id}}', '{{vars.baseUrl}}',
+  '{{query.id}}', '{{header.authorization}}', '{{body.user.id}}', '{{vars.baseUrl}}', '{{env.baseUrl}}',
 ] as const;
 
 const FIRST_NAMES = ['Ana', 'Bruno', 'Carla', 'Diego', 'Elisa', 'Felipe', 'Gabriela', 'Henrique', 'Isabela', 'João', 'Larissa', 'Marcos', 'Natália', 'Otávio', 'Paula', 'Rafael', 'Sofia', 'Thiago', 'Valéria', 'William'];
@@ -130,6 +132,9 @@ function resolveTemplateExpression(expression: string, context: TemplateContext)
     case 'vars':
       // Variável que o grupo não define fica como está: o erro aparece no texto, não some.
       return context.variables?.find((v) => v.name.trim() === key)?.value;
+    case 'env':
+      // Mesmo comportamento: sem ambiente ativo ou variável não definida, o texto fica como está.
+      return context.environmentVariables?.find((v) => v.name.trim() === key)?.value;
     case 'body': {
       if (context.bodyText === undefined) return '';
       try {
@@ -170,12 +175,16 @@ function renderOperations(operations: NameValueOperation[], context: TemplateCon
 }
 
 /** Cópia da regra com as variáveis trocadas (a regra original não muda). Sem `templatesEnabled`, devolve a mesma. */
-export function renderRuleTemplates<T extends Pick<Rule, 'response' | 'request' | 'templatesEnabled' | 'groupVariables'>>(
+export function renderRuleTemplates<T extends Pick<Rule, 'response' | 'request' | 'templatesEnabled' | 'groupVariables' | 'environmentVariables'>>(
   rule: T,
   templateContext: TemplateContext,
 ): T {
   if (!rule.templatesEnabled) return rule;
-  const context: TemplateContext = { ...templateContext, variables: templateContext.variables ?? rule.groupVariables };
+  const context: TemplateContext = {
+    ...templateContext,
+    variables: templateContext.variables ?? rule.groupVariables,
+    environmentVariables: templateContext.environmentVariables ?? rule.environmentVariables,
+  };
   return {
     ...rule,
     response: {

@@ -43,7 +43,7 @@ export const HELP_SECTIONS: HelpSection[] = [
   },
   {
     id: 'groups', icon: 'folder', tone: 'ref', titleKey: 'help.groupsTitle', paragraphKeys: ['help.groupsText'],
-    itemKeys: ['help.groupsPriority', 'help.groupsToggle', 'help.groupsDrag', 'help.groupsVariables', 'help.groupsExport'],
+    itemKeys: ['help.groupsPriority', 'help.groupsToggle', 'help.groupsDrag', 'help.groupsVariables', 'help.groupsEnvironments', 'help.groupsExport'],
   },
   {
     id: 'listen', icon: 'radio', tone: 'incoming', titleKey: 'help.listenTitle', paragraphKeys: ['help.listenText'],

@@ -447,6 +447,63 @@ try {
   await extrasPanel.close();
   await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.groups': [] }));
 
+  // ── Ambientes: {{env.baseUrl}} troca com o ambiente ativo, sem salvar regra nenhuma ──
+  const devEnvironment = { id: crypto.randomUUID(), name: 'Dev', variables: [{ name: 'baseUrl', value: 'http://dev.local' }] };
+  const hmlEnvironment = { id: crypto.randomUUID(), name: 'Homologação', variables: [{ name: 'baseUrl', value: 'https://hml.exemplo' }] };
+  const setActiveEnvironment = (id) => worker.evaluate((environmentId) => (environmentId
+    ? chrome.storage.local.set({ 'webhutt.activeEnvironmentId': environmentId })
+    : chrome.storage.local.remove('webhutt.activeEnvironmentId')), id);
+  await worker.evaluate((environments) => chrome.storage.local.set({ 'webhutt.environments': environments }), [devEnvironment, hmlEnvironment]);
+  await setActiveEnvironment(devEnvironment.id);
+  const envBody = { type: 'replace', content: '{"base":"{{env.baseUrl}}"}' };
+  await setRules([
+    makeRule({ name: 'ambiente página', mode: 'mock', templatesEnabled: true, match: { url: '/api/ambiente', matchType: 'contains', methods: [] }, response: { headers: [], body: envBody } }),
+    makeRule({ name: 'ambiente cdp', engine: 'cdp', mode: 'mock', templatesEnabled: true, match: { url: '/api/ambiente-cdp', matchType: 'contains', methods: [] }, response: { headers: [], body: envBody } }),
+  ]);
+  await delay(800);
+  const fetchEnvironmentBases = async () => ({
+    page: (await fetchJson(pageF, '/api/ambiente')).base,
+    cdp: (await fetchJson(pageB, '/api/ambiente-cdp')).base,
+  });
+  const basesDev = await fetchEnvironmentBases();
+  await setActiveEnvironment(hmlEnvironment.id);
+  await delay(500);
+  const basesHml = await fetchEnvironmentBases();
+  await setActiveEnvironment(undefined);
+  await delay(500);
+  const basesNone = await fetchEnvironmentBases();
+  check('page: {{env.baseUrl}} segue o ambiente ativo (Dev → Homologação → nenhum)',
+    basesDev.page === 'http://dev.local' && basesHml.page === 'https://hml.exemplo' && basesNone.page === '{{env.baseUrl}}',
+    JSON.stringify([basesDev.page, basesHml.page, basesNone.page]));
+  check('cdp: {{env.baseUrl}} segue o ambiente ativo (Dev → Homologação → nenhum)',
+    basesDev.cdp === 'http://dev.local' && basesHml.cdp === 'https://hml.exemplo' && basesNone.cdp === '{{env.baseUrl}}',
+    JSON.stringify([basesDev.cdp, basesHml.cdp, basesNone.cdp]));
+  // Seletor do topo do painel: troca o ativo e reflete mudanças feitas fora (popup).
+  const environmentPanel = await browser.newPage();
+  const environmentPanelErrors = [];
+  environmentPanel.on('pageerror', (e) => environmentPanelErrors.push(e.message));
+  await environmentPanel.goto(`chrome-extension://${extensionId}/panel.html?view=settings`);
+  await delay(500);
+  await environmentPanel.select('#environment-select', hmlEnvironment.id);
+  await delay(300);
+  const storedActiveId = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.activeEnvironmentId'))['webhutt.activeEnvironmentId']);
+  const basesFromPanel = await fetchEnvironmentBases();
+  await setActiveEnvironment(devEnvironment.id);
+  await delay(300);
+  const selectorState = await environmentPanel.evaluate(() => ({
+    selected: document.querySelector('#environment-select')?.value,
+    cards: document.querySelectorAll('#environments-settings .environment-card').length,
+    activeBadges: document.querySelectorAll('#environments-settings .environment-active-badge').length,
+  }));
+  check('UI/ambientes: seletor do painel troca o ativo e as regras mudam na hora',
+    storedActiveId === hmlEnvironment.id && basesFromPanel.page === 'https://hml.exemplo', JSON.stringify({ storedActiveId, basesFromPanel }));
+  check('UI/ambientes: seletor e Configurações refletem a troca feita fora',
+    selectorState.selected === devEnvironment.id && selectorState.cards === 2 && selectorState.activeBadges === 1, JSON.stringify(selectorState));
+  await environmentPanel.screenshot({ path: path.join(screenshotDir, 'ambientes.png'), fullPage: true });
+  check('UI/ambientes: sem erros de JavaScript', environmentPanelErrors.length === 0, environmentPanelErrors.join(' | '));
+  await environmentPanel.close();
+  await worker.evaluate(() => chrome.storage.local.remove(['webhutt.environments', 'webhutt.activeEnvironmentId']));
+
   // HAR do DevTools → mocks num grupo novo desligado; editor com lista longa rola depois de 6 linhas.
   const harPath = path.join(userDataDir, 'tela.har');
   await writeFile(harPath, JSON.stringify({ log: { entries: [

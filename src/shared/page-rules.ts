@@ -1,13 +1,18 @@
 import { isRuleApplicableToTab } from './match';
-import type { ListenState, PageEngineRule, PageRulesPayload, Rule, RuleGroup, Settings } from './types';
+import type { Environment, ListenState, PageEngineRule, PageRulesPayload, Rule, RuleGroup, Settings } from './types';
 
 /**
  * Regras como os motores devem enxergá-las: `enabled` já considera o grupo (regra ativa em grupo
- * desligado = desligada) e `groupVariables` traz as variáveis do grupo. Não altera as originais.
+ * desligado = desligada), `groupVariables` traz as variáveis do grupo e `environmentVariables` as
+ * do ambiente ativo (só nas regras que usam variáveis). Não altera as originais.
  */
-export function applyGroupStateToRules(rules: Rule[], groups: RuleGroup[]): Rule[] {
+export function applyGroupStateToRules(rules: Rule[], groups: RuleGroup[], activeEnvironment?: Environment): Rule[] {
   const groupsById = new Map(groups.map((g) => [g.id, g]));
-  return rules.map((rule) => {
+  const environmentVariables = activeEnvironment?.variables.filter((v) => v.name.trim());
+  return rules.map((ruleWithoutEnvironment) => {
+    const rule = ruleWithoutEnvironment.templatesEnabled && environmentVariables?.length
+      ? { ...ruleWithoutEnvironment, environmentVariables }
+      : ruleWithoutEnvironment;
     const group = rule.groupId ? groupsById.get(rule.groupId) : undefined;
     if (!group) return rule;
     const isDisabledByGroup = rule.enabled && !group.enabled;
@@ -33,6 +38,7 @@ export function convertRuleToPageEngineRule(rule: Rule): PageEngineRule {
     ...(rule.sequence?.steps.length ? { sequence: rule.sequence } : {}),
     // Variáveis do grupo só vão para a página quando a regra usa variáveis.
     ...(rule.templatesEnabled && rule.groupVariables?.length ? { groupVariables: rule.groupVariables } : {}),
+    ...(rule.templatesEnabled && rule.environmentVariables?.length ? { environmentVariables: rule.environmentVariables } : {}),
   };
 }
 
@@ -43,7 +49,7 @@ export function isListeningOnTab(state: ListenState, tabId: number, engine: List
 
 /**
  * O que o content script MAIN recebe: regras do motor página da aba e se deve gravar o tráfego.
- * `rules` precisa já vir com o estado dos grupos aplicado (applyGroupStateToRules).
+ * `rules` precisa já vir com o estado dos grupos e o ambiente ativo aplicados (applyGroupStateToRules).
  */
 export function buildPageRulesPayload(
   tabId: number,

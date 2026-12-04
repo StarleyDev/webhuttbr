@@ -7,6 +7,7 @@ import {
   STORAGE_KEYS, getAppearance, getLanguagePreference, removeLanguagePreference, saveAppearance, saveLanguagePreference,
 } from '../shared/storage';
 import type { Language, PaletteId } from '../shared/types';
+import { createEnvironmentsSection } from './environments-settings';
 
 /** Miniatura da interface pintada com a paleta: fundo, cartão, botão de destaque e texto. */
 function createPalettePreview(option: PaletteOption): HTMLElement {
@@ -85,6 +86,7 @@ export async function renderSettingsView(): Promise<void> {
     createElement('div', { class: 'settings-content stack' },
       createElement('h2', { class: 'row', style: 'gap: 8px' }, createIcon('settings', { size: 16 }), t('tab.settings')),
       createLanguageSection(savedLanguage, onLanguageAppliedInPanel),
+      createEnvironmentsSection(),
       createElement('section', { class: 'card stack' },
         createElement('h3', { class: 'row', style: 'gap: 6px' }, createIcon('palette', { tone: 'shelf' }), t('settings.appearance')),
         createElement('div', { class: 'help' }, t('settings.appearanceHelp')),

@@ -177,6 +177,11 @@ export interface Rule {
    * Nunca gravado no storage nem exportado.
    */
   groupVariables?: HeaderEntry[];
+  /**
+   * Variáveis do ambiente ativo (`{{env.nome}}`), anexadas pelos motores na hora de aplicar
+   * (applyGroupStateToRules). Nunca gravado no storage nem exportado.
+   */
+  environmentVariables?: HeaderEntry[];
   curl?: CurlRequest;
   createdAt: number;
   updatedAt: number;
@@ -295,6 +300,7 @@ export type PageEngineRule = Pick<
   Rule,
   'id' | 'name' | 'enabled' | 'scope' | 'engine' | 'match' | 'mode' | 'response' | 'delayMs'
   | 'failureReason' | 'request' | 'templatesEnabled' | 'updatedAt' | 'sequence' | 'groupVariables'
+  | 'environmentVariables'
 >;
 
 export interface PageRulesPayload {
