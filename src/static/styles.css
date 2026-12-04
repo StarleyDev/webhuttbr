@@ -390,3 +390,16 @@ table.log td.nowrap { white-space: nowrap; }
   border: 1px solid var(--border);
 }
 .view-tabs .btn.active[data-count]::after { color: var(--accent-text); border-color: var(--accent); }
+/* ───── Máscara LGPD ───── */
+.privacy-toggle { color: var(--text-muted); }
+.privacy-toggle.is-on {
+  color: var(--ok); border-color: color-mix(in srgb, var(--ok) 55%, transparent);
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+}
+.privacy-toggle.is-on:hover { background: color-mix(in srgb, var(--ok) 20%, transparent); }
+.masked-notice {
+  display: inline-flex; align-items: center; gap: 4px; align-self: flex-start;
+  padding: 1px 8px; border: 1px solid color-mix(in srgb, var(--ok) 45%, transparent); border-radius: 999px;
+  color: var(--ok); font-size: 11px; white-space: nowrap;
+}
+.masked-notice-bar { padding: 6px 10px; }

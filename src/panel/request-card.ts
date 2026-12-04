@@ -8,6 +8,7 @@ import { applyBodyAction, buildMockBody } from '../shared/body-transform';
 import { getUrlWithoutQuery } from '../shared/capture-to-rule';
 import { CurlParseError, buildCurlCommand, parseCurlCommand } from '../shared/curl-parser';
 import { createElement, showToast } from '../shared/dom';
+import { maskCurlRequest } from '../shared/sensitive-data';
 import { createIcon } from '../shared/icons';
 import { isDefaultRuleName, t, type TranslationKey } from '../shared/i18n';
 import { getQueryEntries, isNameValueConditionMatching, isUrlMatching } from '../shared/match';
@@ -16,6 +17,7 @@ import { HIT_LIMIT_MAX } from '../shared/rule-validation';
 import { renderRuleTemplates } from '../shared/template';
 import type { CurlExecutionResult, CurlRequest, HeaderEntry, Rule, RuntimeMessage, UrlMatchType } from '../shared/types';
 import { createKvScrollArea, getKvRowAttributes, scrollKvAreaToEndOnNextRender } from './kv-scroll';
+import { getMaskedToastSuffix, isSensitiveDataMaskEnabled } from './privacy-mask';
 import { renderNameValueListEditor } from './list-editors';
 
 export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'];
@@ -284,8 +286,9 @@ function renderRequestBar(
     createElement('button', {
       class: 'btn btn-icon', title: t('request.copyCurl'),
       onclick: async () => {
-        await navigator.clipboard.writeText(buildCurlCommand(request));
-        showToast(t('request.curlCopied'));
+        const isMaskEnabled = isSensitiveDataMaskEnabled();
+        await navigator.clipboard.writeText(buildCurlCommand(isMaskEnabled ? maskCurlRequest(request) : request));
+        showToast(t('request.curlCopied') + (isMaskEnabled ? getMaskedToastSuffix() : ''));
       },
     }, createIcon('copy')),
   );

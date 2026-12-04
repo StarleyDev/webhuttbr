@@ -540,6 +540,74 @@ try {
   check('UI/aviso e listas: sem erros de JavaScript', listsPanelErrors.length === 0, listsPanelErrors.join(' | '));
   await listsPanel.close();
 
+  // Máscara LGPD: com ela ligada (padrão), a Escuta mostra, copia e exporta CPF e Authorization
+  // mascarados; desligada pelo Alt+L, sai o original. A página recebe sempre o original.
+  await setRules([]);
+  const lgpdTabId = await getTabId('aba=F');
+  await worker.evaluate((tabId) => chrome.storage.session.set({
+    'webhutt.listenState': { active: true, engine: 'page', scope: { type: 'tab', tabId }, startedAt: Date.now() },
+  }), lgpdTabId);
+  await delay(400);
+  const lgpdToken = 'Bearer segredo-lgpd-123';
+  await pageF.evaluate((token) => fetch('/api/echo?lgpd=1&cpf=12345678909', { headers: { Authorization: token } }).then((r) => r.text()), lgpdToken);
+  await delay(600);
+  await worker.evaluate(() => chrome.storage.session.set({ 'webhutt.listenState': { active: false, engine: 'page', scope: { type: 'global' } } }));
+  const lgpdPanel = await browser.newPage();
+  await lgpdPanel.setViewport({ width: 1400, height: 1000 });
+  const lgpdErrors = [];
+  lgpdPanel.on('pageerror', (e) => lgpdErrors.push(e.message));
+  await lgpdPanel.goto(`chrome-extension://${extensionId}/panel.html?view=listen`);
+  await delay(500);
+  // Cópia e download sem clipboard/arquivo de verdade: guarda o texto copiado e o blob do HAR.
+  await lgpdPanel.evaluate(() => {
+    Object.defineProperty(navigator.clipboard, 'writeText', { value: async (text) => { window.__copiedText = text; } });
+    const createObjectUrl = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = (blob) => { window.__downloadedBlob = blob; return createObjectUrl(blob); };
+    HTMLAnchorElement.prototype.click = function preventDownload() {};
+  });
+  await lgpdPanel.type('#listen-search', 'lgpd=1');
+  await delay(200);
+  await lgpdPanel.click('#listen-list tbody tr');
+  await delay(300);
+  const readLgpdOutputs = async () => {
+    const [copyButton] = await lgpdPanel.$$('xpath/.//button[contains(., "Copiar cURL")]');
+    await copyButton.click();
+    await lgpdPanel.click('#listen-export-har');
+    await delay(300);
+    return lgpdPanel.evaluate(async () => ({
+      curl: window.__copiedText ?? '',
+      har: (await window.__downloadedBlob?.text()) ?? '',
+      detail: document.querySelector('#listen-detail')?.textContent ?? '',
+      hasNotice: !!document.querySelector('#listen-detail .masked-notice'),
+      isToggleOn: document.querySelector('#privacy-toggle')?.classList.contains('is-on'),
+    }));
+  };
+  const masked = await readLgpdOutputs();
+  check('LGPD: ligada por padrão, detalhe da Escuta mascarado com aviso',
+    masked.isToggleOn && masked.hasNotice && masked.detail.includes('123.***.***-09') && !masked.detail.includes('segredo-lgpd'),
+    JSON.stringify({ isToggleOn: masked.isToggleOn, hasNotice: masked.hasNotice }));
+  check('LGPD: cURL copiado e HAR exportado saem mascarados',
+    /authorization: ••••••/i.test(masked.curl) && !masked.curl.includes('12345678909')
+    && masked.har.includes('123.***.***-09') && !masked.har.includes('segredo-lgpd') && !masked.har.includes('12345678909'),
+    masked.curl.slice(0, 160));
+  await lgpdPanel.screenshot({ path: path.join(screenshotDir, 'lgpd-escuta.png') });
+  await lgpdPanel.keyboard.down('Alt');
+  await lgpdPanel.keyboard.press('KeyL');
+  await lgpdPanel.keyboard.up('Alt');
+  await delay(400);
+  const savedPrivacy = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.privacy'))['webhutt.privacy']);
+  const original = await readLgpdOutputs();
+  check('LGPD: Alt+L desliga e cURL/HAR saem originais',
+    savedPrivacy?.maskSensitiveData === false && original.isToggleOn === false && !original.hasNotice
+    && original.curl.includes(lgpdToken) && original.har.includes('12345678909') && original.har.includes(lgpdToken),
+    JSON.stringify(savedPrivacy));
+  await lgpdPanel.click('#privacy-toggle');
+  await delay(300);
+  const privacyBackOn = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.privacy'))['webhutt.privacy']);
+  check('LGPD: botão do cabeçalho liga de novo; sem erros de JavaScript',
+    privacyBackOn?.maskSensitiveData === true && lgpdErrors.length === 0, lgpdErrors.join(' | '));
+  await lgpdPanel.close();
+
   // HAR do DevTools → mocks num grupo novo desligado; editor com lista longa rola depois de 6 linhas.
   const harPath = path.join(userDataDir, 'tela.har');
   await writeFile(harPath, JSON.stringify({ log: { entries: [

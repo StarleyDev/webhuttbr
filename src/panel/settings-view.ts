@@ -1,12 +1,13 @@
-/** Aba Configurações do painel: idioma e paleta de cores (Aparência). */
+/** Aba Configurações do painel: idioma, paleta de cores (Aparência) e Privacidade (Máscara LGPD). */
 import { PALETTE_OPTIONS, type PaletteOption, applyPaletteToDocument } from '../shared/appearance';
 import { createElement, getElementById, showToast } from '../shared/dom';
 import { LANGUAGE_OPTIONS, detectBrowserLanguage, isLanguage, setCurrentLanguage, t } from '../shared/i18n';
 import { createIcon } from '../shared/icons';
 import {
-  STORAGE_KEYS, getAppearance, getLanguagePreference, removeLanguagePreference, saveAppearance, saveLanguagePreference,
+  STORAGE_KEYS, getAppearance, getLanguagePreference, getPrivacySettings, removeLanguagePreference, saveAppearance, saveLanguagePreference,
+  savePrivacySettings,
 } from '../shared/storage';
-import type { Language, PaletteId } from '../shared/types';
+import type { Language, PaletteId, PrivacySettings } from '../shared/types';
 import { createEnvironmentsSection } from './environments-settings';
 
 /** Miniatura da interface pintada com a paleta: fundo, cartão, botão de destaque e texto. */
@@ -67,13 +68,33 @@ function createLanguageSection(savedLanguage: Language | undefined, onLanguageAp
   );
 }
 
+/** Privacidade: a Máscara LGPD (o mesmo estado do botão "LGPD" do cabeçalho e do popup). */
+function createPrivacySection(privacy: PrivacySettings): HTMLElement {
+  const checkbox = createElement('input', {
+    type: 'checkbox',
+    id: 'mask-sensitive-data',
+    checked: privacy.maskSensitiveData,
+    onchange: async (e: Event) => {
+      const maskSensitiveData = (e.target as HTMLInputElement).checked;
+      await savePrivacySettings({ ...privacy, maskSensitiveData });
+      showToast(t(maskSensitiveData ? 'privacy.enabledToast' : 'privacy.disabledToast'));
+    },
+  });
+  return createElement('section', { class: 'card stack' },
+    createElement('h3', { class: 'row', style: 'gap: 6px' }, createIcon('shield-check', { tone: 'outgoing' }), t('settings.privacy')),
+    createElement('label', { class: 'row', style: 'gap: 8px' }, checkbox, createElement('strong', {}, t('settings.maskSensitiveData'))),
+    createElement('div', { class: 'help' }, t('settings.maskSensitiveDataHelp')),
+    createElement('div', { class: 'help' }, t('settings.maskSensitiveDataCaveat')),
+  );
+}
+
 /** Valor do seletor para "seguir o idioma do navegador" (sem chave salva). */
 const AUTOMATIC_LANGUAGE_VALUE = 'auto';
 
 let onLanguageAppliedInPanel: () => void = () => undefined;
 
 export async function renderSettingsView(): Promise<void> {
-  const [appearance, savedLanguage] = await Promise.all([getAppearance(), getLanguagePreference()]);
+  const [appearance, savedLanguage, privacy] = await Promise.all([getAppearance(), getLanguagePreference(), getPrivacySettings()]);
   const selectPalette = async (palette: PaletteId) => {
     if (palette === appearance.palette) return;
     applyPaletteToDocument(palette); // na hora; o popup e outras abas recebem pelo storage
@@ -94,6 +115,7 @@ export async function renderSettingsView(): Promise<void> {
           ...PALETTE_OPTIONS.map((option) => createPaletteCard(option, appearance.palette, (id) => void selectPalette(id))),
         ),
       ),
+      createPrivacySection(privacy),
     ),
   );
 }
@@ -102,8 +124,9 @@ export async function renderSettingsView(): Promise<void> {
 export function initSettingsView(onLanguageApplied: () => void): void {
   onLanguageAppliedInPanel = onLanguageApplied;
   void renderSettingsView();
-  // Paleta trocada em outra aba do painel: atualiza a marcação do cartão escolhido.
+  // Paleta, idioma ou máscara trocados em outra tela (aba do painel, cabeçalho, popup): redesenha.
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && (STORAGE_KEYS.appearance in changes || STORAGE_KEYS.language in changes)) void renderSettingsView();
+    const isWatchedKeyChanged = STORAGE_KEYS.appearance in changes || STORAGE_KEYS.language in changes || STORAGE_KEYS.privacy in changes;
+    if (area === 'local' && isWatchedKeyChanged) void renderSettingsView();
   });
 }

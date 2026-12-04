@@ -13,12 +13,14 @@ import { buildRulePartialFromExchange, convertExchangeToCurlRequest } from '../s
 import { buildCurlCommand } from '../shared/curl-parser';
 import { createElement, downloadJsonFile, formatTime, getElementById, showToast } from '../shared/dom';
 import { buildHarFromExchanges } from '../shared/har-export';
+import { maskCapturedExchange, maskCapturedExchangeBodies, maskCurlRequest, maskSensitiveText } from '../shared/sensitive-data';
 import { createIcon } from '../shared/icons';
 import { t, type TranslationKey } from '../shared/i18n';
 import { isGraphqlUrl } from '../shared/panel-lists';
 import { STORAGE_KEYS, getListenState, saveListenState } from '../shared/storage';
 import { NETWORK_FAILURE_ERROR } from '../shared/types';
 import type { CapturedExchange, CapturedExchangeBodies, ListenState, Rule, RuleGroup, RuleMode, RuleScope } from '../shared/types';
+import { createMaskedDataNotice, getMaskedToastSuffix, isSensitiveDataMaskEnabled } from './privacy-mask';
 import type { OpenTabOption } from './rule-editor';
 
 export interface ListenViewOptions {
@@ -216,6 +218,11 @@ function renderListenControls(): void {
 
 // ───────────────────────────── lista ─────────────────────────────
 
+/** URL como a lista mostra: mascarada com a Máscara LGPD ligada (a busca usa a original). */
+function getDisplayedUrl(url: string): string {
+  return isSensitiveDataMaskEnabled() ? maskSensitiveText(url) : url;
+}
+
 function renderExchangeList(): void {
   const container = getElementById('listen-list');
   const filtered = getFilteredExchanges();
@@ -246,8 +253,8 @@ function renderExchangeList(): void {
       createElement('td', { class: `mono ${getStatusClass(exchange)}` },
         exchange.error ? t('listen.error') : String(exchange.response?.status ?? '…')),
       createElement('td', { class: 'muted' }, exchange.resourceType),
-      createElement('td', { class: 'url', title: exchange.request.url },
-        exchange.request.url,
+      createElement('td', { class: 'url', title: getDisplayedUrl(exchange.request.url) },
+        getDisplayedUrl(exchange.request.url),
         isGraphqlUrl(exchange.request.url) && createElement('span', { class: 'badge badge-graphql', style: 'margin-left: 6px', title: t('listen.graphqlBadgeTitle') }, 'GQL'),
         exchange.appliedRuleName && createElement('span', { class: 'badge badge-mock', style: 'margin-left: 6px' }, t('listen.appliedRule', { name: exchange.appliedRuleName })),
       ),
@@ -293,6 +300,26 @@ function renderHeadersBlock(title: string, headers: { name: string; value: strin
   );
 }
 
+/**
+ * O que o detalhe mostra e copia: com a Máscara LGPD ligada, URL, headers e bodies mascarados.
+ * `isMasked` diz se a máscara trocou algo (para o aviso). A regra criada daqui usa o original.
+ */
+function getDisplayedExchange(exchange: CapturedExchange, bodies: CapturedExchangeBodies | undefined): {
+  exchange: CapturedExchange; bodies: CapturedExchangeBodies | undefined; isMasked: boolean;
+} {
+  if (!isSensitiveDataMaskEnabled()) return { exchange, bodies, isMasked: false };
+  const masked = { exchange: maskCapturedExchange(exchange), bodies: bodies && maskCapturedExchangeBodies(bodies) };
+  const isMasked = JSON.stringify(masked.exchange) !== JSON.stringify(exchange)
+    || masked.bodies?.requestBody !== bodies?.requestBody || masked.bodies?.responseBody !== bodies?.responseBody;
+  return { ...masked, isMasked };
+}
+
+/** JSON formatado antes de mascarar: um CPF numérico mascarado deixaria de ser JSON válido. */
+function formatBodyForDisplay(text: string): string {
+  const formatted = tryFormatJson(text);
+  return isSensitiveDataMaskEnabled() ? maskSensitiveText(formatted) : formatted;
+}
+
 async function renderExchangeDetail(): Promise<void> {
   const container = getElementById('listen-detail');
   const exchange = exchanges.find((e) => e.id === selectedExchangeId);
@@ -302,6 +329,7 @@ async function renderExchangeDetail(): Promise<void> {
   }
   const bodies = await getCapturedExchangeBodies(exchange.id);
   if (exchange.id !== selectedExchangeId) return; // trocou de seleção enquanto carregava
+  const displayed = getDisplayedExchange(exchange, bodies);
 
   const createRule = (mode: RuleMode) => {
     const partial = buildRulePartialFromExchange(exchange, bodies, { mode, scope: getScopeForNewRule(exchange) });
@@ -317,7 +345,7 @@ async function renderExchangeDetail(): Promise<void> {
   } else if (bodies?.responseBody === undefined) {
     responseBodyView = createElement('div', { class: 'muted' }, t('listen.noBody'));
   } else {
-    responseBodyView = createElement('pre', { class: 'code', style: 'max-height: 420px' }, tryFormatJson(bodies.responseBody));
+    responseBodyView = createElement('pre', { class: 'code', style: 'max-height: 420px' }, formatBodyForDisplay(bodies.responseBody));
   }
 
   const ruleHelp = exchange.appliedRuleName
@@ -337,7 +365,8 @@ async function renderExchangeDetail(): Promise<void> {
         createElement('span', { class: 'muted small' },
           t('listen.detailMeta', { duration: exchange.durationMs ?? '?', tabId: exchange.tabId, engine: exchange.source === 'cdp' ? t('listen.engineFull') : t('listen.enginePage') })),
       ),
-      createElement('div', { class: 'mono small', style: 'word-break: break-all' }, exchange.request.url),
+      createElement('div', { class: 'mono small', style: 'word-break: break-all' }, displayed.exchange.request.url),
+      displayed.isMasked && createMaskedDataNotice(),
       ruleHelp,
       createElement('div', { class: 'row wrap' },
         createElement('button', { class: 'btn btn-primary', onclick: () => createRule('modify'), disabled: !response },
@@ -347,24 +376,27 @@ async function renderExchangeDetail(): Promise<void> {
         createElement('button', {
           class: 'btn',
           onclick: async () => {
-            await navigator.clipboard.writeText(buildCurlCommand(convertExchangeToCurlRequest(exchange, bodies)));
-            showToast(t('request.curlCopied'));
+            const curlRequest = convertExchangeToCurlRequest(exchange, bodies);
+            const isMaskEnabled = isSensitiveDataMaskEnabled();
+            await navigator.clipboard.writeText(buildCurlCommand(isMaskEnabled ? maskCurlRequest(curlRequest) : curlRequest));
+            showToast(t('request.curlCopied') + (isMaskEnabled ? getMaskedToastSuffix() : ''));
           },
         }, createIcon('copy'), ` ${t('listen.copyCurl')}`),
         bodies?.responseBody !== undefined && createElement('button', {
           class: 'btn',
           onclick: async () => {
-            await navigator.clipboard.writeText(bodies.responseBody!);
-            showToast(t('listen.responseCopied'));
+            const isMaskEnabled = isSensitiveDataMaskEnabled();
+            await navigator.clipboard.writeText(isMaskEnabled ? maskSensitiveText(bodies.responseBody!) : bodies.responseBody!);
+            showToast(t('listen.responseCopied') + (isMaskEnabled ? getMaskedToastSuffix() : ''));
           },
         }, createIcon('copy'), ` ${t('listen.copyResponse')}`),
       ),
       engineHint,
       createElement('h3', {}, t('request.title')),
-      renderHeadersBlock('Headers', exchange.request.headers),
-      bodies?.requestBody !== undefined && createElement('pre', { class: 'code' }, tryFormatJson(bodies.requestBody)),
+      renderHeadersBlock('Headers', displayed.exchange.request.headers),
+      bodies?.requestBody !== undefined && createElement('pre', { class: 'code' }, formatBodyForDisplay(bodies.requestBody)),
       createElement('h3', {}, t('request.response')),
-      response && renderHeadersBlock('Headers', response.headers),
+      displayed.exchange.response && renderHeadersBlock('Headers', displayed.exchange.response.headers),
       response?.bodyTruncated && createElement('div', { class: 'status-warn small' },
         t('listen.truncated')),
       responseBodyView,
@@ -408,10 +440,11 @@ async function exportVisibleExchangesAsHar(): Promise<void> {
   const bodies = await Promise.all(visible.map((exchange) => getCapturedExchangeBodies(exchange.id)));
   const bodiesById = new Map<string, CapturedExchangeBodies>();
   bodies.forEach((body, index) => { if (body) bodiesById.set(visible[index].id, body); });
-  const har = buildHarFromExchanges(visible, bodiesById, chrome.runtime.getManifest().version);
+  const isMaskEnabled = isSensitiveDataMaskEnabled();
+  const har = buildHarFromExchanges(visible, bodiesById, chrome.runtime.getManifest().version, { maskSensitiveData: isMaskEnabled });
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
   downloadJsonFile(har, `webhuttbr-escuta-${stamp}.har`);
-  showToast(t('listen.exportHarDone', { count: visible.length }));
+  showToast(t('listen.exportHarDone', { count: visible.length }) + (isMaskEnabled ? getMaskedToastSuffix() : ''));
 }
 
 /** Redesenha a escuta inteira no idioma atual. */
