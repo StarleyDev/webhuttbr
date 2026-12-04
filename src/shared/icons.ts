@@ -11,7 +11,7 @@
  * - `guard`: o que apaga ou para (excluir, parar).
  */
 import {
-  Braces, Check, ChevronDown, CircleHelp, ChevronRight, ChevronUp, Circle, CircleCheck, CircleDot, CircleX, ClipboardPaste, Copy, Download,
+  Braces, Check, Clipboard, Clock, Ellipsis, Search, ChevronDown, CircleHelp, ChevronRight, ChevronUp, Circle, CircleCheck, CircleDot, CircleX, ClipboardPaste, Copy, Download,
   Eraser, FileJson, Folder, FolderPlus, Globe, Link2, Lock, Palette, PanelsTopLeft, Pause, Pencil, Plus, Radio,
   RotateCw, ScrollText, Send, Settings, Shield, ShieldCheck, Square, Trash2, TriangleAlert, Upload, WandSparkles, X, createElement,
   type IconNode,
@@ -24,12 +24,15 @@ const ICONS = {
   'chevron-right': ChevronRight,
   'chevron-up': ChevronUp,
   circle: Circle,
+  clipboard: Clipboard,
+  clock: Clock,
   'circle-check': CircleCheck,
   'circle-dot': CircleDot,
   'circle-x': CircleX,
   'clipboard-paste': ClipboardPaste,
   copy: Copy,
   download: Download,
+  ellipsis: Ellipsis,
   eraser: Eraser,
   'file-json': FileJson,
   folder: Folder,
@@ -46,6 +49,7 @@ const ICONS = {
   radio: Radio,
   reload: RotateCw,
   'scroll-text': ScrollText,
+  search: Search,
   send: Send,
   settings: Settings,
   shield: Shield,

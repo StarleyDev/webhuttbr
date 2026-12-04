@@ -1136,9 +1136,10 @@ try {
   await delay(400);
   const groupedId = await readRuleGroupId();
   const groupInList = await ui.evaluate(() => {
-    const rows = [...document.querySelectorAll('#rule-list > *')];
-    const header = rows.findIndex((el) => el.classList.contains('group-header') && el.textContent.includes('Cenário'));
-    return rows[header + 1]?.classList.contains('in-group') && rows[header + 1]?.textContent.includes('POST /api/data');
+    // Cada grupo é um cartão: o cabeçalho e, logo abaixo, as regras dele.
+    const header = [...document.querySelectorAll('#rule-list .group-card > .group-header')].find((el) => el.textContent.includes('Cenário'));
+    const firstRow = header?.nextElementSibling?.firstElementChild;
+    return firstRow?.classList.contains('in-group') && firstRow?.textContent.includes('POST /api/data');
   });
   check('arrastar: regra sem grupo entra no grupo', wasHighlighted && groupedId === groupId && groupInList,
     JSON.stringify({ wasHighlighted, groupedId, groupInList }));

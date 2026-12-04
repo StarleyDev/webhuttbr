@@ -7,7 +7,6 @@
   <link rel="stylesheet" href="styles.css" />
   <style>
     body { height: 100vh; display: flex; flex-direction: column; }
-    .brand-mascot { width: 30px; height: 30px; }
     #settings-view { flex: 1; overflow: auto; padding: 20px; }
     #help-view { flex: 1; overflow: auto; padding: 20px; }
     .help-layout { display: flex; gap: 24px; align-items: flex-start; max-width: 1100px; }
@@ -32,29 +31,15 @@
     .palette-preview-line { height: 5px; width: 70%; border-radius: 3px; opacity: .85; }
     .palette-preview-line.short { width: 45%; opacity: .5; }
     .palette-preview-button { margin-top: auto; height: 12px; width: 42px; border-radius: 3px; }
-    .topbar { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--bg-elevated); }
-    .topbar img { width: 22px; height: 22px; }
-    .view-tabs .btn.active { border-color: var(--accent); color: var(--accent-text); }
     .layout { flex: 1; display: grid; grid-template-columns: var(--sidebar-width, 340px) minmax(0, 1fr); min-height: 0; }
-    aside { position: relative; border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+    aside { position: relative; border-right: 1px solid var(--sidebar-border); background: var(--sidebar-bg); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
     /* Borda arrastável da lista (src/panel/sidebar-resizer.ts). */
     .sidebar-resizer { position: absolute; top: 0; right: -4px; width: 8px; height: 100%; cursor: col-resize; z-index: 5; }
     .sidebar-resizer::after { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background 0.15s; }
     .sidebar-resizer:hover::after, .sidebar-resizer:focus-visible::after, .is-resizing-sidebar .sidebar-resizer::after { background: var(--accent); }
     .sidebar-resizer:focus-visible { outline: none; }
     .is-resizing-sidebar { cursor: col-resize; user-select: none; }
-    aside .filters { padding: 10px; border-bottom: 1px solid var(--border); }
-    #rule-list { overflow: auto; flex: 1; }
     aside .made-by-footer { padding: 8px 12px 10px; border-top: 1px solid var(--border); }
-    .rule-row { display: flex; gap: 8px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--border); cursor: pointer; }
-    .rule-row:hover { background: var(--bg-hover); }
-    .rule-row.selected { background: var(--bg-selected); box-shadow: inset 3px 0 0 var(--accent); }
-    .rule-row.disabled .rule-title { opacity: .5; }
-    .rule-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .rule-url { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .order-buttons { display: flex; flex-direction: column; }
-    .order-buttons button { background: none; border: 0; color: var(--text-muted); cursor: pointer; padding: 0 4px; font-size: 10px; line-height: 1.2; }
-    .order-buttons button:hover { color: var(--text); }
     main { overflow: auto; padding: 16px 20px 40px; }
     .editor { max-width: 980px; display: flex; flex-direction: column; gap: 14px; }
     /* Requisição | Resposta lado a lado quando a área do editor (não a janela) é larga. */
@@ -78,31 +63,12 @@
     }
     .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
     .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
-    .segmented { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
-    .segmented button { background: var(--bg-input); border: 0; color: var(--text-muted); padding: 6px 12px; cursor: pointer; font: inherit; }
-    .segmented button + button { border-left: 1px solid var(--border); }
-    .segmented button.active { background: var(--accent); color: var(--accent-contrast); }
     .list-row { display: grid; gap: 6px; align-items: start; margin-bottom: 6px; }
     .sticky-actions { position: sticky; bottom: -40px; background: var(--bg); padding: 12px 0; border-top: 1px solid var(--border); display: flex; gap: 8px; }
     .empty { color: var(--text-muted); padding: 40px; text-align: center; }
-    table.log { width: 100%; border-collapse: collapse; font-size: 12px; }
-    table.log th, table.log td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
-    table.log td.url { font-family: var(--mono); word-break: break-all; }
     details summary { cursor: pointer; color: var(--text-muted); }
-    .group-header { display: flex; gap: 8px; align-items: center; padding: 8px 10px; background: var(--bg-sunken); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 1; }
-    .group-header.disabled .group-name { opacity: .5; text-decoration: line-through; }
-    .group-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .caret { background: none; border: 0; color: var(--text-muted); cursor: pointer; width: 16px; padding: 0; }
     .icon-button { background: none; border: 0; color: var(--text-muted); cursor: pointer; padding: 2px 4px; }
     .icon-button:hover { color: var(--text); }
-    .rule-row.in-group { padding-left: 22px; }
-    .rule-row[draggable='true'] { cursor: grab; }
-    .rule-row.dragging { opacity: .4; }
-    .group-empty { padding: 8px 10px 8px 34px; }
-    .drag-only-hint { display: none; }
-    body.is-dragging-rule .drag-only-hint { display: block; }
-    .drop-target { background: var(--bg-selected) !important; box-shadow: inset 3px 0 0 var(--accent); }
-    .rule-row.group-off .rule-title { opacity: .5; }
     #listen-view { flex: 1; display: flex; flex-direction: column; min-height: 0; }
     #listen-controls, .listen-filters { padding: 10px 16px; border-bottom: 1px solid var(--border); }
     #listen-controls select { width: auto; max-width: 300px; }
@@ -117,37 +83,46 @@
   </style>
 </head>
 <body>
-  <div class="topbar">
-    <img src="icons/icon-128.png" alt="Mascote do WebHuttBr" data-i18n-alt="brand.mascotAlt" class="brand-mascot" />
-    <h1 style="font-size: 16px">WebHuttBr</h1>
-    <div class="view-tabs row" style="margin-left: 16px">
-      <button class="btn active" data-view="rules" data-icon="folder" data-tone="ref" data-i18n="tab.rules">Regras</button>
-      <button class="btn" data-view="listen" data-icon="radio" data-tone="incoming" data-i18n="tab.listen">Escuta</button>
-      <button class="btn" data-view="log" data-icon="scroll-text" data-tone="shelf" data-i18n="tab.log">Log</button>
-      <button class="btn" data-view="settings" data-icon="settings" data-i18n="tab.settings">Configurações</button>
-      <button class="btn" data-view="help" data-icon="help" data-tone="ref" data-i18n="tab.help">Ajuda</button>
+  <header class="topbar">
+    <div class="topbar-brand">
+      <img src="icons/icon-128.png" alt="Mascote do WebHuttBr" data-i18n-alt="brand.mascotAlt" class="brand-mascot" />
+      <h1 class="brand-name">WebHutt<span>Br</span></h1>
     </div>
+    <nav class="view-tabs" role="tablist">
+      <button class="btn active" data-view="rules" data-icon="clipboard" data-i18n="tab.rules">Regras</button>
+      <button class="btn" data-view="listen" data-icon="radio" data-i18n="tab.listen">Escuta</button>
+      <button class="btn" data-view="log" data-icon="clock" data-i18n="tab.log">Log</button>
+      <button class="btn" data-view="settings" data-icon="settings" data-i18n="tab.settings">Configurações</button>
+      <button class="btn" data-view="help" data-icon="help" data-i18n="tab.help">Ajuda</button>
+    </nav>
     <div class="grow"></div>
-    <span id="environment-selector"></span>
-    <button class="btn privacy-toggle" id="privacy-toggle" type="button" data-icon="shield-check" data-i18n="privacy.toggleLabel">LGPD</button>
-    <button class="btn" id="export-rules" data-icon="upload" data-tone="outgoing" data-i18n-title="panel.exportTitle" data-i18n="panel.export">Exportar</button>
-    <button class="btn" id="import-rules" data-icon="download" data-tone="incoming" data-i18n-title="panel.importTitle" data-i18n="panel.import">Importar</button>
-    <input type="file" id="import-file" accept="application/json,.json,.har" class="hidden" />
-    <span class="muted small" id="global-label"></span>
-    <label class="switch" title="Liga/desliga a extensão em todas as abas" data-i18n-title="common.globalToggleTitle">
-      <input type="checkbox" id="global-toggle" /><span></span>
-    </label>
-  </div>
+    <div class="topbar-actions">
+      <span id="environment-selector"></span>
+      <button class="btn privacy-toggle" id="privacy-toggle" type="button" data-icon="lock" data-i18n="privacy.toggleLabel">LGPD</button>
+      <button class="btn" id="export-rules" data-icon="upload" data-tone="outgoing" data-i18n-title="panel.exportTitle" data-i18n="panel.export">Exportar</button>
+      <button class="btn" id="import-rules" data-icon="download" data-tone="shelf" data-i18n-title="panel.importTitle" data-i18n="panel.import">Importar</button>
+      <input type="file" id="import-file" accept="application/json,.json,.har" class="hidden" />
+      <div class="topbar-power">
+        <span id="global-label"></span>
+        <label class="switch switch-lg" title="Liga/desliga a extensão em todas as abas" data-i18n-title="common.globalToggleTitle">
+          <input type="checkbox" id="global-toggle" /><span></span>
+        </label>
+      </div>
+    </div>
+  </header>
   <!-- Aviso de regras arriscadas (atraso alto, falha de rede): preenchido por panel.ts. -->
   <div id="hazard-banner" class="hazard-banner hidden" role="status"></div>
 
   <div class="layout" id="rules-view">
     <aside>
       <div class="filters stack">
-        <div class="row">
-          <input type="search" id="rule-search" placeholder="Buscar regras (Ctrl+K)" data-i18n-placeholder="panel.searchRules" data-i18n-title="panel.searchRulesTitle" class="grow" />
+        <div class="sidebar-actions">
+          <div class="search-field grow">
+            <input type="search" id="rule-search" placeholder="Buscar regras (Ctrl+K)" data-i18n-placeholder="panel.searchRules" data-i18n-title="panel.searchRulesTitle" />
+            <span class="search-field-icon" data-icon="search"></span>
+          </div>
           <button class="btn btn-primary" id="new-rule" data-icon="plus" data-i18n="panel.newRule">Regra</button>
-          <button class="btn" id="new-group" title="Novo grupo de regras" data-i18n-title="panel.newGroupTitle" data-icon="folder-plus" data-tone="ref" data-i18n="panel.newGroup">Grupo</button>
+          <button class="btn" id="new-group" title="Novo grupo de regras" data-i18n-title="panel.newGroupTitle" data-icon="plus" data-i18n="panel.newGroup">Grupo</button>
         </div>
         <select id="scope-filter">
           <option value="all" data-i18n="panel.filterAll">Todas as regras</option>
@@ -157,7 +132,7 @@
           <option value="mockOrFail" data-i18n="panel.filterMockOrFail">Mock ou falha de rede</option>
           <option value="delayed" data-i18n="panel.filterDelayed">Com atraso</option>
         </select>
-        <div class="help" data-i18n="panel.priorityHelp">A ordem é a prioridade: vale a primeira regra ativa que casar. Grupo desligado desliga todas as regras dele.</div>
+        <div class="help sidebar-help" data-i18n="panel.priorityHelp">A ordem é a prioridade: vale a primeira regra ativa que casar. Grupo desligado desliga todas as regras dele.</div>
       </div>
       <div id="rule-list"></div>
       <div id="made-by"></div>
@@ -185,10 +160,13 @@
     </div>
   </div>
 
-  <div id="log-view" class="hidden" style="flex: 1; overflow: auto; padding: 16px 20px">
-    <div class="row" style="margin-bottom: 10px">
-      <h2 class="grow" data-i18n="log.title">Respostas alteradas nesta sessão do navegador</h2>
-      <button class="btn" id="export-log" data-icon="upload" data-tone="outgoing" data-i18n-title="log.exportTitle" data-i18n="log.export">Exportar log (JSON)</button>
+  <div id="log-view" class="hidden">
+    <div class="log-head">
+      <div class="grow">
+        <h2 data-i18n="log.title">Log de execução das regras</h2>
+        <p class="log-subtitle" data-i18n="log.subtitle">Histórico das regras aplicadas nesta sessão do navegador.</p>
+      </div>
+      <button class="btn btn-primary" id="export-log" data-icon="upload" data-i18n-title="log.exportTitle" data-i18n="log.export">Exportar log (JSON)</button>
       <button class="btn" id="clear-log" data-icon="eraser" data-tone="guard" data-i18n="log.clear">Limpar log</button>
     </div>
     <div id="log-table"></div>

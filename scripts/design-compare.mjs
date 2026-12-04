@@ -27,6 +27,10 @@ if (mockBrowser) try {
   await panel.goto(`file://${path.join(mockupDir, 'webhuttbr_mockup_interativo_pro.html')}`, { waitUntil: 'networkidle0' });
   await delay(600);
   await panel.screenshot({ path: path.join(outDir, 'mock-panel-rules.png') });
+  // Faixa de aviso (guardrail), escondida por padrão no mockup.
+  await panel.evaluate(() => document.getElementById('guardrail-banner').classList.remove('hidden'));
+  await panel.screenshot({ path: path.join(outDir, 'mock-panel-hazard.png'), clip: { x: 0, y: 0, width: 1400, height: 200 } });
+  await panel.evaluate(() => document.getElementById('guardrail-banner').classList.add('hidden'));
   await panel.evaluate(() => { toggleMoreConditions(); setBodyMode('replace'); toggleChangeRequest(); });
   await delay(200);
   await panel.screenshot({ path: path.join(outDir, 'mock-panel-rules-expanded.png'), fullPage: true });
@@ -147,6 +151,19 @@ try {
     'webhutt.environments': [{ id: 'e1', name: 'Dev', variables: [{ name: 'baseUrl', value: 'https://api.dev.exemplo.com.br' }, { name: 'token', value: 'Bearer abc123' }] }],
     'webhutt.activeEnvironmentId': 'e1',
   });
+  // Log com entradas (a do topo com antes × depois) e a Escuta gravando, como no mockup.
+  const makeHit = (secondsAgo, partial) => ({
+    at: now - secondsAgo * 1000, tabId, ruleId: mainRule.id, ruleName: mainRule.name, engine: 'page', method: 'GET',
+    url: 'https://api.dev.exemplo.com.br/auth/hotsite/v1/desafios/lista', status: 200, ...partial,
+  });
+  await worker.evaluate((data) => chrome.storage.session.set(data), {
+    'webhutt.hitLog': [
+      makeHit(106, {}),
+      makeHit(16, { ruleName: 'Rate Limit Simulator (429)', url: 'https://api.dev.exemplo.com.br/auth/hotsite/v1/resgate', status: 429, change: { originalStatus: 200 } }),
+      makeHit(0, { change: { originalStatus: 200, originalBody: '{"items":[]}', finalBody: '{"items":[1]}' } }),
+    ],
+    'webhutt.listenState': { active: true, scope: { type: 'global' }, engine: 'page', startedAt: now },
+  });
   const panel = await browser.newPage();
   await panel.setViewport(PANEL_VIEWPORT);
   await panel.goto(`chrome-extension://${extensionId}/panel.html?rule=${mainRule.id}`);
@@ -180,6 +197,28 @@ try {
     }
     await panel.screenshot({ path: path.join(outDir, `ext-panel-${view}.png`) });
   }
+  // Log com o antes × depois aberto, e o menu "⋯" de um grupo (sem equivalente no mockup).
+  await panel.goto(`chrome-extension://${extensionId}/panel.html?view=log`);
+  await delay(600);
+  await panel.click('.log-action');
+  await delay(300);
+  await panel.screenshot({ path: path.join(outDir, 'ext-panel-log-expanded.png') });
+  await panel.goto(`chrome-extension://${extensionId}/panel.html?rule=${mainRule.id}`);
+  await delay(600);
+  await panel.hover('.rule-row');
+  await panel.click('.group-menu-button');
+  await delay(200);
+  await panel.screenshot({ path: path.join(outDir, 'ext-panel-group-menu.png'), clip: { x: 0, y: 0, width: 700, height: 500 } });
+  // Faixa de aviso: a regra principal com atraso alto.
+  await worker.evaluate((rule) => chrome.storage.local.get('webhutt.rules').then((data) => chrome.storage.local.set({
+    'webhutt.rules': data['webhutt.rules'].map((r) => (r.id === rule ? { ...r, delayMs: 1500 } : r)),
+  })), mainRule.id);
+  await panel.goto(`chrome-extension://${extensionId}/panel.html?rule=${mainRule.id}`);
+  await delay(600);
+  await panel.screenshot({ path: path.join(outDir, 'ext-panel-hazard.png'), clip: { x: 0, y: 0, width: 1400, height: 200 } });
+  // O popup volta ao estado de antes (Escuta parada), para o print dele não mudar por causa do painel.
+  await worker.evaluate(() => chrome.storage.session.set({ 'webhutt.listenState': { active: false, scope: { type: 'global' }, engine: 'page' } }));
+  await site.bringToFront();
   // Feed "Aplicadas nesta aba": duas entradas do log da sessão na aba do site.
   await worker.evaluate((entries) => chrome.storage.session.set({ 'webhutt.hitLog': entries }), [
     { at: now - 4000, tabId, ruleId: mainRule.id, ruleName: mainRule.name, engine: 'page', method: 'GET',
