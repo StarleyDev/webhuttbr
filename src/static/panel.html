@@ -57,6 +57,25 @@
     .order-buttons button:hover { color: var(--text); }
     main { overflow: auto; padding: 16px 20px 40px; }
     .editor { max-width: 980px; display: flex; flex-direction: column; gap: 14px; }
+    /* Requisição | Resposta lado a lado quando a área do editor (não a janela) é larga. */
+    #editor-container { container: rule-editor / inline-size; }
+    .editor-split { display: flex; flex-direction: column; gap: 14px; }
+    .editor-column { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+    @container rule-editor (min-width: 880px) {
+      .editor { max-width: 1680px; }
+      .editor-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+      .editor-split .pm-intercept { flex-wrap: wrap; }
+      .editor-split .pm-intercept input { flex: 1 1 200px; min-width: 0; }
+      /* Modo / Status / Atraso: quebra a linha em vez de espremer os botões do Modo. */
+      .editor-split .row { flex-wrap: wrap; }
+      .editor-split .segmented button { white-space: nowrap; }
+    }
+    /* Cada coluna mede a própria largura: em coluna estreita a barra da URL perde rótulos. */
+    .editor-column { container: editor-column / inline-size; }
+    @container editor-column (max-width: 620px) {
+      .pm-bar .pm-bar-label { display: none; }
+      .pm-bar select.pm-method { width: 92px; }
+    }
     .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
     .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
     .segmented { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
@@ -111,7 +130,7 @@
     <div class="grow"></div>
     <button class="btn" id="export-rules" data-icon="upload" data-tone="outgoing" data-i18n-title="panel.exportTitle" data-i18n="panel.export">Exportar</button>
     <button class="btn" id="import-rules" data-icon="download" data-tone="incoming" data-i18n-title="panel.importTitle" data-i18n="panel.import">Importar</button>
-    <input type="file" id="import-file" accept="application/json" class="hidden" />
+    <input type="file" id="import-file" accept="application/json,.json,.har" class="hidden" />
     <span class="muted small" id="global-label"></span>
     <label class="switch" title="Liga/desliga a extensão em todas as abas" data-i18n-title="common.globalToggleTitle">
       <input type="checkbox" id="global-toggle" /><span></span>

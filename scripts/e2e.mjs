@@ -1,7 +1,7 @@
 // Teste ponta a ponta: carrega dist/ num Chromium (Brave/Chrome) real e confere os motores.
 // Uso: npm run build && node scripts/e2e.mjs [caminho-do-navegador]
 import http from 'node:http';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import puppeteer from 'puppeteer-core';
@@ -24,6 +24,17 @@ const server = http.createServer((req, res) => {
   } else if (url.pathname === '/api/data') {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ user: { name: 'Ana' }, price: 10 }));
+  } else if (url.pathname === '/api/inspect' || url.pathname === '/api/v2/inspect') {
+    // Devolve o que a requisição trouxe de fato (confere as alterações de requisição).
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        path: url.pathname, method: req.method, query: Object.fromEntries(url.searchParams),
+        custom: req.headers['x-custom'] ?? null, removed: req.headers['x-remove'] ?? null, body,
+      }));
+    });
   } else if (url.pathname === '/api/echo') {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ cookie: req.headers.cookie ?? null, ua: req.headers['user-agent'], method: req.method }));
@@ -191,6 +202,174 @@ try {
   const statusOff = await worker.evaluate(async () => (await chrome.storage.session.get('webhutt.cdpStatus'))['webhutt.cdpStatus']);
   check('desligado: debugger desconectado', statusOff.attachedTabIds.length === 0, JSON.stringify(statusOff));
   await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.settings': { enabled: true } }));
+
+  // ── 18. GraphQL, limite de chamadas, falha de rede, alterar requisição, variáveis e HAR ──
+  await setRules([
+    makeRule({ name: 'gql A', mode: 'mock', match: { url: '/graphql', matchType: 'contains', methods: [], graphqlOperation: 'GetA' },
+      response: { headers: [], body: { type: 'replace', content: '{"op":"A"}' } } }),
+    makeRule({ name: 'gql B', mode: 'mock', match: { url: '/graphql', matchType: 'contains', methods: [], graphqlOperation: 'GetB' },
+      response: { headers: [], body: { type: 'replace', content: '{"op":"B"}' } } }),
+    makeRule({ name: 'instável', mode: 'mock', match: { url: '/api/flaky', matchType: 'contains', methods: [], hitLimit: 2 },
+      response: { status: 500, headers: [], body: { type: 'replace', content: '{"erro":true}' } } }),
+    makeRule({ name: 'estável', mode: 'mock', match: { url: '/api/flaky', matchType: 'contains', methods: [] },
+      response: { status: 200, headers: [], body: { type: 'replace', content: '{"ok":true}' } } }),
+    makeRule({ name: 'fora do ar', mode: 'fail', failureReason: 'offline', match: { url: '/api/down', matchType: 'contains', methods: [] } }),
+    makeRule({ name: 'pendurada', mode: 'fail', failureReason: 'hang', match: { url: '/api/hang', matchType: 'contains', methods: [] } }),
+    makeRule({
+      name: 'altera requisição',
+      match: { url: '/api/inspect', matchType: 'regex', methods: [] },
+      request: {
+        redirectUrl: '/api/v2/inspect',
+        headers: [{ op: 'set', name: 'X-Custom', value: '{{query.id}}' }, { op: 'remove', name: 'X-Remove', value: '' }],
+        queryParams: [{ op: 'set', name: 'page', value: '2' }],
+        body: { type: 'jsonPatch', operations: [{ op: 'set', path: 'qtd', value: '3' }] },
+      },
+      templatesEnabled: true,
+    }),
+    makeRule({
+      name: 'variáveis', mode: 'mock', templatesEnabled: true,
+      match: { url: '/api/tpl', matchType: 'contains', methods: [] },
+      response: { headers: [{ name: 'X-Id', value: '{{query.id}}' }], body: { type: 'replace', content: '{"id":"{{query.id}}","n":{{hit}},"m":"{{request.method}}","nome":"{{body.nome}}"}' } },
+    }),
+  ]);
+  const pageF = await browser.newPage();
+  await pageF.goto(`${origin}/page?aba=F`);
+  await delay(300);
+  const gql = await pageF.evaluate(async () => {
+    const post = (operationName) => fetch('/graphql', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ operationName, query: `query ${operationName} { x }` }) }).then((r) => r.json());
+    const xhr = await new Promise((resolve) => {
+      const request = new XMLHttpRequest();
+      request.open('POST', '/graphql');
+      request.onload = () => resolve(JSON.parse(request.responseText));
+      request.send(JSON.stringify({ query: 'query GetA { x }' }));
+    });
+    return { b: await post('GetB'), a: await post('GetA'), other: await fetch('/graphql', { method: 'POST', body: '{"operationName":"Outra"}' }).then((r) => r.status), xhr };
+  });
+  check('page: GraphQL casa cada operação no mesmo /graphql', gql.a.op === 'A' && gql.b.op === 'B' && gql.xhr.op === 'A' && gql.other === 404, JSON.stringify(gql));
+
+  const flaky = await pageF.evaluate(async () => {
+    const statuses = [];
+    for (let i = 0; i < 3; i++) statuses.push((await fetch('/api/flaky')).status);
+    return statuses;
+  });
+  check('page: limite de chamadas (2× 500, depois a próxima regra)', flaky.join() === '500,500,200', flaky.join());
+
+  const failures = await pageF.evaluate(async () => {
+    const fetchError = await fetch('/api/down').then(() => 'respondeu', (e) => `${e.name}: ${e.message}`);
+    const xhrEvent = await new Promise((resolve) => {
+      const request = new XMLHttpRequest();
+      request.open('GET', '/api/down');
+      request.onerror = () => resolve(`error ${request.status}`);
+      request.onload = () => resolve('load');
+      request.send();
+    });
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 300);
+    const started = Date.now();
+    const hang = await fetch('/api/hang', { signal: controller.signal }).then(() => 'respondeu', (e) => e.name);
+    return { fetchError, xhrEvent, hang, waited: Date.now() - started };
+  });
+  check('page: falha de rede no fetch e no XHR', failures.fetchError === 'TypeError: Failed to fetch' && failures.xhrEvent === 'error 0', JSON.stringify(failures));
+  check('page: "nunca responde" até a página cancelar', failures.hang === 'AbortError' && failures.waited >= 250, JSON.stringify(failures));
+
+  const changedRequest = await pageF.evaluate(async () => {
+    const response = await fetch('/api/inspect?id=7&page=1', { method: 'POST', headers: { 'X-Remove': 'sim' }, body: '{"qtd":1}' });
+    const xhr = await new Promise((resolve) => {
+      const request = new XMLHttpRequest();
+      request.open('POST', '/api/inspect?id=8');
+      request.setRequestHeader('X-Remove', 'sim');
+      request.onload = () => resolve({ body: JSON.parse(request.responseText), url: request.responseURL });
+      request.send('{"qtd":1}');
+    });
+    return { body: await response.json(), url: response.url, xhr };
+  });
+  const inspected = changedRequest.body;
+  check('page: requisição redirecionada, com headers, query e body alterados',
+    inspected.path === '/api/v2/inspect' && inspected.custom === '7' && inspected.removed === null
+      && inspected.query.page === '2' && inspected.body === '{"qtd":3}' && changedRequest.url.includes('/api/inspect?id=7'),
+    JSON.stringify(changedRequest));
+  check('page/XHR: requisição alterada; responseURL continua a original', changedRequest.xhr.body.path === '/api/v2/inspect' && changedRequest.xhr.body.custom === '8' && changedRequest.xhr.body.body === '{"qtd":3}' && changedRequest.xhr.url.includes('/api/inspect?id=8'), JSON.stringify(changedRequest.xhr));
+
+  const templated = await pageF.evaluate(async () => {
+    const first = await fetch('/api/tpl?id=9', { method: 'POST', body: '{"nome":"Ana"}' });
+    const second = await fetch('/api/tpl?id=10');
+    return { first: await first.json(), header: first.headers.get('x-id'), second: await second.json() };
+  });
+  check('page: mock dinâmico com variáveis', templated.first.id === '9' && templated.first.n === 1 && templated.first.m === 'POST'
+    && templated.first.nome === 'Ana' && templated.header === '9' && templated.second.n === 2 && templated.second.id === '10', JSON.stringify(templated));
+
+  // Mesmas funcionalidades pelo motor CDP (pausa na etapa Request).
+  await setRules([
+    makeRule({ name: 'cdp gql', engine: 'cdp', mode: 'mock', match: { url: '/graphql', matchType: 'contains', methods: [], graphqlOperation: 'GetB' },
+      response: { headers: [], body: { type: 'replace', content: '{"op":"B-cdp"}' } } }),
+    makeRule({ name: 'cdp instável', engine: 'cdp', mode: 'fail', failureReason: 'refused', match: { url: '/api/flaky', matchType: 'contains', methods: [], hitLimit: 1 } }),
+    makeRule({
+      name: 'cdp altera requisição', engine: 'cdp',
+      match: { url: '/api/inspect', matchType: 'contains', methods: [] },
+      request: {
+        redirectUrl: `${origin}/api/v2/inspect?veio=cdp`,
+        headers: [{ op: 'set', name: 'X-Custom', value: 'cdp' }, { op: 'remove', name: 'X-Remove', value: '' }],
+        queryParams: [],
+        body: { type: 'replace', content: 'novo-body' },
+      },
+      response: { headers: [{ name: 'X-Alterada', value: 'sim' }], body: { type: 'none' } },
+    }),
+  ]);
+  await delay(800);
+  const cdpFeatures = await pageB.evaluate(async () => {
+    const gqlB = await fetch('/graphql', { method: 'POST', body: '{"operationName":"GetB"}' }).then((r) => r.json());
+    const flakyFirst = await fetch('/api/flaky').then(() => 'respondeu', (e) => e.name);
+    const flakySecond = await fetch('/api/flaky').then((r) => r.status, (e) => e.name);
+    const response = await fetch('/api/inspect', { method: 'POST', headers: { 'X-Remove': 'sim' }, body: 'velho' });
+    return { gqlB, flakyFirst, flakySecond, inspect: await response.json(), changedHeader: response.headers.get('x-alterada') };
+  });
+  check('cdp: GraphQL pelo postData', cdpFeatures.gqlB.op === 'B-cdp', JSON.stringify(cdpFeatures.gqlB));
+  check('cdp: falha na 1ª chamada, depois o servidor', cdpFeatures.flakyFirst === 'TypeError' && cdpFeatures.flakySecond === 404, JSON.stringify(cdpFeatures));
+  check('cdp: requisição redirecionada com headers e body trocados, resposta também alterada',
+    cdpFeatures.inspect.path === '/api/v2/inspect' && cdpFeatures.inspect.query.veio === 'cdp' && cdpFeatures.inspect.custom === 'cdp'
+      && cdpFeatures.inspect.removed === null && cdpFeatures.inspect.body === 'novo-body' && cdpFeatures.changedHeader === 'sim',
+    JSON.stringify(cdpFeatures.inspect));
+
+  // HAR do DevTools → mocks num grupo novo desligado; editor com lista longa rola depois de 6 linhas.
+  const harPath = path.join(userDataDir, 'tela.har');
+  await writeFile(harPath, JSON.stringify({ log: { entries: [
+    { _resourceType: 'xhr', request: { method: 'GET', url: `${origin}/api/har-user`, headers: [] },
+      response: { status: 200, statusText: 'OK', headers: [{ name: 'content-type', value: 'application/json' }], content: { mimeType: 'application/json', text: '{"har":true}' } } },
+    { _resourceType: 'image', request: { method: 'GET', url: `${origin}/logo.png`, headers: [] },
+      response: { status: 200, headers: [], content: { mimeType: 'image/png' } } },
+  ] } }));
+  const manyHeaders = Array.from({ length: 20 }, (_, i) => ({ name: `X-H${i}`, value: String(i) }));
+  const longRule = makeRule({ name: 'muitos headers', match: { url: '/api/data', matchType: 'contains', methods: [] }, response: { headers: manyHeaders, body: { type: 'none' } } });
+  await setRules([longRule]);
+  const harPanel = await browser.newPage();
+  await harPanel.setViewport({ width: 1400, height: 1000 });
+  const harPanelErrors = [];
+  harPanel.on('pageerror', (e) => harPanelErrors.push(e.message));
+  await harPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${longRule.id}`);
+  await delay(500);
+  const listScroll = await harPanel.evaluate(() => {
+    const area = document.querySelector('.kv-scroll[data-scroll-key="response-headers"]');
+    const areaBox = area.getBoundingClientRect();
+    const visibleRows = [...area.querySelectorAll('[data-kv-row]')].filter((row) => {
+      const box = row.getBoundingClientRect();
+      return box.top >= areaBox.top - 1 && box.bottom <= areaBox.bottom + 1;
+    }).length;
+    return { visibleRows, total: area.querySelectorAll('[data-kv-row]').length, scrolls: area.scrollHeight > area.clientHeight };
+  });
+  check('editor: lista de headers mostra 6 linhas e rola o resto', listScroll.visibleRows === 6 && listScroll.total === 20 && listScroll.scrolls, JSON.stringify(listScroll));
+  await harPanel.screenshot({ path: path.join(screenshotDir, 'editor-lista-longa.png') });
+
+  const fileInput = await harPanel.$('#import-file');
+  await fileInput.uploadFile(harPath);
+  await delay(600);
+  const afterHar = await worker.evaluate(async () => chrome.storage.local.get(['webhutt.rules', 'webhutt.groups']));
+  const harGroup = afterHar['webhutt.groups'].find((g) => g.name.includes('tela.har'));
+  const harRules = afterHar['webhutt.rules'].filter((r) => r.groupId === harGroup?.id);
+  check('HAR: um mock por chamada fetch/XHR, em grupo novo desligado',
+    harGroup?.enabled === false && harRules.length === 1 && harRules[0].mode === 'mock' && harRules[0].response.body.content.includes('"har": true'),
+    JSON.stringify({ group: harGroup, rules: harRules.map((r) => r.match.url) }));
+  check('editor/HAR: sem erros de JavaScript', harPanelErrors.length === 0, harPanelErrors.join(' | '));
+  await harPanel.close();
 
   // ── 5. Execução de cURL com headers proibidos (Cookie / User-Agent via DNR) ──
   const panel = await browser.newPage();

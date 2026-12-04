@@ -55,7 +55,10 @@ Tudo abaixo está pronto, testado de ponta a ponta num navegador de verdade, e n
 | | |
 |---|---|
 | **Casar a requisição** | URL que *contém*, *é igual*, casa com *curinga* (`*`) ou *regex*, mais o método. **Testar padrão** diz se uma URL seria interceptada antes de salvar. |
-| **Alterar ou mockar** | *Alterar a resposta real*: a requisição vai ao servidor e o que volta é alterado. *Mock*: a requisição nem sai do navegador e a regra é a resposta. |
+| **Mais condições** | Casar só uma **operação GraphQL** (`operationName`) no mesmo `/graphql`, só quando o body da requisição contém um texto, ou só nas **N primeiras chamadas** — depois vale a próxima regra, então *falhar duas vezes e depois dar certo* testa o retry. |
+| **Alterar, mockar ou derrubar** | *Alterar a resposta real*: a requisição vai ao servidor e o que volta é alterado. *Mock*: a requisição nem sai do navegador e a regra é a resposta. *Falha de rede*: offline, timeout, conexão recusada ou uma requisição que nunca responde. |
+| **Alterar a requisição** | Antes de sair: **redirecionar** para outra URL (produção → `localhost`; com regex os grupos mantêm o caminho), definir ou remover headers e query params, reescrever o body. |
+| **Mocks dinâmicos** | Ligue as variáveis e a regra preenche `{{now}}`, `{{uuid}}`, `{{query.id}}`, `{{header.authorization}}`, `{{body.user.id}}` ou `{{hit}}` a cada requisição. |
 | **Body** | Manter, trocar tudo, **alterar campos do JSON pelo caminho** (`data.items[0].price`, `$` para o documento inteiro) ou substituir por regex. |
 | **Status, headers, atraso** | Transforme um 200 em 401, adicione ou sobrescreva headers, ou segure a resposta alguns segundos para ver os loadings. |
 | **Prévia antes de salvar** | *Com a regra aplicada* mostra exatamente o que a página vai receber. |
@@ -97,7 +100,8 @@ Tudo abaixo está pronto, testado de ponta a ponta num navegador de verdade, e n
 | **Grupos** | Um cenário por grupo (*Pagamento recusado*, *Carrinho vazio*), ligado e desligado de uma vez. **Arraste** uma regra para um grupo para movê-la. |
 | **Prioridade** | A ordem é a prioridade: vence a primeira regra ativa que casar. As setas sobem e descem a regra. |
 | **Uma lista que se ajusta** | Busca por nome ou URL, filtro por escopo, e a borda da lista pode ser arrastada para alargá-la. |
-| **Exportar / importar** | Todas as regras e grupos num JSON. A importação confere campo a campo; regras incompletas são ignoradas e contadas. |
+| **Exportar / importar** | Todas as regras e grupos num JSON. A importação confere campo a campo; regras incompletas são ignoradas e contadas. **Importe um HAR** do DevTools e cada chamada fetch/XHR vira um mock, num grupo novo que começa desligado. |
+| **Listas longas ficam curtas** | Headers, params e operações JSON mostram seis linhas e rolam o resto: uma requisição com vinte headers não empurra o editor para longe. |
 | **Log** | Toda resposta alterada nesta sessão do navegador, com a regra que agiu. |
 
 ### O popup

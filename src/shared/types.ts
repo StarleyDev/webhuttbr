@@ -15,8 +15,16 @@ export type UrlMatchType = 'contains' | 'equals' | 'wildcard' | 'regex';
 /**
  * - `modify`: a requisição vai ao servidor e a resposta real é alterada.
  * - `mock`: a requisição não sai; a resposta é montada só com a regra.
+ * - `fail`: a requisição falha como numa queda de rede (a página recebe erro, não resposta).
  */
-export type RuleMode = 'modify' | 'mock';
+export type RuleMode = 'modify' | 'mock' | 'fail';
+
+/**
+ * Como a requisição falha no modo `fail`. No motor CDP vira o `errorReason` do Fetch.failRequest;
+ * no motor página todas viram o TypeError do fetch (é o que o navegador expõe ao JS),
+ * menos `timeout` no XHR (evento timeout) e `hang` (nunca responde).
+ */
+export type NetworkFailureReason = 'failed' | 'offline' | 'timeout' | 'refused' | 'blocked' | 'hang';
 
 export interface HeaderEntry {
   name: string;
@@ -36,6 +44,26 @@ export type BodyAction =
   | { type: 'replace'; content: string }
   | { type: 'jsonPatch'; operations: JsonPatchOperation[] }
   | { type: 'regex'; pattern: string; flags: string; replacement: string };
+
+/** Operação sobre uma lista nome/valor (headers ou query da requisição). */
+export interface NameValueOperation {
+  op: 'set' | 'remove';
+  name: string;
+  /** Ignorado no `remove`. */
+  value: string;
+}
+
+/** Alterações na requisição antes de ela sair (só no modo `modify`). */
+export interface RequestChanges {
+  /**
+   * Nova URL (vazio = a mesma). Com o padrão em regex, troca só o trecho que casou e aceita
+   * $1, $2…; nos outros tipos, é a URL inteira.
+   */
+  redirectUrl: string;
+  headers: NameValueOperation[];
+  queryParams: NameValueOperation[];
+  body: BodyAction;
+}
 
 /** Requisição importada de um comando cURL (guardada na regra para reexecutar). */
 export interface CurlRequest {
@@ -69,8 +97,23 @@ export interface Rule {
     matchType: UrlMatchType;
     /** Vazio = qualquer método. */
     methods: string[];
+    /** Só casa a operação GraphQL com este `operationName` (vazio = qualquer). */
+    graphqlOperation?: string;
+    /** Só casa se o body da requisição contém este texto (vazio = qualquer). */
+    bodyContains?: string;
+    /**
+     * Aplica só nas N primeiras chamadas que casarem (vazio = sempre). Depois a regra deixa de
+     * casar e vale a próxima da lista. Conta por página carregada; zera ao recarregar ou salvar.
+     */
+    hitLimit?: number;
   };
   mode: RuleMode;
+  /** Só no modo `fail`. */
+  failureReason?: NetworkFailureReason;
+  /** Só no modo `modify`: alterações na requisição antes de sair. */
+  request?: RequestChanges;
+  /** Troca {{now}}, {{uuid}}, {{query.x}}… nos textos da regra (ver shared/template.ts). */
+  templatesEnabled?: boolean;
   response: {
     /** Vazio = mantém o status original (no mock, 200). */
     status?: number;
@@ -153,7 +196,11 @@ export type RuntimeMessage =
  * consegue ler), então fica de fora o que não é necessário para aplicar a regra, em
  * especial `curl`, que pode guardar Cookie e Authorization de outro site.
  */
-export type PageEngineRule = Pick<Rule, 'id' | 'name' | 'enabled' | 'scope' | 'engine' | 'match' | 'mode' | 'response' | 'delayMs'>;
+export type PageEngineRule = Pick<
+  Rule,
+  'id' | 'name' | 'enabled' | 'scope' | 'engine' | 'match' | 'mode' | 'response' | 'delayMs'
+  | 'failureReason' | 'request' | 'templatesEnabled' | 'updatedAt'
+>;
 
 export interface PageRulesPayload {
   tabId: number;

@@ -11,7 +11,15 @@ import {
   isTextBodyAction,
   mergeResponseHeaders,
 } from '../shared/body-transform';
+import { RuleHitCounter } from '../shared/hit-counter';
 import { findMatchingRule } from '../shared/match';
+import {
+  type ChangedRequest,
+  applyRequestChanges,
+  hasRequestChanges,
+  isRuleNeedingRequestBody,
+} from '../shared/request-transform';
+import { renderRuleTemplates } from '../shared/template';
 import type { HeaderEntry, HitLogEntry, PageRulesPayload, PageEngineRule } from '../shared/types';
 import { BRIDGE_EVENTS, dispatchBridgeEvent, parseBridgeEventDetail } from './bridge-events';
 import {
@@ -79,24 +87,30 @@ export function installPageEngine(): void {
   });
   dispatchBridgeEvent(BRIDGE_EVENTS.rulesRequested);
 
-  function findPageRule(url: string, method: string): PageEngineRule | undefined {
+  /** Conta as aplicações de cada regra (limite "só nas N primeiras"); zera ao recarregar a página. */
+  const hitCounter = new RuleHitCounter();
+
+  /** Alguma regra da aba olha o body da requisição para casar? (só então ele é lido) */
+  function isAnyRuleNeedingRequestBody(): boolean {
+    return rulesPayload?.rules.some(isRuleNeedingRequestBody) ?? false;
+  }
+
+  function findPageRule(url: string, method: string, bodyText?: string): PageEngineRule | undefined {
     if (!rulesPayload?.enabled || rulesPayload.rules.length === 0) return undefined;
-    return findMatchingRule(rulesPayload.rules, { url, method, tabId: rulesPayload.tabId, engine: 'page' });
+    return findMatchingRule(rulesPayload.rules, {
+      url, method, tabId: rulesPayload.tabId, engine: 'page', bodyText,
+      isWithinHitLimit: (rule) => hitCounter.isWithinHitLimit(rule),
+    });
   }
 
   /** Como findPageRule, mas uma regra malformada vira "sem regra" em vez de quebrar a página. */
-  function findPageRuleSafely(url: string, method: string): PageEngineRule | undefined {
+  function findPageRuleSafely(url: string, method: string, bodyText?: string): PageEngineRule | undefined {
     try {
-      return findPageRule(url, method);
+      return findPageRule(url, method, bodyText);
     } catch (error) {
       warnRuleFailure(undefined, url, error);
       return undefined;
     }
-  }
-
-  async function getPageRuleWhenReady(url: string, method: string): Promise<PageEngineRule | undefined> {
-    if (!rulesPayload) await rulesReady;
-    return findPageRule(url, method);
   }
 
   function reportRuleHit(rule: PageEngineRule, method: string, url: string, status: number): void {
@@ -131,14 +145,25 @@ export function installPageEngine(): void {
     /** null = manter o stream original (só status/headers mudaram). */
     body: ArrayBuffer | null;
     originalResponse?: Response;
+    /** URL que a página vê (a original, mesmo quando a regra redirecionou). */
+    responseUrl: string;
+  }
+
+  /** A requisição como a página fez (antes das alterações da regra). */
+  interface PageRequest {
+    url: string;
+    method: string;
+    headers: HeaderEntry[];
+    bodyText?: string;
+    signal?: AbortSignal;
   }
 
   /**
-   * Falha da requisição de verdade (rede, CORS, abort). Diferencia de um erro ao aplicar a
-   * regra: o de rede segue para a página; o da regra cai para a requisição original.
+   * Falha da requisição de verdade (rede, CORS, abort) ou simulada pelo modo falha. Diferencia
+   * de um erro ao aplicar a regra: o de rede segue para a página; o da regra cai para a original.
    */
   class RequestFailedError extends Error {
-    constructor(readonly originalError: unknown) {
+    constructor(readonly originalError: unknown, readonly isTimeout = false) {
       super('requisição falhou');
     }
   }
@@ -155,11 +180,34 @@ export function installPageEngine(): void {
     console.warn(`[WebHuttBr] Regra${rule ? ` "${rule.name}"` : ''} não aplicada em ${url}; seguindo com a requisição original:`, error);
   }
 
-  /** Executa a regra: no mock monta tudo; no modify altera a resposta real. */
+  /** "Nunca responde": só termina se a página cancelar (abort/timeout). */
+  function waitUntilAborted(signal: AbortSignal | undefined): Promise<never> {
+    return new Promise((_resolve, reject) => {
+      if (!signal) return;
+      if (signal.aborted) reject(new RequestFailedError(signal.reason, signal.reason === 'timeout'));
+      signal.addEventListener('abort', () => reject(new RequestFailedError(signal.reason, signal.reason === 'timeout')), { once: true });
+    });
+  }
+
+  /** Modo falha: espera o atraso e falha como a rede falharia. */
+  async function failRequestWithRule(rule: PageEngineRule, signal: AbortSignal | undefined): Promise<never> {
+    await waitForDelay(rule.delayMs);
+    const reason = rule.failureReason ?? 'failed';
+    if (reason === 'hang') return waitUntilAborted(signal);
+    // É o mesmo erro que o fetch nativo lança em qualquer falha de rede (offline, DNS, CORS…).
+    throw new RequestFailedError(new TypeError('Failed to fetch'), reason === 'timeout');
+  }
+
+  /**
+   * Executa a regra: no mock monta tudo; no modify altera a requisição (se pedir) e a resposta
+   * real; no fail derruba a requisição. `rule` já vem com as variáveis {{…}} trocadas.
+   */
   async function buildRuleResponse(
     rule: PageEngineRule,
-    performRequest: () => Promise<Response>,
+    request: PageRequest,
+    sendRequest: (changed: ChangedRequest | undefined) => Promise<Response>,
   ): Promise<RuleResponse> {
+    if (rule.mode === 'fail') return failRequestWithRule(rule, request.signal);
     await waitForDelay(rule.delayMs);
 
     if (rule.mode === 'mock') {
@@ -170,13 +218,17 @@ export function installPageEngine(): void {
         statusText: getStatusText(status),
         headers: mergeResponseHeaders([], rule, { bodyChanged: true, finalBody: body }),
         body: textEncoder.encode(body).buffer as ArrayBuffer,
+        responseUrl: request.url,
       };
     }
 
-    const response = await performRequestOrMarkFailure(performRequest);
+    const changed = hasRequestChanges(rule.request) ? applyRequestChanges(rule, rule.request, request) : undefined;
+    const response = await performRequestOrMarkFailure(() => sendRequest(changed));
     const status = rule.response.status ?? response.status;
     const statusText = rule.response.status ? getStatusText(status) : response.statusText;
     const originalHeaders = convertHeadersToEntries(response.headers);
+    // Redirecionada pela regra: a página continua vendo a URL que pediu.
+    const responseUrl = changed && changed.url !== request.url ? request.url : (response.url || request.url);
 
     if (!isTextBodyAction(rule.response.body)) {
       return {
@@ -184,6 +236,7 @@ export function installPageEngine(): void {
         headers: mergeResponseHeaders(originalHeaders, rule, { bodyChanged: false }),
         body: null,
         originalResponse: response,
+        responseUrl,
       };
     }
 
@@ -198,7 +251,18 @@ export function installPageEngine(): void {
       status, statusText,
       headers: mergeResponseHeaders(originalHeaders, rule, { bodyChanged: true }),
       body: textEncoder.encode(finalText).buffer as ArrayBuffer,
+      responseUrl,
     };
+  }
+
+  /** A regra precisa do body da requisição depois de escolhida? (variáveis ou ação sobre o body) */
+  function isRuleUsingRequestBody(rule: PageEngineRule): boolean {
+    return !!rule.templatesEnabled || (rule.mode === 'modify' && !!rule.request && rule.request.body.type !== 'none');
+  }
+
+  /** Regra com as variáveis {{…}} trocadas para esta requisição. */
+  function prepareRuleForRequest(rule: PageEngineRule, request: PageRequest, hitCount: number): PageEngineRule {
+    return renderRuleTemplates(rule, { ...request, hitCount });
   }
 
   // ───────────────────────────── fetch ─────────────────────────────
@@ -231,14 +295,73 @@ export function installPageEngine(): void {
     };
   }
 
+  /** Texto do body de um BodyInit (formulários e streams ficam de fora). */
+  async function readBodyInitText(body: BodyInit | Document | null | undefined): Promise<string | undefined> {
+    if (body === null || body === undefined) return undefined;
+    if (typeof body === 'string') return body;
+    if (body instanceof URLSearchParams) return body.toString();
+    if (body instanceof Blob) return body.text();
+    if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) return textDecoder.decode(body as ArrayBuffer);
+    if (body instanceof Document) return new XMLSerializer().serializeToString(body);
+    return undefined;
+  }
+
+  /** Body da requisição do fetch em texto, sem consumir o original (Request é clonado). */
+  async function readFetchBodyText(input: RequestInfo | URL, init: RequestInit | undefined, method: string): Promise<string | undefined> {
+    try {
+      if (init?.body !== undefined && init.body !== null) return await readBodyInitText(init.body);
+      if (input instanceof Request && method !== 'GET' && method !== 'HEAD') return await input.clone().text();
+    } catch {
+      // Body ilegível (stream já lido): as condições de body não casam.
+    }
+    return undefined;
+  }
+
+  /** fetch com as alterações de requisição da regra (URL, headers, body). */
+  async function fetchWithRequestChanges(input: RequestInfo | URL, init: RequestInit | undefined, changed: ChangedRequest | undefined): Promise<Response> {
+    if (!changed) return originalFetch(input, init);
+    const original = new Request(input, init);
+    const hasBody = original.method !== 'GET' && original.method !== 'HEAD';
+    const body = !hasBody ? undefined : (changed.bodyText ?? await original.arrayBuffer());
+    return originalFetch(changed.url, {
+      method: original.method,
+      headers: changed.headers.map((h) => [h.name, h.value] as [string, string]),
+      body,
+      credentials: original.credentials,
+      cache: original.cache,
+      redirect: original.redirect,
+      referrer: original.referrer,
+      referrerPolicy: original.referrerPolicy,
+      keepalive: original.keepalive,
+      signal: original.signal,
+      ...(original.mode !== 'navigate' ? { mode: original.mode } : {}),
+      // O hash de integridade é do body original: com o body trocado, a checagem falharia.
+      ...(changed.bodyText === undefined ? { integrity: original.integrity } : {}),
+    });
+  }
+
   async function fetchWithRules(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
     const { url, method } = getFetchRequestInfo(input, init);
     let rule: PageEngineRule | undefined;
+    let request: PageRequest = { url, method, headers: [] };
+    let hitCount = 0;
     try {
-      rule = await getPageRuleWhenReady(url, method);
+      if (!rulesPayload) await rulesReady;
+      const bodyText = isAnyRuleNeedingRequestBody() ? await readFetchBodyText(input, init, method) : undefined;
+      rule = findPageRule(url, method, bodyText);
+      if (rule) {
+        hitCount = hitCounter.registerHit(rule);
+        request = {
+          url, method, bodyText,
+          headers: convertHeadersToEntries(init?.headers ?? (input instanceof Request ? input.headers : undefined)),
+          signal: init?.signal ?? (input instanceof Request ? input.signal : undefined),
+        };
+        if (request.bodyText === undefined && isRuleUsingRequestBody(rule)) request.bodyText = await readFetchBodyText(input, init, method);
+      }
     } catch (error) {
       // Regra malformada (ex.: importada sem `match.methods`) não pode quebrar o fetch do site.
       warnRuleFailure(undefined, url, error);
+      rule = undefined;
     }
     const captureInfo = isCaptureActive() ? buildFetchCaptureInfo(input, init, url, method) : undefined;
 
@@ -256,8 +379,10 @@ export function installPageEngine(): void {
 
     let result: RuleResponse;
     let response: Response;
+    let preparedRule = rule;
     try {
-      result = await buildRuleResponse(rule, () => originalFetch(input, init));
+      preparedRule = prepareRuleForRequest(rule, request, hitCount);
+      result = await buildRuleResponse(preparedRule, request, (changed) => fetchWithRequestChanges(input, init, changed));
       const body = NULL_BODY_STATUSES.has(result.status) ? null : (result.body ?? result.originalResponse?.body ?? null);
       // Status fora de 200–599 ou header inválido na regra fazem o construtor lançar.
       response = new Response(body, {
@@ -266,12 +391,18 @@ export function installPageEngine(): void {
         headers: result.headers.map((h) => [h.name, h.value] as [string, string]),
       });
     } catch (error) {
-      if (error instanceof RequestFailedError) throw error.originalError;
+      if (error instanceof RequestFailedError) {
+        if (rule.mode === 'fail') {
+          reportRuleHit(rule, method, url, 0);
+          if (captureInfo) void captureFailedExchange(captureInfo, error.originalError, rule);
+        }
+        throw error.originalError;
+      }
       warnRuleFailure(rule, url, error);
       return originalFetch(input, init);
     }
     // Response criado na mão nasce com url vazia; frameworks usam response.url.
-    Object.defineProperty(response, 'url', { value: result.originalResponse?.url || url });
+    Object.defineProperty(response, 'url', { value: result.responseUrl });
     if (result.originalResponse) {
       Object.defineProperty(response, 'redirected', { value: result.originalResponse.redirected });
     }
@@ -382,28 +513,44 @@ export function installPageEngine(): void {
   }
 
   /** Faz a requisição do XHR via fetch, aplica a regra e simula o ciclo de eventos do XHR. */
+  /** Body do XHR em texto, quando é texto (Blob e FormData ficam de fora: o send é síncrono). */
+  function getXhrBodyText(body: Document | XMLHttpRequestBodyInit | null | undefined): string | undefined {
+    if (typeof body === 'string') return body;
+    if (body instanceof URLSearchParams) return body.toString();
+    if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) return textDecoder.decode(body as ArrayBuffer);
+    if (body instanceof Document) return new XMLSerializer().serializeToString(body);
+    return undefined;
+  }
+
   async function fulfillXhrWithRule(
     xhr: XMLHttpRequest,
     state: XhrRequestState,
     rule: PageEngineRule,
     body: Document | XMLHttpRequestBodyInit | null | undefined,
+    hitCount: number,
   ): Promise<void> {
     state.intercepted = true;
     state.abortController = new AbortController();
     const captureInfo = isCaptureActive() ? buildXhrCaptureInfo(state, body) : undefined;
     const timeoutId = xhr.timeout > 0 ? setTimeout(() => state.abortController?.abort('timeout'), xhr.timeout) : undefined;
+    const request: PageRequest = {
+      url: state.url, method: state.method, headers: [...state.headers],
+      bodyText: getXhrBodyText(body), signal: state.abortController.signal,
+    };
 
     let result: RuleResponse;
     try {
-      result = await buildRuleResponse(rule, () =>
-        originalFetch(state.url, {
+      const preparedRule = prepareRuleForRequest(rule, request, hitCount);
+      result = await buildRuleResponse(preparedRule, request, (changed) => {
+        const hasBody = state.method !== 'GET' && state.method !== 'HEAD';
+        return originalFetch(changed?.url ?? state.url, {
           method: state.method,
-          headers: state.headers.map((h) => [h.name, h.value] as [string, string]),
-          body: state.method === 'GET' || state.method === 'HEAD' ? undefined : convertXhrBodyForFetch(body),
+          headers: (changed?.headers ?? state.headers).map((h) => [h.name, h.value] as [string, string]),
+          body: !hasBody ? undefined : (changed?.bodyText ?? convertXhrBodyForFetch(body)),
           credentials: xhr.withCredentials ? 'include' : 'same-origin',
           signal: state.abortController!.signal,
-        }),
-      );
+        });
+      });
       if (result.body === null && result.originalResponse) {
         result.body = await result.originalResponse.arrayBuffer();
       }
@@ -418,7 +565,15 @@ export function installPageEngine(): void {
         sendOriginalXhr(xhr, state, body);
         return;
       }
-      finishXhrWithError(xhr, state.abortController.signal.reason === 'timeout' ? 'timeout' : 'error');
+      const isTimeout = error.isTimeout || state.abortController.signal.reason === 'timeout';
+      if (rule.mode === 'fail') {
+        reportRuleHit(rule, state.method, state.url, 0);
+        if (captureInfo) void captureFailedExchange(captureInfo, error.originalError, rule);
+        // "timeout" simulado sem xhr.timeout: o XHR só conhece timeout quando ele foi configurado.
+        finishXhrWithError(xhr, isTimeout && xhr.timeout > 0 ? 'timeout' : 'error');
+        return;
+      }
+      finishXhrWithError(xhr, isTimeout ? 'timeout' : 'error');
       return;
     }
     clearTimeout(timeoutId);
@@ -428,7 +583,7 @@ export function installPageEngine(): void {
     const headerMap = new Map(result.headers.map((h) => [h.name.toLowerCase(), h.value]));
     const contentType = headerMap.get('content-type') ?? '';
     const responseValue = buildXhrResponseValue(xhr, bytes, contentType);
-    const responseUrl = result.originalResponse?.url || state.url;
+    const responseUrl = result.responseUrl;
 
     defineXhrProperty(xhr, 'status', result.status);
     defineXhrProperty(xhr, 'statusText', result.statusText);
@@ -476,10 +631,16 @@ export function installPageEngine(): void {
     // XHR síncrono não dá para simular sem travar a página: segue sem interceptação.
     if (!state || !state.async) return originalXhrSend.call(this, body);
 
-    if (rulesPayload) {
-      const rule = findPageRuleSafely(state.url, state.method);
-      if (rule) void fulfillXhrWithRule(this, state, rule, body);
+    /** Decide a regra (já com as regras carregadas) e envia. */
+    const sendWithRules = () => {
+      const bodyText = isAnyRuleNeedingRequestBody() ? getXhrBodyText(body) : undefined;
+      const rule = findPageRuleSafely(state.url, state.method, bodyText);
+      if (rule) void fulfillXhrWithRule(this, state, rule, body, hitCounter.registerHit(rule));
       else sendOriginalXhr(this, state, body);
+    };
+
+    if (rulesPayload) {
+      sendWithRules();
       return;
     }
 
@@ -488,9 +649,7 @@ export function installPageEngine(): void {
     void rulesReady.then(() => {
       state.isSendPending = false;
       if (state.aborted) return;
-      const rule = findPageRuleSafely(state.url, state.method);
-      if (rule) void fulfillXhrWithRule(this, state, rule, body);
-      else sendOriginalXhr(this, state, body);
+      sendWithRules();
     });
   };
 

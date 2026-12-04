@@ -1,8 +1,14 @@
 import { createElement } from '../shared/dom';
 import { createIcon } from '../shared/icons';
-import { t } from '../shared/i18n';
-import type { BodyAction, HeaderEntry, JsonPatchOperation, Rule, RuleEngine, RuleGroup, RuleMode } from '../shared/types';
+import { t, type TranslationKey } from '../shared/i18n';
+import { NETWORK_FAILURE_REASONS } from '../shared/rule-validation';
+import { TEMPLATE_VARIABLES } from '../shared/template';
+import type { NetworkFailureReason, Rule, RuleEngine, RuleGroup, RuleMode } from '../shared/types';
+import { renderBodyActionEditor } from './body-action-editor';
+import { limitKvScrollAreas, restoreKvScrollPositions, saveKvScrollPositions } from './kv-scroll';
+import { renderHeadersEditor } from './list-editors';
 import { renderRequestCard } from './request-card';
+import { renderRequestChangesCard } from './request-changes-editor';
 
 export interface OpenTabOption {
   id: number;
@@ -44,148 +50,96 @@ function renderField(label: string, input: HTMLElement, help?: string): HTMLElem
   return createElement('label', { class: 'field' }, label, input, help && createElement('span', { class: 'help' }, help));
 }
 
-/** Editor da lista de headers (nome/valor) — muda a lista no lugar. */
-function renderHeadersEditor(headers: HeaderEntry[], onStructureChanged: () => void, onValueChanged: () => void): HTMLElement {
-  const rows = headers.map((header, index) =>
-    createElement('div', { class: 'list-row', style: 'grid-template-columns: 1fr 2fr auto' },
-      createElement('input', {
-        type: 'text', value: header.name, placeholder: t('editor.headerNamePlaceholder'),
-        oninput: (e: Event) => { header.name = (e.target as HTMLInputElement).value; onValueChanged(); },
-      }),
-      createElement('input', {
-        type: 'text', value: header.value, placeholder: t('editor.headerValuePlaceholder'),
-        oninput: (e: Event) => { header.value = (e.target as HTMLInputElement).value; onValueChanged(); },
-      }),
-      createElement('button', {
-        class: 'btn btn-icon btn-danger', title: t('editor.removeHeader'),
-        onclick: () => { headers.splice(index, 1); onStructureChanged(); },
-      }, createIcon('x')),
-    ),
-  );
-  return createElement('div', {},
-    ...rows,
-    createElement('button', {
-      class: 'btn', onclick: () => { headers.push({ name: '', value: '' }); onStructureChanged(); },
-    }, createIcon('plus', { tone: 'outgoing' }), ` ${t('editor.addHeader')}`),
+const FAILURE_REASON_LABEL_KEYS: Record<NetworkFailureReason, TranslationKey> = {
+  failed: 'editor.failureFailed',
+  offline: 'editor.failureOffline',
+  timeout: 'editor.failureTimeout',
+  refused: 'editor.failureRefused',
+  blocked: 'editor.failureBlocked',
+  hang: 'editor.failureHang',
+};
+
+function renderDelayField(draft: Rule, onValueChanged: () => void): HTMLElement {
+  return createElement('div', { style: 'width: 130px' },
+    renderField(t('editor.delay'), createElement('input', {
+      type: 'number', min: 0, max: 120000, value: draft.delayMs,
+      oninput: (e: Event) => { draft.delayMs = Number((e.target as HTMLInputElement).value) || 0; onValueChanged(); },
+    })),
   );
 }
 
-function renderJsonPatchEditor(
-  operations: JsonPatchOperation[],
-  onStructureChanged: () => void,
-  onValueChanged: () => void,
-): HTMLElement {
-  const rows = operations.map((operation, index) =>
-    createElement('div', { class: 'list-row', style: 'grid-template-columns: 120px 1fr 1.4fr auto' },
-      createElement('select', {
+/** Modo falha: como a requisição falha e quanto demora para falhar. */
+function renderFailureEditor(draft: Rule, commitDraftChange: () => void, onValueChanged: () => void): HTMLElement {
+  const reason = draft.failureReason ?? 'failed';
+  const select = createElement('select', {
+    onchange: (e: Event) => { draft.failureReason = (e.target as HTMLSelectElement).value as NetworkFailureReason; commitDraftChange(); },
+  }, ...NETWORK_FAILURE_REASONS.map((value) =>
+    createElement('option', { value, selected: value === reason }, t(FAILURE_REASON_LABEL_KEYS[value]))));
+  return createElement('div', { class: 'stack' },
+    createElement('div', { class: 'row', style: 'align-items: start; gap: 16px' },
+      createElement('div', { class: 'grow' }, renderField(t('editor.failureReason'), select,
+        draft.engine === 'page' ? t('editor.failurePageEngineHelp') : t('editor.failureCdpHelp'))),
+      renderDelayField(draft, onValueChanged),
+    ),
+  );
+}
+
+/** Variáveis {{…}}: liga/desliga e mostra as disponíveis. */
+function renderTemplatesToggle(draft: Rule, commitDraftChange: () => void): HTMLElement {
+  return createElement('div', { class: 'stack' },
+    createElement('label', { class: 'check' },
+      createElement('input', {
+        type: 'checkbox', checked: !!draft.templatesEnabled,
         onchange: (e: Event) => {
-          operation.op = (e.target as HTMLSelectElement).value as JsonPatchOperation['op'];
-          onStructureChanged();
+          if ((e.target as HTMLInputElement).checked) draft.templatesEnabled = true;
+          else delete draft.templatesEnabled;
+          commitDraftChange();
         },
-      },
-        createElement('option', { value: 'set', selected: operation.op === 'set' }, t('editor.opSet')),
-        createElement('option', { value: 'remove', selected: operation.op === 'remove' }, t('editor.opRemove')),
-      ),
-      createElement('input', {
-        type: 'text', class: 'mono', value: operation.path, placeholder: t('editor.jsonPathPlaceholder'),
-        oninput: (e: Event) => { operation.path = (e.target as HTMLInputElement).value; onValueChanged(); },
       }),
-      operation.op === 'set'
-        ? createElement('input', {
-            type: 'text', class: 'mono', value: operation.value ?? '', placeholder: t('editor.jsonValuePlaceholder'),
-            oninput: (e: Event) => { operation.value = (e.target as HTMLInputElement).value; onValueChanged(); },
-          })
-        : createElement('span'),
-      createElement('button', {
-        class: 'btn btn-icon btn-danger', title: t('editor.removeOperation'),
-        onclick: () => { operations.splice(index, 1); onStructureChanged(); },
-      }, createIcon('x')),
+      t('editor.templatesEnabled'),
     ),
-  );
-  return createElement('div', {},
-    ...rows,
-    createElement('button', {
-      class: 'btn', onclick: () => { operations.push({ op: 'set', path: '', value: '' }); onStructureChanged(); },
-    }, createIcon('plus', { tone: 'outgoing' }), ` ${t('editor.addOperation')}`),
-    createElement('div', { class: 'help', style: 'margin-top: 6px' },
-      t('editor.jsonPatchHelp')),
+    draft.templatesEnabled
+      ? createElement('div', { class: 'help' },
+          t('editor.templatesHelp'), ' ',
+          ...TEMPLATE_VARIABLES.flatMap((variable, index) => [index > 0 ? ' · ' : '', createElement('code', {}, variable)]))
+      : null,
   );
 }
 
-function createDefaultBodyAction(type: BodyAction['type'], previous: BodyAction): BodyAction {
-  switch (type) {
-    case 'none':
-      return { type: 'none' };
-    case 'replace':
-      return { type: 'replace', content: previous.type === 'replace' ? previous.content : '' };
-    case 'jsonPatch':
-      return { type: 'jsonPatch', operations: [{ op: 'set', path: '', value: '' }] };
-    case 'regex':
-      return { type: 'regex', pattern: '', flags: 'g', replacement: '' };
-  }
-}
-
-function renderBodyEditor(draft: Rule, commitDraftChange: () => void, onValueChanged: () => void): HTMLElement {
-  const body = draft.response.body;
-  const typeOptions: Array<{ value: BodyAction['type']; label: string }> = [
-    { value: 'none', label: draft.mode === 'mock' ? t('editor.bodyEmpty') : t('editor.bodyKeep') },
-    { value: 'replace', label: t('editor.bodyReplace') },
-    { value: 'jsonPatch', label: t('editor.bodyJsonPatch') },
-    { value: 'regex', label: 'Regex' },
-  ];
-  const selector = renderSegmented(typeOptions, body.type, (type) => {
-    draft.response.body = createDefaultBodyAction(type, body);
-    commitDraftChange();
-  });
-
-  let content: HTMLElement | null = null;
-  if (body.type === 'replace') {
-    const textarea = createElement('textarea', {
-      rows: 14, spellcheck: 'false',
-      placeholder: t('editor.bodyReplacePlaceholder'),
-      oninput: (e: Event) => { body.content = (e.target as HTMLTextAreaElement).value; onValueChanged(); },
-    });
-    textarea.value = body.content;
-    const jsonStatus = createElement('span', { class: 'small' });
-    const formatJson = () => {
-      try {
-        body.content = JSON.stringify(JSON.parse(body.content), null, 2);
-        textarea.value = body.content;
-        jsonStatus.textContent = t('editor.jsonValid');
-        jsonStatus.className = 'small status-ok';
-        onValueChanged();
-      } catch (error) {
-        jsonStatus.textContent = t('editor.jsonInvalid', { error: (error as Error).message });
-        jsonStatus.className = 'small status-error';
-      }
-    };
-    content = createElement('div', { class: 'stack' },
-      textarea,
-      createElement('div', { class: 'row' },
-        createElement('button', { class: 'btn', onclick: formatJson }, 'Formatar / validar JSON'),
-        jsonStatus,
+/** Modify e mock: status, atraso, headers e body da resposta. */
+function renderResponseEditor(draft: Rule, commitDraftChange: () => void, onValueChanged: () => void): HTMLElement {
+  return createElement('div', { class: 'stack' },
+    createElement('div', { class: 'row', style: 'align-items: start; gap: 16px' },
+      createElement('div', { style: 'width: 130px' },
+        renderField('Status', createElement('input', {
+          type: 'number', min: 100, max: 599, value: draft.response.status ?? '',
+          placeholder: draft.mode === 'mock' ? '200' : t('editor.statusOriginal'),
+          oninput: (e: Event) => {
+            const value = (e.target as HTMLInputElement).value;
+            draft.response.status = value === '' ? undefined : Number(value);
+            onValueChanged();
+          },
+        })),
       ),
-    );
-  } else if (body.type === 'jsonPatch') {
-    content = renderJsonPatchEditor(body.operations, commitDraftChange, onValueChanged);
-  } else if (body.type === 'regex') {
-    content = createElement('div', { class: 'grid-3' },
-      renderField(t('editor.regexPattern'), createElement('input', {
-        type: 'text', class: 'mono', value: body.pattern, placeholder: '"status":\\s*"\\w+"',
-        oninput: (e: Event) => { body.pattern = (e.target as HTMLInputElement).value; onValueChanged(); },
-      })),
-      renderField('Flags', createElement('input', {
-        type: 'text', class: 'mono', value: body.flags, placeholder: 'g, gi, gm…',
-        oninput: (e: Event) => { body.flags = (e.target as HTMLInputElement).value; onValueChanged(); },
-      })),
-      renderField(t('editor.regexReplacement'), createElement('input', {
-        type: 'text', class: 'mono', value: body.replacement, placeholder: t('editor.regexReplacementPlaceholder'),
-        oninput: (e: Event) => { body.replacement = (e.target as HTMLInputElement).value; onValueChanged(); },
-      })),
-    );
-  }
-
-  return createElement('div', { class: 'stack' }, createElement('div', {}, selector), content);
+      renderDelayField(draft, onValueChanged),
+    ),
+    createElement('div', { class: 'stack' },
+      createElement('span', { class: 'muted small' }, t('editor.headersTitle')),
+      renderHeadersEditor(draft.response.headers, 'response-headers', { onStructureChanged: commitDraftChange, onValueChanged }),
+    ),
+    createElement('div', { class: 'stack' },
+      createElement('span', { class: 'muted small' }, 'Body'),
+      renderBodyActionEditor({
+        action: draft.response.body,
+        noneLabel: draft.mode === 'mock' ? t('editor.bodyEmpty') : t('editor.bodyKeep'),
+        setAction: (action) => { draft.response.body = action; },
+        scrollKey: 'response-json-patch',
+        onStructureChanged: commitDraftChange,
+        onValueChanged,
+      }),
+    ),
+    renderTemplatesToggle(draft, commitDraftChange),
+  );
 }
 
 function renderScopeEditor(draft: Rule, openTabs: OpenTabOption[], commitDraftChange: () => void): HTMLElement {
@@ -257,7 +211,9 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
   /** Só redesenha (troca de aba, resultado do envio): não marca a regra como alterada. */
   const redrawEditor = () => {
     const scrollTop = container.scrollTop;
+    const listScrollPositions = saveKvScrollPositions(container);
     renderRuleEditor(container, options);
+    restoreKvScrollPositions(container, listScrollPositions);
     container.scrollTop = scrollTop;
   };
   const commitDraftChange = () => {
@@ -272,6 +228,7 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
   const modeHelp: Record<RuleMode, string> = {
     modify: t('editor.modeModifyHelp'),
     mock: t('editor.modeMockHelp'),
+    fail: t('editor.modeFailHelp'),
   };
 
   const header = createElement('div', { class: 'row' },
@@ -309,41 +266,25 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
 
   const response = createElement('div', { class: 'card stack' },
     createElement('h3', {}, t('editor.responseTitle')),
-    createElement('div', { class: 'row', style: 'align-items: start; gap: 16px' },
-      renderField(t('editor.mode'),
-        renderSegmented<RuleMode>(
-          [{ value: 'modify', label: t('editor.modeModify') }, { value: 'mock', label: t('editor.modeMock') }],
-          draft.mode,
-          (mode) => { draft.mode = mode; commitDraftChange(); },
-        ),
-        modeHelp[draft.mode],
+    renderField(t('editor.mode'),
+      renderSegmented<RuleMode>(
+        [
+          { value: 'modify', label: t('editor.modeModify') },
+          { value: 'mock', label: t('editor.modeMock') },
+          { value: 'fail', label: t('editor.modeFail') },
+        ],
+        draft.mode,
+        (mode) => {
+          draft.mode = mode;
+          if (mode === 'fail') draft.failureReason ??= 'failed';
+          commitDraftChange();
+        },
       ),
-      createElement('div', { style: 'width: 130px' },
-        renderField('Status', createElement('input', {
-          type: 'number', min: 100, max: 599, value: draft.response.status ?? '',
-          placeholder: draft.mode === 'mock' ? '200' : t('editor.statusOriginal'),
-          oninput: (e: Event) => {
-            const value = (e.target as HTMLInputElement).value;
-            draft.response.status = value === '' ? undefined : Number(value);
-            onDraftChanged();
-          },
-        })),
-      ),
-      createElement('div', { style: 'width: 130px' },
-        renderField(t('editor.delay'), createElement('input', {
-          type: 'number', min: 0, max: 120000, value: draft.delayMs,
-          oninput: (e: Event) => { draft.delayMs = Number((e.target as HTMLInputElement).value) || 0; onDraftChanged(); },
-        })),
-      ),
+      modeHelp[draft.mode],
     ),
-    createElement('div', { class: 'stack' },
-      createElement('span', { class: 'muted small' }, t('editor.headersTitle')),
-      renderHeadersEditor(draft.response.headers, commitDraftChange, onDraftChanged),
-    ),
-    createElement('div', { class: 'stack' },
-      createElement('span', { class: 'muted small' }, 'Body'),
-      renderBodyEditor(draft, commitDraftChange, onDraftChanged),
-    ),
+    draft.mode === 'fail'
+      ? renderFailureEditor(draft, commitDraftChange, onDraftChanged)
+      : renderResponseEditor(draft, commitDraftChange, onDraftChanged),
   );
 
   const actions = createElement('div', { class: 'sticky-actions' },
@@ -356,10 +297,20 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
   container.replaceChildren(
     createElement('div', { class: 'editor' },
       header,
-      renderRequestCard(draft, { redrawEditor, commitDraftChange, onValueChanged: onDraftChanged }),
+      // Em área larga vira duas colunas: a resposta real (Enviar) fica ao lado do mock/patch.
+      createElement('div', { class: 'editor-split' },
+        createElement('div', { class: 'editor-column' },
+          renderRequestCard(draft, { redrawEditor, commitDraftChange, onValueChanged: onDraftChanged }),
+        ),
+        createElement('div', { class: 'editor-column' },
+          draft.mode === 'modify' ? renderRequestChangesCard(draft, { commitDraftChange, onValueChanged: onDraftChanged }) : null,
+          response,
+        ),
+      ),
       general,
-      response,
       actions,
     ),
   );
+  // Listas longas (headers, operações) mostram 6 linhas e rolam o resto: mede antes da pintura.
+  limitKvScrollAreas(container);
 }

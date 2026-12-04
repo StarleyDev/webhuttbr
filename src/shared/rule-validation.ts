@@ -1,5 +1,47 @@
 import { t } from './i18n';
-import type { BodyAction, CurlRequest, HeaderEntry, JsonPatchOperation, Rule } from './types';
+import type {
+  BodyAction, CurlRequest, HeaderEntry, JsonPatchOperation, NameValueOperation, NetworkFailureReason, RequestChanges, Rule,
+} from './types';
+
+export const NETWORK_FAILURE_REASONS: NetworkFailureReason[] = ['failed', 'offline', 'timeout', 'refused', 'blocked', 'hang'];
+
+/** Limite do "só nas N primeiras chamadas". */
+export const HIT_LIMIT_MAX = 10_000;
+
+const HEADER_NAME_PATTERN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+const GRAPHQL_NAME_PATTERN = /^[_A-Za-z][_0-9A-Za-z]*$/;
+
+function getBodyActionErrors(body: BodyAction): string[] {
+  const errors: string[] = [];
+  if (body.type === 'regex') {
+    try {
+      new RegExp(body.pattern, body.flags);
+    } catch (error) {
+      errors.push(t('validation.bodyRegexInvalid', { error: (error as Error).message }));
+    }
+  }
+  if (body.type === 'jsonPatch' && body.operations.length === 0) errors.push(t('validation.jsonPatchRequired'));
+  return errors;
+}
+
+function getRequestChangesErrors(rule: Rule, changes: RequestChanges): string[] {
+  const errors: string[] = [];
+  const target = changes.redirectUrl.trim();
+  // Com regex o destino é só o trecho trocado; com variáveis {{…}} a URL só existe na hora.
+  if (target && rule.match.matchType !== 'regex' && !(rule.templatesEnabled && target.includes('{{'))) {
+    let isValid = false;
+    try {
+      isValid = /^https?:$/.test(new URL(target).protocol);
+    } catch {
+      isValid = false;
+    }
+    if (!isValid) errors.push(t('validation.redirectUrlInvalid'));
+  }
+  if (changes.headers.some((op) => op.name.trim() && !HEADER_NAME_PATTERN.test(op.name.trim()))) {
+    errors.push(t('validation.requestHeaderNameInvalid'));
+  }
+  return [...errors, ...getBodyActionErrors(changes.body)];
+}
 
 /** Lista os problemas que impedem salvar a regra (vazia = válida). */
 export function getRuleValidationErrors(rule: Rule): string[] {
@@ -21,23 +63,21 @@ export function getRuleValidationErrors(rule: Rule): string[] {
   }
   if (rule.delayMs < 0 || rule.delayMs > 120_000) errors.push(t('validation.delayRange'));
 
-  if (rule.response.headers.some((h) => h.name.trim() && !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(h.name.trim()))) {
+  if (rule.response.headers.some((h) => h.name.trim() && !HEADER_NAME_PATTERN.test(h.name.trim()))) {
     errors.push(t('validation.headerNameInvalid'));
   }
+  errors.push(...getBodyActionErrors(rule.response.body));
 
-  const body = rule.response.body;
-  if (body.type === 'regex') {
-    try {
-      new RegExp(body.pattern, body.flags);
-    } catch (error) {
-      errors.push(t('validation.bodyRegexInvalid', { error: (error as Error).message }));
-    }
+  const operation = rule.match.graphqlOperation?.trim();
+  if (operation && !GRAPHQL_NAME_PATTERN.test(operation)) errors.push(t('validation.graphqlOperationInvalid'));
+  const hitLimit = rule.match.hitLimit;
+  if (hitLimit !== undefined && (!Number.isInteger(hitLimit) || hitLimit < 1 || hitLimit > HIT_LIMIT_MAX)) {
+    errors.push(t('validation.hitLimitRange', { max: HIT_LIMIT_MAX }));
   }
-  if (body.type === 'jsonPatch') {
-    if (body.operations.length === 0) {
-      errors.push(t('validation.jsonPatchRequired'));
-    }
+  if (rule.mode === 'fail' && !NETWORK_FAILURE_REASONS.includes(rule.failureReason ?? 'failed')) {
+    errors.push(t('validation.failureReasonInvalid'));
   }
+  if (rule.mode === 'modify' && rule.request) errors.push(...getRequestChangesErrors(rule, rule.request));
   if (rule.scope.type === 'tab' && rule.scope.tabId < 0 && rule.enabled) {
     errors.push(t('validation.tabClosed'));
   }
@@ -86,6 +126,27 @@ function convertToBodyAction(value: unknown): BodyAction | undefined {
   }
 }
 
+function convertToNameValueOperations(value: unknown): NameValueOperation[] | undefined {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) return undefined;
+  const operations = value.filter((op): op is NameValueOperation =>
+    isRecord(op) && (op.op === 'set' || op.op === 'remove') && isString(op.name) && (op.value === undefined || isString(op.value)));
+  return operations.length === value.length
+    ? operations.map((op) => ({ op: op.op, name: op.name, value: op.value ?? '' }))
+    : undefined;
+}
+
+/** undefined = ausente; null = malformado (a regra é recusada). */
+function convertToRequestChanges(value: unknown): RequestChanges | undefined | null {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) return null;
+  const headers = convertToNameValueOperations(value.headers);
+  const queryParams = convertToNameValueOperations(value.queryParams);
+  const body = convertToBodyAction(value.body);
+  if (!headers || !queryParams || !body || (value.redirectUrl !== undefined && !isString(value.redirectUrl))) return null;
+  return { redirectUrl: isString(value.redirectUrl) ? value.redirectUrl : '', headers, queryParams, body };
+}
+
 function convertToCurlRequest(value: unknown): CurlRequest | undefined {
   if (!isRecord(value) || !isString(value.url) || !isString(value.method)) return undefined;
   const headers = convertToHeaderEntries(value.headers);
@@ -114,9 +175,16 @@ export function convertImportedDataToRule(data: unknown): Rule | undefined {
 
   const engine = data.engine ?? 'page';
   const mode = data.mode ?? 'modify';
-  if ((engine !== 'page' && engine !== 'cdp') || (mode !== 'modify' && mode !== 'mock')) return undefined;
+  if ((engine !== 'page' && engine !== 'cdp') || (mode !== 'modify' && mode !== 'mock' && mode !== 'fail')) return undefined;
   const delayMs = data.delayMs ?? 0;
   if (typeof delayMs !== 'number') return undefined;
+  if ((match.graphqlOperation !== undefined && !isString(match.graphqlOperation))
+    || (match.bodyContains !== undefined && !isString(match.bodyContains))
+    || (match.hitLimit !== undefined && typeof match.hitLimit !== 'number')) return undefined;
+  const failureReason = data.failureReason;
+  if (failureReason !== undefined && !NETWORK_FAILURE_REASONS.includes(failureReason as NetworkFailureReason)) return undefined;
+  const request = convertToRequestChanges(data.request);
+  if (request === null) return undefined;
 
   const scope = isRecord(data.scope) && data.scope.type === 'tab'
     ? { type: 'tab' as const, tabId: -1, ...(isString(data.scope.tabTitle) ? { tabTitle: data.scope.tabTitle } : {}) }
@@ -130,8 +198,18 @@ export function convertImportedDataToRule(data: unknown): Rule | undefined {
     ...(isString(data.groupId) ? { groupId: data.groupId } : {}),
     scope,
     engine,
-    match: { url: match.url, matchType, methods: methods.map((m) => m.toUpperCase()) },
+    match: {
+      url: match.url,
+      matchType,
+      methods: methods.map((m) => m.toUpperCase()),
+      ...(isString(match.graphqlOperation) && match.graphqlOperation.trim() ? { graphqlOperation: match.graphqlOperation.trim() } : {}),
+      ...(isString(match.bodyContains) && match.bodyContains ? { bodyContains: match.bodyContains } : {}),
+      ...(typeof match.hitLimit === 'number' ? { hitLimit: match.hitLimit } : {}),
+    },
     mode,
+    ...(mode === 'fail' ? { failureReason: (failureReason as NetworkFailureReason | undefined) ?? 'failed' } : {}),
+    ...(request ? { request } : {}),
+    ...(data.templatesEnabled === true ? { templatesEnabled: true } : {}),
     response: { ...(response.status !== undefined ? { status: response.status } : {}), headers, body },
     delayMs,
     ...(convertToCurlRequest(data.curl) ? { curl: convertToCurlRequest(data.curl) } : {}),

@@ -104,6 +104,9 @@
 :root[data-palette='light'] .badge-orphan { background: #ffedd5; color: #9a3412; }
 :root[data-palette='light'] .badge-cdp { background: #fef3c7; color: #92400e; }
 :root[data-palette='light'] .badge-mock { background: #d1fae5; color: #065f46; }
+:root[data-palette='light'] .badge-fail { background: #fee2e2; color: #991b1b; }
+:root[data-palette='light'] .badge-request { background: #e0f2fe; color: #075985; }
+:root[data-palette='light'] .badge-graphql { background: #fce7f3; color: #9d174d; }
 
 * { box-sizing: border-box; }
 
@@ -180,12 +183,16 @@ label.check { display: inline-flex; gap: 6px; align-items: center; cursor: point
 .badge {
   display: inline-block; font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 10px;
   background: var(--badge-bg); color: var(--text-muted); text-transform: uppercase; letter-spacing: .03em;
+  white-space: nowrap;
 }
 .badge-global { background: #1e3a5f; color: #93c5fd; }
 .badge-tab { background: #3b2a5f; color: #c4b5fd; }
 .badge-orphan { background: #4a2a1a; color: #fdba74; }
 .badge-cdp { background: #4a3a10; color: #fcd34d; }
 .badge-mock { background: #134e3a; color: #6ee7b7; }
+.badge-fail { background: #4c1d1d; color: #fca5a5; }
+.badge-request { background: #1e3a4a; color: #7dd3fc; }
+.badge-graphql { background: #4a1d3f; color: #f9a8d4; text-transform: none; }
 
 .card {
   background: var(--bg-elevated);
@@ -279,3 +286,23 @@ svg.icon[data-tone], [data-tone] > svg.icon { color: var(--tone); }
 .made-by:hover { color: var(--text); }
 .made-by img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; flex-shrink: 0; }
 .made-by-version { color: var(--text-muted); font-size: 10px; font-weight: 500; letter-spacing: .02em; }
+
+/* ───────────── Listas chave/valor: até 6 linhas, o resto rola (src/panel/kv-scroll.ts) ───────────── */
+.kv-scroll { overflow-y: auto; overscroll-behavior: contain; }
+.kv-scroll.is-scrolling {
+  border: 1px solid var(--border); border-radius: 6px; padding: 6px 6px 0; margin-bottom: 6px;
+  background: var(--bg-sunken);
+}
+.kv-scroll.is-scrolling .pm-kv thead th { position: sticky; top: -6px; z-index: 1; background: var(--bg-sunken); }
+
+/* ───────────── Blocos recolhíveis do editor ───────────── */
+details.request-changes > summary, details.pm-conditions > summary { cursor: pointer; list-style: none; }
+details.request-changes > summary::-webkit-details-marker, details.pm-conditions > summary::-webkit-details-marker { display: none; }
+.request-changes-summary { display: flex; align-items: center; gap: 8px; }
+.request-changes-summary::before, details.pm-conditions > summary::before {
+  content: '▸'; color: var(--text-muted); font-size: 11px; transition: transform .12s; display: inline-block; margin-right: 6px;
+}
+details[open] > .request-changes-summary::before, details.pm-conditions[open] > summary::before { transform: rotate(90deg); }
+details.pm-conditions { padding: 0 2px; }
+details.pm-conditions > summary { color: var(--text-muted); }
+.help code { font-family: var(--mono); font-size: 11px; background: var(--bg-input); padding: 0 4px; border-radius: 3px; }

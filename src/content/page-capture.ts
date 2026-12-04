@@ -120,7 +120,8 @@ export async function captureFetchExchange(info: CapturedRequestInfo, response: 
   }
 }
 
-export async function captureFailedExchange(info: CapturedRequestInfo, error: unknown): Promise<void> {
+/** `rule` = regra do modo falha que derrubou a requisição. */
+export async function captureFailedExchange(info: CapturedRequestInfo, error: unknown, rule?: PageEngineRule): Promise<void> {
   const requestBody = await Promise.resolve(info.body).catch(() => undefined);
   sendCaptureToExtension({
     exchange: {
@@ -130,6 +131,7 @@ export async function captureFailedExchange(info: CapturedRequestInfo, error: un
       durationMs: Date.now() - info.startedAt,
       request: { url: info.url, method: info.method, headers: info.headers, hasBody: requestBody !== undefined },
       error: error instanceof Error ? error.message : String(error),
+      ...(rule ? { appliedRuleId: rule.id, appliedRuleName: rule.name } : {}),
     },
     bodies: { requestBody },
   });

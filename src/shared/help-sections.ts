@@ -27,7 +27,7 @@ export const HELP_SECTIONS: HelpSection[] = [
   },
   {
     id: 'rules', icon: 'pencil', titleKey: 'help.rulesTitle', paragraphKeys: ['help.rulesText'],
-    itemKeys: ['help.rulesMatch', 'help.rulesMode', 'help.rulesBody', 'help.rulesExtras'],
+    itemKeys: ['help.rulesMatch', 'help.rulesConditions', 'help.rulesMode', 'help.rulesBody', 'help.rulesRequest', 'help.rulesTemplates', 'help.rulesExtras'],
   },
   {
     id: 'engines', icon: 'circle-dot', tone: 'ref', titleKey: 'help.enginesTitle', paragraphKeys: ['help.enginesText'],

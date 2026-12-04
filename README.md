@@ -55,7 +55,10 @@ Everything below is built, tested end to end in a real browser, and in the exten
 | | |
 |---|---|
 | **Match a request** | URL that *contains*, *equals*, matches a *wildcard* (`*`) or a *regex*, plus the method. **Test pattern** tells you whether a URL would be intercepted before you save. |
-| **Change or mock** | *Change the real response*: the request goes to the server and what comes back is changed. *Mock*: the request never leaves the browser and the rule is the answer. |
+| **More conditions** | Match only one **GraphQL operation** (`operationName`) on a shared `/graphql`, only when the request body contains some text, or only on the **first N calls** — then the next rule applies, so *fail twice, then succeed* tests your retry. |
+| **Change, mock or fail** | *Change the real response*: the request goes to the server and what comes back is changed. *Mock*: the request never leaves the browser and the rule is the answer. *Network failure*: offline, timeout, connection refused, or a request that never answers. |
+| **Change the request** | Before it leaves: **redirect** to another URL (production → `localhost`, regex groups keep the path), set or remove headers and query params, rewrite the body. |
+| **Dynamic mocks** | Turn on variables and the rule fills `{{now}}`, `{{uuid}}`, `{{query.id}}`, `{{header.authorization}}`, `{{body.user.id}}` or `{{hit}}` on every request. |
 | **Body** | Keep it, replace it all, **change JSON fields by path** (`data.items[0].price`, `$` for the whole document), or swap with a regex. |
 | **Status, headers, delay** | Turn a 200 into a 401, add or override headers, or hold the response for a few seconds to see your spinners. |
 | **Preview before saving** | *With the rule applied* shows exactly what the page will receive. |
@@ -97,7 +100,8 @@ Everything below is built, tested end to end in a real browser, and in the exten
 | **Groups** | One scenario per group (*Payment declined*, *Empty cart*), turned on and off at once. **Drag** a rule onto a group to move it there. |
 | **Priority** | Order is priority: the first active rule that matches wins. Arrows move a rule up and down. |
 | **A list that fits** | Search by name or URL, filter by scope, and drag the list's edge to make it wider. |
-| **Export / import** | Every rule and group in one JSON file. Imports are checked field by field; incomplete rules are skipped and counted. |
+| **Export / import** | Every rule and group in one JSON file. Imports are checked field by field; incomplete rules are skipped and counted. **Import a HAR** from DevTools and every fetch/XHR call becomes a mock, in a new group that starts off. |
+| **Long lists stay short** | Headers, params and JSON operations show six rows and scroll the rest, so a request with twenty headers does not push the editor away. |
 | **Log** | Every response changed in this browser session, with the rule that acted. |
 
 ### The popup

@@ -1,3 +1,4 @@
+import { isRequestBodyConditionMatching } from './request-transform';
 import type { Rule, RuleEngine, UrlMatchType } from './types';
 
 const regexCache = new Map<string, RegExp | null>();
@@ -40,10 +41,21 @@ export function isRuleApplicableToTab(rule: Pick<Rule, 'scope'>, tabId: number):
   return rule.scope.type === 'global' || rule.scope.tabId === tabId;
 }
 
+export interface RequestToMatch {
+  url: string;
+  method: string;
+  tabId: number;
+  engine: RuleEngine;
+  /** Body em texto, para as condições de body (GraphQL, "body contém"). */
+  bodyText?: string;
+  /** A regra ainda pode ser aplicada? (limite de chamadas). Ausente = sem limite. */
+  isWithinHitLimit?: (rule: Pick<Rule, 'id' | 'updatedAt' | 'match'>) => boolean;
+}
+
 /** Primeira regra ativa (na ordem da lista) que casa com a requisição. */
-export function findMatchingRule<T extends Pick<Rule, 'enabled' | 'engine' | 'scope' | 'match'>>(
+export function findMatchingRule<T extends Pick<Rule, 'id' | 'updatedAt' | 'enabled' | 'engine' | 'scope' | 'match'>>(
   rules: T[],
-  request: { url: string; method: string; tabId: number; engine: RuleEngine },
+  request: RequestToMatch,
 ): T | undefined {
   const method = request.method.toUpperCase();
   return rules.find(
@@ -52,7 +64,9 @@ export function findMatchingRule<T extends Pick<Rule, 'enabled' | 'engine' | 'sc
       rule.engine === request.engine &&
       isRuleApplicableToTab(rule, request.tabId) &&
       (rule.match.methods.length === 0 || rule.match.methods.includes(method)) &&
-      isUrlMatching(request.url, rule.match.url, rule.match.matchType),
+      isUrlMatching(request.url, rule.match.url, rule.match.matchType) &&
+      isRequestBodyConditionMatching(rule, request) &&
+      (request.isWithinHitLimit?.(rule) ?? true),
   );
 }
 

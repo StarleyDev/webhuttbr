@@ -54,7 +54,7 @@ describe('payload do motor página', () => {
     expect(payload.rules).toHaveLength(1);
     expect(JSON.stringify(payload)).not.toContain('segredo');
     expect(Object.keys(convertRuleToPageEngineRule(rule)).sort()).toEqual(
-      ['delayMs', 'enabled', 'engine', 'id', 'match', 'mode', 'name', 'response', 'scope'],
+      ['delayMs', 'enabled', 'engine', 'id', 'match', 'mode', 'name', 'response', 'scope', 'updatedAt'],
     );
   });
 });

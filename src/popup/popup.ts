@@ -4,6 +4,7 @@ import { createMadeByCredit, redrawMadeByCredit } from '../shared/brand';
 import { createIcon, insertIconsFromDataAttributes } from '../shared/icons';
 import { loadSavedLanguage, t, translateStaticElements, watchLanguageChanges } from '../shared/i18n';
 import { isRuleApplicableToTab } from '../shared/match';
+import { createRuleBehaviorBadges } from '../shared/rule-badges';
 import {
   STORAGE_KEYS,
   getGroups,
@@ -109,8 +110,7 @@ function renderRuleItem(rule: Rule, isGroupDisabled: boolean): HTMLElement {
       createElement('div', { class: 'muted small mono' }, truncateText(rule.match.url || t('popup.noUrl'), 48)),
     ),
     renderScopeBadge(rule),
-    rule.engine === 'cdp' && createElement('span', { class: 'badge badge-cdp' }, 'cdp'),
-    rule.mode === 'mock' && createElement('span', { class: 'badge badge-mock' }, 'mock'),
+    ...createRuleBehaviorBadges(rule),
   );
 }
 

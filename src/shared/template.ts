@@ -1,0 +1,162 @@
+/**
+ * Variáveis {{…}} nos textos da regra (body, headers e alterações da requisição), trocadas a
+ * cada requisição quando a regra liga `templatesEnabled`. Variável desconhecida fica como está:
+ * um body com {{algo}} de outro sistema (Handlebars, Vue) não é estragado.
+ */
+import { parseJsonPath } from './body-transform';
+import type { BodyAction, HeaderEntry, NameValueOperation, Rule } from './types';
+
+/** O que a regra sabe da requisição na hora de montar a resposta. */
+export interface TemplateContext {
+  url: string;
+  method: string;
+  headers: HeaderEntry[];
+  /** Body da requisição em texto (undefined = sem body ou binário). */
+  bodyText?: string;
+  /** Número desta chamada para a regra (1 = primeira). */
+  hitCount: number;
+}
+
+/** Variáveis aceitas, para a ajuda do editor (o texto de cada uma fica no i18n). */
+export const TEMPLATE_VARIABLES = [
+  '{{now}}', '{{timestamp}}', '{{uuid}}', '{{randomInt 1 100}}', '{{hit}}',
+  '{{request.method}}', '{{request.url}}', '{{request.path}}',
+  '{{query.id}}', '{{header.authorization}}', '{{body.user.id}}',
+] as const;
+
+const TEMPLATE_PATTERN = /\{\{\s*([^{}]+?)\s*\}\}/g;
+
+function createUuid(): string {
+  // randomUUID só existe em contexto seguro (https/localhost); páginas http usam o fallback.
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function parseUrl(url: string): URL | undefined {
+  try {
+    return new URL(url);
+  } catch {
+    return undefined;
+  }
+}
+
+function getJsonValueAtPath(json: unknown, path: string): unknown {
+  let current = json;
+  for (const segment of parseJsonPath(path)) {
+    if (typeof current !== 'object' || current === null) return undefined;
+    current = (current as Record<string, unknown>)[segment];
+  }
+  return current;
+}
+
+function stringifyTemplateValue(value: unknown): string {
+  if (value === undefined || value === null) return '';
+  return typeof value === 'string' ? value : JSON.stringify(value);
+}
+
+/** Valor de uma variável; undefined = variável desconhecida (o texto original fica). */
+function resolveTemplateExpression(expression: string, context: TemplateContext): string | undefined {
+  const [name, ...args] = expression.split(/\s+/);
+  switch (name) {
+    case 'now':
+      return new Date().toISOString();
+    case 'timestamp':
+      return String(Date.now());
+    case 'uuid':
+      return createUuid();
+    case 'hit':
+      return String(context.hitCount);
+    case 'randomInt': {
+      const min = Number(args[0] ?? 0);
+      const max = Number(args[1] ?? 100);
+      if (!Number.isFinite(min) || !Number.isFinite(max) || max < min) return undefined;
+      return String(Math.floor(min + Math.random() * (max - min + 1)));
+    }
+  }
+
+  const dotIndex = name.indexOf('.');
+  if (dotIndex < 0) return name === 'body' ? (context.bodyText ?? '') : undefined;
+  const source = name.slice(0, dotIndex);
+  const key = name.slice(dotIndex + 1);
+  switch (source) {
+    case 'request': {
+      const url = parseUrl(context.url);
+      if (key === 'method') return context.method;
+      if (key === 'url') return context.url;
+      if (key === 'path') return url?.pathname ?? '';
+      if (key === 'host') return url?.host ?? '';
+      if (key === 'origin') return url?.origin ?? '';
+      return undefined;
+    }
+    case 'query':
+      return parseUrl(context.url)?.searchParams.get(key) ?? '';
+    case 'header':
+      return context.headers.find((h) => h.name.toLowerCase() === key.toLowerCase())?.value ?? '';
+    case 'body': {
+      if (context.bodyText === undefined) return '';
+      try {
+        return stringifyTemplateValue(getJsonValueAtPath(JSON.parse(context.bodyText), key));
+      } catch {
+        return '';
+      }
+    }
+    default:
+      return undefined;
+  }
+}
+
+export function renderTemplate(text: string, context: TemplateContext): string {
+  if (!text.includes('{{')) return text;
+  return text.replace(TEMPLATE_PATTERN, (whole, expression: string) =>
+    resolveTemplateExpression(expression, context) ?? whole);
+}
+
+function renderBodyAction(action: BodyAction, context: TemplateContext): BodyAction {
+  switch (action.type) {
+    case 'none':
+      return action;
+    case 'replace':
+      return { ...action, content: renderTemplate(action.content, context) };
+    case 'regex':
+      return { ...action, replacement: renderTemplate(action.replacement, context) };
+    case 'jsonPatch':
+      return {
+        ...action,
+        operations: action.operations.map((op) => (op.value === undefined ? op : { ...op, value: renderTemplate(op.value, context) })),
+      };
+  }
+}
+
+function renderOperations(operations: NameValueOperation[], context: TemplateContext): NameValueOperation[] {
+  return operations.map((op) => ({ ...op, value: renderTemplate(op.value, context) }));
+}
+
+/** Cópia da regra com as variáveis trocadas (a regra original não muda). Sem `templatesEnabled`, devolve a mesma. */
+export function renderRuleTemplates<T extends Pick<Rule, 'response' | 'request' | 'templatesEnabled'>>(
+  rule: T,
+  context: TemplateContext,
+): T {
+  if (!rule.templatesEnabled) return rule;
+  return {
+    ...rule,
+    response: {
+      ...rule.response,
+      headers: rule.response.headers.map((h) => ({ ...h, value: renderTemplate(h.value, context) })),
+      body: renderBodyAction(rule.response.body, context),
+    },
+    ...(rule.request
+      ? {
+          request: {
+            redirectUrl: renderTemplate(rule.request.redirectUrl, context),
+            headers: renderOperations(rule.request.headers, context),
+            queryParams: renderOperations(rule.request.queryParams, context),
+            body: renderBodyAction(rule.request.body, context),
+          },
+        }
+      : {}),
+  };
+}

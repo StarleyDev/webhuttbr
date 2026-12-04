@@ -12,10 +12,13 @@ import {
   isTextBodyAction,
   mergeResponseHeaders,
 } from '../shared/body-transform';
-import { isTextMimeType } from '../shared/capture-to-rule';
+import { convertHeaderObjectToEntries, isTextMimeType } from '../shared/capture-to-rule';
+import { RuleHitCounter } from '../shared/hit-counter';
 import { convertRuleToCdpUrlPattern, findMatchingRule, isRuleApplicableToTab } from '../shared/match';
+import { applyRequestChanges, hasRequestChanges } from '../shared/request-transform';
 import { getCdpStatus, saveCdpStatus } from '../shared/storage';
-import type { CdpErrorInfo, CdpStatus, HeaderEntry, Rule } from '../shared/types';
+import { renderRuleTemplates } from '../shared/template';
+import type { CdpErrorInfo, CdpStatus, HeaderEntry, NetworkFailureReason, Rule } from '../shared/types';
 import { isListeningOnTab } from '../shared/page-rules';
 import type { ListenState } from '../shared/types';
 import { clearPendingRequestsForTab, getCachedListenState, markNetworkRequestModified, processNetworkEvent } from './capture-recorder';
@@ -28,7 +31,7 @@ interface FetchRequestPausedParams {
   requestId: string;
   /** Mesmo id do domínio Network (liga a interceptação à gravação da escuta). */
   networkId?: string;
-  request: { url: string; method: string; headers: Record<string, string> };
+  request: { url: string; method: string; headers: Record<string, string>; postData?: string };
   resourceType: string;
   responseStatusCode?: number;
   responseStatusText?: string;
@@ -75,13 +78,21 @@ function getCdpRulesForTab(rules: Rule[], tabId: number): Rule[] {
   return rules.filter((r) => r.enabled && r.engine === 'cdp' && isRuleApplicableToTab(r, tabId));
 }
 
-/** Padrões do Fetch.enable: mock pausa na ida (Request); modify pausa na volta (Response). */
+/**
+ * A regra precisa pausar na ida? Mock e falha nem deixam a requisição sair; modify que altera a
+ * requisição precisa mexer nela antes. O resto (só a resposta) pausa na volta.
+ */
+function isRulePausingOnRequest(rule: Rule): boolean {
+  return rule.mode !== 'modify' || hasRequestChanges(rule.request);
+}
+
+/** Padrões do Fetch.enable: cada regra pausa na etapa em que age (ver isRulePausingOnRequest). */
 function buildFetchPatterns(rules: Rule[]): FetchRequestPattern[] {
   const unique = new Map<string, FetchRequestPattern>();
   for (const rule of rules) {
     const pattern: FetchRequestPattern = {
       urlPattern: convertRuleToCdpUrlPattern(rule),
-      requestStage: rule.mode === 'mock' ? 'Request' : 'Response',
+      requestStage: isRulePausingOnRequest(rule) ? 'Request' : 'Response',
     };
     unique.set(`${pattern.requestStage}|${pattern.urlPattern}`, pattern);
   }
@@ -257,44 +268,143 @@ async function fulfillWithModifiedResponse(
   return status;
 }
 
+/** Erro do Fetch.failRequest para cada motivo do modo falha (`hang` não falha: fica pausada). */
+const CDP_FAILURE_REASONS: Record<Exclude<NetworkFailureReason, 'hang'>, string> = {
+  failed: 'Failed',
+  offline: 'InternetDisconnected',
+  timeout: 'TimedOut',
+  refused: 'ConnectionRefused',
+  blocked: 'BlockedByClient',
+};
+
+async function failWithRule(tabId: number, params: FetchRequestPausedParams, rule: Rule): Promise<void> {
+  await waitForDelay(rule.delayMs);
+  const reason = rule.failureReason ?? 'failed';
+  // "Nunca responde": a requisição fica pausada até a página desistir ou o debugger sair da aba.
+  if (reason === 'hang') return;
+  await sendCdpCommand(tabId, 'Fetch.failRequest', { requestId: params.requestId, errorReason: CDP_FAILURE_REASONS[reason] });
+}
+
+/** Aplicações por aba, para o limite "só nas N primeiras"; zera quando a aba recarrega. */
+const hitCounter = new RuleHitCounter();
+
+/**
+ * Regra escolhida na ida de uma requisição que vai pausar de novo na volta. A volta usa a mesma
+ * regra (já com as variáveis trocadas), sem contar de novo nem escolher outra.
+ */
+interface PendingResponseRule {
+  rule: Rule;
+  isRequestChanged: boolean;
+}
+const pendingResponseRules = new Map<string, PendingResponseRule>();
+
+function getPendingKey(tabId: number, requestId: string): string {
+  return `${tabId}:${requestId}`;
+}
+
+/** Procura a regra, conta a aplicação e troca as variáveis {{…}}. */
+async function findAndPrepareRule(tabId: number, params: FetchRequestPausedParams): Promise<Rule | undefined> {
+  const [rules, settings] = await Promise.all([getCachedRules(), getCachedSettings()]);
+  if (!settings.enabled) return undefined;
+  const scope = String(tabId);
+  const { url, method, postData } = params.request;
+  const rule = findMatchingRule(rules, {
+    url, method, tabId, engine: 'cdp', bodyText: postData,
+    isWithinHitLimit: (r) => hitCounter.isWithinHitLimit(r, scope),
+  });
+  if (!rule) return undefined;
+  const hitCount = hitCounter.registerHit(rule, scope);
+  return renderRuleTemplates(rule, {
+    url, method, headers: convertHeaderObjectToEntries(params.request.headers), bodyText: postData, hitCount,
+  });
+}
+
+function recordRuleHit(tabId: number, params: FetchRequestPausedParams, rule: Rule, status: number): void {
+  saveRuleHit({
+    at: Date.now(), tabId, ruleId: rule.id, ruleName: rule.name, engine: 'cdp',
+    method: params.request.method, url: params.request.url, status,
+  });
+}
+
+/** Ida: mock e falha respondem aqui; modify altera a requisição (se pedir) e pede para pausar na volta. */
+async function processPausedRequestStage(tabId: number, params: FetchRequestPausedParams): Promise<void> {
+  const rule = await findAndPrepareRule(tabId, params);
+  if (!rule) {
+    await continuePausedRequest(tabId, params.requestId);
+    return;
+  }
+  if (rule.mode === 'mock') {
+    const status = await fulfillWithMock(tabId, params, rule);
+    markNetworkRequestModified(params.networkId, rule);
+    recordRuleHit(tabId, params, rule, status);
+    return;
+  }
+  if (rule.mode === 'fail') {
+    recordRuleHit(tabId, params, rule, 0);
+    markNetworkRequestModified(params.networkId, rule);
+    await failWithRule(tabId, params, rule);
+    return;
+  }
+
+  const request = { url: params.request.url, headers: convertHeaderObjectToEntries(params.request.headers), bodyText: params.request.postData };
+  const changed = hasRequestChanges(rule.request) ? applyRequestChanges(rule, rule.request, request) : undefined;
+  const isHeaderListChanged = !!changed && (rule.request!.headers.some((op) => op.name.trim()) || changed.bodyText !== undefined);
+  pendingResponseRules.set(getPendingKey(tabId, params.requestId), { rule, isRequestChanged: !!changed });
+  await sendCdpCommand(tabId, 'Fetch.continueRequest', {
+    requestId: params.requestId,
+    interceptResponse: true,
+    // URL trocada aqui não aparece para a página (ela continua vendo a que pediu).
+    ...(changed && changed.url !== params.request.url ? { url: changed.url } : {}),
+    ...(isHeaderListChanged ? { headers: changed!.headers } : {}),
+    ...(changed?.bodyText !== undefined ? { postData: encodeTextToBase64(changed.bodyText) } : {}),
+  });
+}
+
+/** Volta: aplica a regra de modify na resposta real. */
+async function processPausedResponseStage(tabId: number, params: FetchRequestPausedParams): Promise<void> {
+  const key = getPendingKey(tabId, params.requestId);
+  const pending = pendingResponseRules.get(key);
+  pendingResponseRules.delete(key);
+  const rule = pending ? pending.rule : await findAndPrepareRule(tabId, params);
+
+  if (!rule || rule.mode !== 'modify' || params.responseErrorReason) {
+    await continuePausedRequest(tabId, params.requestId);
+    return;
+  }
+  let finalStatus = await fulfillWithModifiedResponse(tabId, params, rule);
+  if (finalStatus === undefined) {
+    await continuePausedRequest(tabId, params.requestId);
+    // Só a requisição mudou: a regra agiu, mesmo com a resposta intacta.
+    if (!pending?.isRequestChanged) return;
+    finalStatus = params.responseStatusCode ?? 0;
+  }
+  markNetworkRequestModified(params.networkId, rule);
+  recordRuleHit(tabId, params, rule, finalStatus);
+}
+
 async function processPausedRequest(tabId: number, params: FetchRequestPausedParams): Promise<void> {
   const isResponseStage = params.responseStatusCode !== undefined || params.responseErrorReason !== undefined;
   try {
-    const [rules, settings] = await Promise.all([getCachedRules(), getCachedSettings()]);
-    const rule = settings.enabled
-      ? findMatchingRule(rules, { url: params.request.url, method: params.request.method, tabId, engine: 'cdp' })
-      : undefined;
-
-    if (!rule || params.responseErrorReason) {
-      await continuePausedRequest(tabId, params.requestId);
-      return;
-    }
-
-    let finalStatus: number | undefined;
-    if (rule.mode === 'mock') {
-      finalStatus = await fulfillWithMock(tabId, params, rule);
-    } else if (!isResponseStage) {
-      // Pausou na ida por causa do padrão de outra regra: pede para pausar de novo na volta.
-      await continuePausedRequest(tabId, params.requestId, true);
-      return;
-    } else {
-      finalStatus = await fulfillWithModifiedResponse(tabId, params, rule);
-    }
-
-    if (finalStatus === undefined) {
-      await continuePausedRequest(tabId, params.requestId);
-      return;
-    }
-    markNetworkRequestModified(params.networkId, rule);
-    saveRuleHit({
-      at: Date.now(), tabId, ruleId: rule.id, ruleName: rule.name, engine: 'cdp',
-      method: params.request.method, url: params.request.url, status: finalStatus,
-    });
+    if (isResponseStage) await processPausedResponseStage(tabId, params);
+    else await processPausedRequestStage(tabId, params);
   } catch (error) {
+    pendingResponseRules.delete(getPendingKey(tabId, params.requestId));
     console.warn('[WebHuttBr] Falha no motor CDP, seguindo com a resposta original:', error);
     await continuePausedRequest(tabId, params.requestId);
   }
 }
+
+/** Esquece contagens e regras pendentes da aba (recarregou, fechou ou saiu do debugger). */
+function clearTabState(tabId: number): void {
+  hitCounter.clearScope(String(tabId));
+  for (const key of [...pendingResponseRules.keys()]) if (key.startsWith(`${tabId}:`)) pendingResponseRules.delete(key);
+}
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  // Só a contagem: o documento que está carregando pode ter regra pendente para a volta.
+  if (changeInfo.status === 'loading') hitCounter.clearScope(String(tabId));
+});
+chrome.tabs.onRemoved.addListener((tabId) => clearTabState(tabId));
 
 // Listeners no topo do módulo: acordam o service worker quando chega um evento.
 chrome.debugger.onEvent.addListener((source, method, params) => {
@@ -308,6 +418,7 @@ chrome.debugger.onDetach.addListener((source, reason) => {
   attachedTabIds.delete(source.tabId);
   patternsSignatureByTab.delete(source.tabId);
   clearPendingRequestsForTab(source.tabId);
+  clearTabState(source.tabId);
   if (reason === 'canceled_by_user') suspendedByUser = true;
   void persistCdpStatus();
 });

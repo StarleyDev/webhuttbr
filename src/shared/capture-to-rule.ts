@@ -78,7 +78,8 @@ export function buildRulePartialFromExchange(
 
   const headers: HeaderEntry[] = [];
   if (options.mode === 'mock' && response) {
-    headers.push(...response.headers.filter((h) => !RESPONSE_HEADERS_SKIPPED_IN_MOCK.has(h.name.toLowerCase())));
+    // Pseudo-headers do HTTP/2 (`:status`, vindos de HAR) não são headers válidos de resposta.
+    headers.push(...response.headers.filter((h) => !h.name.startsWith(':') && !RESPONSE_HEADERS_SKIPPED_IN_MOCK.has(h.name.toLowerCase())));
   }
 
   return {

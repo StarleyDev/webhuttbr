@@ -22,6 +22,8 @@ import {
   saveSettings,
 } from '../shared/storage';
 import { convertImportedDataToRule } from '../shared/rule-validation';
+import { convertHarToRules, isHarFile } from '../shared/har-import';
+import { createRuleBehaviorBadges } from '../shared/rule-badges';
 import type { Rule, RuleGroup, RuntimeMessage } from '../shared/types';
 import { initListenView, redrawListenView, refreshListenControls } from './listen-view';
 import { renderHelpView } from './help-view';
@@ -237,10 +239,9 @@ function renderRuleRow(rule: Rule, group: RuleGroup | undefined): HTMLElement {
       createElement('div', { class: 'rule-title' }, rule.name),
       createElement('div', { class: 'rule-url muted small mono' },
         `${rule.match.methods.join(',') || '*'} ${truncateText(rule.match.url, 60)}`),
-      createElement('div', { class: 'row', style: 'gap: 4px; margin-top: 3px' },
+      createElement('div', { class: 'row wrap', style: 'gap: 4px; margin-top: 3px' },
         renderScopeBadge(rule),
-        rule.engine === 'cdp' && createElement('span', { class: 'badge badge-cdp' }, 'cdp'),
-        rule.mode === 'mock' && createElement('span', { class: 'badge badge-mock' }, 'mock'),
+        ...createRuleBehaviorBadges(rule),
       ),
     ),
   );
@@ -507,6 +508,10 @@ function exportRules(): void {
 async function importRulesFromFile(file: File): Promise<void> {
   try {
     const data = JSON.parse(await file.text()) as { format?: string; rules?: unknown; groups?: RuleGroup[] };
+    if (isHarFile(data)) {
+      await importHarFile(data, file.name);
+      return;
+    }
     if (data.format !== EXPORT_FORMAT || !Array.isArray(data.rules)) {
       throw new Error(t('panel.importNotExport'));
     }
@@ -536,6 +541,22 @@ async function importRulesFromFile(file: File): Promise<void> {
   } catch (error) {
     showToast(t('panel.importFailed', { error: (error as Error).message }), 'error');
   }
+}
+
+/**
+ * HAR do DevTools: cada chamada fetch/XHR vira um mock, num grupo novo e DESLIGADO. Um HAR
+ * costuma ter dezenas de chamadas de vários domínios; ligar o grupo é uma decisão do usuário.
+ */
+async function importHarFile(data: unknown, fileName: string): Promise<void> {
+  const group = { ...createGroup(t('panel.harGroupName', { file: fileName })), enabled: false };
+  const { rules: harRules, skippedCount } = convertHarToRules(data, group.id);
+  if (harRules.length === 0) {
+    showToast(t('panel.harImportEmpty'), 'error');
+    return;
+  }
+  await updateGroups((current) => [...current, group]);
+  await updateRules((current) => [...current, ...harRules]);
+  showToast(t('panel.harImportDone', { rules: harRules.length, skipped: skippedCount }));
 }
 
 // ───────────────────────────── inicialização ─────────────────────────────

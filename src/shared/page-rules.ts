@@ -15,8 +15,14 @@ export function applyGroupStateToRules(rules: Rule[], groups: RuleGroup[]): Rule
 
 /** Só os campos que o motor página usa (o payload vai para o mundo da página). */
 export function convertRuleToPageEngineRule(rule: Rule): PageEngineRule {
-  const { id, name, enabled, scope, engine, match, mode, response, delayMs } = rule;
-  return { id, name, enabled, scope, engine, match, mode, response, delayMs };
+  const { id, name, enabled, scope, engine, match, mode, response, delayMs, updatedAt } = rule;
+  return {
+    id, name, enabled, scope, engine, match, mode, response, delayMs, updatedAt,
+    // Opcionais só quando usados: o que não vai junto não fica visível para o JS da página.
+    ...(rule.mode === 'fail' && rule.failureReason ? { failureReason: rule.failureReason } : {}),
+    ...(rule.mode === 'modify' && rule.request ? { request: rule.request } : {}),
+    ...(rule.templatesEnabled ? { templatesEnabled: true } : {}),
+  };
 }
 
 /** Escuta vale para a aba? (mesma regra de escopo das regras: global ou a aba escolhida). */

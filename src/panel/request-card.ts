@@ -11,7 +11,11 @@ import { createElement, showToast } from '../shared/dom';
 import { createIcon } from '../shared/icons';
 import { isDefaultRuleName, t, type TranslationKey } from '../shared/i18n';
 import { isUrlMatching } from '../shared/match';
+import { isRequestBodyConditionMatching, isRuleNeedingRequestBody } from '../shared/request-transform';
+import { HIT_LIMIT_MAX } from '../shared/rule-validation';
+import { renderRuleTemplates } from '../shared/template';
 import type { CurlExecutionResult, CurlRequest, HeaderEntry, Rule, RuntimeMessage, UrlMatchType } from '../shared/types';
+import { createKvScrollArea, getKvRowAttributes, scrollKvAreaToEndOnNextRender } from './kv-scroll';
 
 export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'];
 
@@ -109,12 +113,13 @@ function renderTabs<T extends string>(tabs: Array<{ value: T; label: string }>, 
 /** Tabela chave/valor no estilo Postman (usada em Params e Headers). */
 function renderKeyValueTable(
   entries: HeaderEntry[],
+  scrollKey: string,
   placeholders: { name: string; value: string },
   onValueChanged: () => void,
   onStructureChanged: () => void,
 ): HTMLElement {
   const rows = entries.map((entry, index) =>
-    createElement('tr', {},
+    createElement('tr', getKvRowAttributes(),
       createElement('td', {}, createElement('input', {
         type: 'text', class: 'mono', value: entry.name, placeholder: placeholders.name,
         oninput: (e: Event) => { entry.name = (e.target as HTMLInputElement).value; onValueChanged(); },
@@ -130,15 +135,17 @@ function renderKeyValueTable(
     ),
   );
   return createElement('div', {},
-    createElement('table', { class: 'pm-kv' },
-      createElement('thead', {}, createElement('tr', {},
-        createElement('th', {}, t('request.key')), createElement('th', {}, t('request.value')), createElement('th', {}),
-      )),
-      createElement('tbody', {}, ...rows),
+    createKvScrollArea(scrollKey,
+      createElement('table', { class: 'pm-kv' },
+        createElement('thead', {}, createElement('tr', {},
+          createElement('th', {}, t('request.key')), createElement('th', {}, t('request.value')), createElement('th', {}),
+        )),
+        createElement('tbody', {}, ...rows),
+      ),
     ),
     createElement('button', {
       class: 'btn', style: 'margin-top: 6px',
-      onclick: () => { entries.push({ name: '', value: '' }); onStructureChanged(); },
+      onclick: () => { entries.push({ name: '', value: '' }); scrollKvAreaToEndOnNextRender(scrollKey); onStructureChanged(); },
     }, createIcon('plus', { tone: 'outgoing' }), ` ${t('request.add')}`),
   );
 }
@@ -263,7 +270,7 @@ function renderRequestBar(
       class: `btn ${state.isImportOpen ? 'active' : ''}`,
       title: t('request.importCurlTitle'),
       onclick: () => { state.isImportOpen = !state.isImportOpen; redrawEditor(); },
-    }, createIcon('clipboard-paste', { tone: 'incoming' }), ` ${t('request.importCurl')}`),
+    }, createIcon('clipboard-paste', { tone: 'incoming' }), createElement('span', { class: 'pm-bar-label' }, t('request.importCurl'))),
     createElement('button', {
       class: 'btn btn-icon', title: t('request.copyCurl'),
       onclick: async () => {
@@ -336,12 +343,67 @@ function renderInterceptPattern(draft: Rule, state: RequestCardUiState, commitDr
   );
 }
 
+/** Aberto/fechado por regra, preservado entre redesenhos. */
+const conditionsOpenByRuleId = new Map<string, boolean>();
+
+/** Condições além da URL/método: operação GraphQL, texto no body e limite de chamadas. */
+function renderMatchConditions(draft: Rule, onValueChanged: () => void): HTMLElement {
+  const activeCount = [draft.match.graphqlOperation?.trim(), draft.match.bodyContains, draft.match.hitLimit].filter(Boolean).length;
+  const details = createElement('details', { class: 'pm-conditions' });
+  details.open = conditionsOpenByRuleId.get(draft.id) ?? activeCount > 0;
+  details.addEventListener('toggle', () => conditionsOpenByRuleId.set(draft.id, details.open));
+  const countLabel = createElement('span', { class: 'muted small' }, activeCount ? t('conditions.activeCount', { count: activeCount }) : '');
+  const updateCount = () => {
+    const count = [draft.match.graphqlOperation?.trim(), draft.match.bodyContains, draft.match.hitLimit].filter(Boolean).length;
+    countLabel.textContent = count ? t('conditions.activeCount', { count }) : '';
+  };
+  const setOptional = <K extends 'graphqlOperation' | 'bodyContains'>(key: K, value: string) => {
+    if (value === '') delete draft.match[key];
+    else draft.match[key] = value;
+    updateCount();
+    onValueChanged();
+  };
+
+  const field = (label: string, input: HTMLElement) => createElement('label', { class: 'field' }, label, input);
+  details.append(
+    createElement('summary', { class: 'small' }, t('conditions.title'), ' ', countLabel),
+    createElement('div', { class: 'stack', style: 'margin-top: 8px' },
+      createElement('div', { class: 'grid-3' },
+        field(t('conditions.graphql'), createElement('input', {
+          type: 'text', class: 'mono', value: draft.match.graphqlOperation ?? '', placeholder: 'GetProducts', spellcheck: 'false',
+          oninput: (e: Event) => setOptional('graphqlOperation', (e.target as HTMLInputElement).value.trim()),
+        })),
+        field(t('conditions.bodyContains'), createElement('input', {
+          type: 'text', class: 'mono', value: draft.match.bodyContains ?? '', placeholder: '"tipo":"pix"', spellcheck: 'false',
+          oninput: (e: Event) => setOptional('bodyContains', (e.target as HTMLInputElement).value),
+        })),
+        field(t('conditions.hitLimit'), createElement('input', {
+          type: 'number', min: 1, max: HIT_LIMIT_MAX, value: draft.match.hitLimit ?? '', placeholder: t('conditions.hitLimitAlways'),
+          oninput: (e: Event) => {
+            const value = (e.target as HTMLInputElement).value;
+            if (value === '') delete draft.match.hitLimit;
+            else draft.match.hitLimit = Number(value);
+            updateCount();
+            onValueChanged();
+          },
+        })),
+      ),
+      createElement('div', { class: 'help' }, t('conditions.help')),
+    ),
+  );
+  return details;
+}
+
 function renderMatchTester(draft: Rule): HTMLElement {
   const urlInput = createElement('input', { type: 'text', class: 'mono grow', placeholder: t('request.testUrlPlaceholder') });
   const methodSelect = createElement('select', { style: 'width: 110px' },
     ...HTTP_METHODS.map((m) => createElement('option', { value: m }, m)),
   );
   const resultLabel = createElement('span', { class: 'small', style: 'min-width: 110px' });
+  // Só aparece quando a regra tem condição de body (GraphQL, "body contém").
+  const needsBody = isRuleNeedingRequestBody(draft);
+  const bodyInput = createElement('textarea', { rows: 4, spellcheck: 'false', placeholder: t('request.testBodyPlaceholder') });
+  bodyInput.value = draft.curl?.body ?? '';
   const updateResult = () => {
     if (!urlInput.value) {
       resultLabel.textContent = '';
@@ -349,15 +411,22 @@ function renderMatchTester(draft: Rule): HTMLElement {
     }
     const urlMatches = isUrlMatching(urlInput.value, draft.match.url, draft.match.matchType);
     const methodMatches = draft.match.methods.length === 0 || draft.match.methods.includes(methodSelect.value);
-    const matches = urlMatches && methodMatches;
-    resultLabel.replaceChildren(createIcon(matches ? 'circle-check' : 'circle-x'), ` ${matches ? t('request.testMatches') : urlMatches ? t('request.testMethodMismatch') : t('request.testNoMatch')}`);
+    const bodyMatches = isRequestBodyConditionMatching(draft, { url: urlInput.value, bodyText: bodyInput.value || undefined });
+    const matches = urlMatches && methodMatches && bodyMatches;
+    const message = matches ? t('request.testMatches')
+      : !urlMatches ? t('request.testNoMatch')
+        : !methodMatches ? t('request.testMethodMismatch')
+          : t('request.testBodyMismatch');
+    resultLabel.replaceChildren(createIcon(matches ? 'circle-check' : 'circle-x'), ` ${message}`);
     resultLabel.className = `small ${matches ? 'status-ok' : 'status-error'}`;
   };
   urlInput.addEventListener('input', updateResult);
   methodSelect.addEventListener('change', updateResult);
+  bodyInput.addEventListener('input', updateResult);
   return createElement('div', { class: 'stack' },
     createElement('div', { class: 'help' }, t('request.testHelp')),
     createElement('div', { class: 'row' }, methodSelect, urlInput, resultLabel),
+    needsBody ? bodyInput : null,
   );
 }
 
@@ -372,7 +441,7 @@ function renderRequestTabContent(draft: Rule, state: RequestCardUiState, commitD
       if (!/^https?:\/\//i.test(request.url)) {
         return createElement('div', { class: 'help' }, t('request.paramsNeedUrl'));
       }
-      return renderKeyValueTable(params, { name: t('request.paramPlaceholder'), value: t('request.valuePlaceholder') },
+      return renderKeyValueTable(params, 'request-params', { name: t('request.paramPlaceholder'), value: t('request.valuePlaceholder') },
         () => { applyParamsToUrl(); onValueChanged(); },
         () => { applyParamsToUrl(); commitDraftChange(); });
     }
@@ -380,7 +449,7 @@ function renderRequestTabContent(draft: Rule, state: RequestCardUiState, commitD
       return createElement('div', { class: 'stack' },
         createElement('div', { class: 'help' },
           t('request.headersHelp')),
-        renderKeyValueTable(request.headers, { name: 'Authorization', value: 'Bearer …' }, onValueChanged, commitDraftChange),
+        renderKeyValueTable(request.headers, 'request-headers', { name: 'Authorization', value: 'Bearer …' }, onValueChanged, commitDraftChange),
       );
     case 'body': {
       const textarea = createElement('textarea', {
@@ -427,9 +496,18 @@ function renderResponsePanel(
   } else if (state.responseTab === 'preview') {
     let preview: string;
     try {
-      const body = draft.mode === 'mock' ? buildMockBody(draft.response.body) : applyBodyAction(result.body, draft.response.body);
-      const status = draft.response.status ?? (draft.mode === 'mock' ? 200 : result.status);
-      preview = `Status ${status}\n\n${tryFormatJson(body)}`;
+      const request = ensureCurlRequest(draft);
+      // Mostra as variáveis {{…}} já trocadas, como na primeira chamada desta requisição de teste.
+      const rule = renderRuleTemplates(draft, {
+        url: request.url, method: request.method, headers: request.headers, bodyText: request.body, hitCount: 1,
+      });
+      if (rule.mode === 'fail') {
+        preview = t('request.previewFail');
+      } else {
+        const body = rule.mode === 'mock' ? buildMockBody(rule.response.body) : applyBodyAction(result.body, rule.response.body);
+        const status = rule.response.status ?? (rule.mode === 'mock' ? 200 : result.status);
+        preview = `Status ${status}\n\n${tryFormatJson(body)}`;
+      }
     } catch (error) {
       preview = t('request.previewError', { error: (error as Error).message });
     }
@@ -501,6 +579,7 @@ export function renderRequestCard(draft: Rule, callbacks: RequestCardCallbacks):
     renderRequestBar(draft, state, { redrawEditor, commitDraftChange }, onValueChanged),
     state.isImportOpen ? renderImportArea(draft, state, { redrawEditor, commitDraftChange }) : null,
     renderInterceptPattern(draft, state, commitDraftChange, onValueChanged),
+    renderMatchConditions(draft, onValueChanged),
     renderTabs(requestTabs, state.requestTab, (tab) => { state.requestTab = tab; redrawEditor(); }),
     renderRequestTabContent(draft, state, commitDraftChange, onValueChanged),
     renderResponsePanel(draft, state, { redrawEditor, commitDraftChange }),
