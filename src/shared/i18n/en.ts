@@ -652,4 +652,6 @@ export const en: Record<TranslationKey, string> = {
   'log.action': 'Action',
   'log.inspectDiff': 'Inspect diff',
   'log.hideDiff': 'Hide diff',
+  'brand.websiteTitle': 'Open the WebHuttBr website (web.huttbr.com)',
+  'brand.shareTitle': 'Share WebHuttBr: opens web.huttbr.com',
 };

@@ -99,7 +99,7 @@ function buildPromoTileHtml(mark, tagline) {
 gap:22px;padding:0 32px;box-sizing:border-box;background:linear-gradient(135deg, ${CAPYBARA.elevated}, ${CAPYBARA.bg});
 font-family:system-ui;color:${CAPYBARA.text}">
 <img src="${toDataUrl(mark, 'image/png')}" style="width:120px;height:120px">
-<div><div style="font-size:38px;font-weight:700;color:${CAPYBARA.accent}">WebHuttBr</div>
+<div><div style="font-size:38px;font-weight:700;color:${CAPYBARA.text}">Web<span style="color:${CAPYBARA.accent}">HuttBr</span></div>
 <div style="font-size:19px;margin-top:6px;line-height:1.3">${tagline}</div></div>
 </body></html>`;
 }
@@ -110,7 +110,7 @@ function buildOgImageHtml(mark, panelImage, tagline) {
 background:radial-gradient(circle at 20% 30%, ${CAPYBARA.elevated}, ${CAPYBARA.bg});font-family:system-ui;color:${CAPYBARA.text}">
 <div style="position:absolute;left:64px;top:150px;width:430px">
 <img src="${toDataUrl(mark, 'image/png')}" style="width:132px;height:132px">
-<div style="font-size:60px;font-weight:700;color:${CAPYBARA.accent};margin-top:12px">WebHuttBr</div>
+<div style="font-size:60px;font-weight:700;color:${CAPYBARA.text};margin-top:12px">Web<span style="color:${CAPYBARA.accent}">HuttBr</span></div>
 <div style="font-size:30px;line-height:1.3;margin-top:8px">${tagline}</div></div>
 <img src="${toDataUrl(panelImage, 'image/webp')}" style="position:absolute;left:540px;top:70px;width:900px;border-radius:14px;
 box-shadow:0 0 0 1px ${CAPYBARA.accent}55,0 30px 80px #000c">

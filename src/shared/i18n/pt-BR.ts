@@ -650,6 +650,8 @@ export const ptBR = {
   'log.action': 'Ação',
   'log.inspectDiff': 'Ver antes × depois',
   'log.hideDiff': 'Ocultar comparação',
+  'brand.websiteTitle': 'Abrir o site do WebHuttBr (web.huttbr.com)',
+  'brand.shareTitle': 'Compartilhar o WebHuttBr: abre web.huttbr.com',
 } as const;
 
 export type TranslationKey = keyof typeof ptBR;

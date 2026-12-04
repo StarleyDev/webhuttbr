@@ -132,7 +132,7 @@ function renderNav(lang, page) {
   <div class="nav-inner">
     <a class="brand" href="${lang.base}${lang.dir}index.html">
       <img src="${lang.base}assets/webhuttbr-mark.png" alt="" width="28" height="28" />
-      <span>WebHuttBr</span>
+      <span class="brand-name">Web<span>HuttBr</span></span>
     </a>
     <nav>
       <a href="${lang.base}${lang.dir}help.html">${s.navHelp}</a>

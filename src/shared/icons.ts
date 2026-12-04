@@ -13,7 +13,7 @@
 import {
   Braces, Check, Clipboard, Clock, Ellipsis, Search, ChevronDown, CircleHelp, ChevronRight, ChevronUp, Circle, CircleCheck, CircleDot, CircleX, ClipboardPaste, Copy, Download,
   Eraser, FileJson, Folder, FolderPlus, Globe, Link2, Lock, Palette, PanelsTopLeft, Pause, Pencil, Plus, Radio,
-  RotateCw, ScrollText, Send, Settings, Shield, ShieldCheck, Square, Trash2, TriangleAlert, Upload, WandSparkles, X, createElement,
+  RotateCw, ScrollText, Send, Settings, Share2, Shield, ShieldCheck, Square, Trash2, TriangleAlert, Upload, WandSparkles, X, createElement,
   type IconNode,
 } from 'lucide';
 
@@ -52,6 +52,7 @@ const ICONS = {
   search: Search,
   send: Send,
   settings: Settings,
+  share: Share2,
   shield: Shield,
   'shield-check': ShieldCheck,
   square: Square,
