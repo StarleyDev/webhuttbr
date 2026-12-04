@@ -798,10 +798,16 @@ try {
     const branding = await extensionPage.evaluate(() => ({
       credit: document.querySelector('.made-by')?.textContent,
       href: document.querySelector('.made-by')?.getAttribute('href'),
+      coffee: document.querySelector('.buy-coffee')?.textContent,
+      coffeeHref: document.querySelector('.buy-coffee')?.getAttribute('href'),
+      // O rodapé cabe na largura mínima da barra (340 px): nada passa da borda.
+      footerFits: (() => { const f = document.querySelector('.made-by-footer'); return f.scrollWidth <= f.clientWidth; })(),
       icons: document.querySelectorAll('svg.icon').length,
     }));
     check('painel: crédito "com ♥ de Starley - Mestre Jedi" e ícones', branding.credit?.includes('com ♥ de Starley - Mestre Jedi')
       && branding.href === 'https://github.com/StarleyDev' && branding.icons >= 8, JSON.stringify(branding));
+    check('painel: botão "☕ Um café?" leva ao GitHub Sponsors e cabe no rodapé', branding.coffee === '☕ Um café?'
+      && branding.coffeeHref === 'https://github.com/sponsors/StarleyDev' && branding.footerFits, JSON.stringify(branding));
     await extensionPage.screenshot({ path: path.join(screenshotDir, 'painel-icones.png') });
   } finally {
     await freshBrowser.close();

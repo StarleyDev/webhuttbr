@@ -10,6 +10,8 @@ export const ptBR = {
   'badge.tabClosed': 'aba fechada',
   'badge.tabNumber': 'aba #{tabId}',
 
+  'brand.buyCoffee': '☕ Um café?',
+  'brand.buyCoffeeTitle': 'Gostou? Pague um café para o autor (GitHub Sponsors)',
   'brand.madeBy': 'com ♥ de {author}',
   'brand.mascotAlt': 'Mascote do WebHuttBr',
 

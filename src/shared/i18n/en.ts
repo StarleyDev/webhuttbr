@@ -12,6 +12,8 @@ export const en: Record<TranslationKey, string> = {
   'badge.tabClosed': 'tab closed',
   'badge.tabNumber': 'tab #{tabId}',
 
+  'brand.buyCoffee': '☕ Coffee?',
+  'brand.buyCoffeeTitle': 'Enjoying it? Buy the author a coffee (GitHub Sponsors)',
   'brand.madeBy': 'with ♥ from {author}',
   'brand.mascotAlt': 'WebHuttBr mascot',
 

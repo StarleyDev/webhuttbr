@@ -286,6 +286,12 @@ svg.icon[data-tone], [data-tone] > svg.icon { color: var(--tone); }
 .made-by:hover { color: var(--text); }
 .made-by img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; flex-shrink: 0; }
 .made-by-version { color: var(--text-muted); font-size: 10px; font-weight: 500; letter-spacing: .02em; }
+/* Apoio ao autor: discreto, mas com a cor de destaque para ser achado. Empurra a versão para a direita. */
+.buy-coffee {
+  margin-left: auto; padding: 2px 8px; border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 999px;
+  color: var(--accent-text); font-size: 11px; font-weight: 600; white-space: nowrap; text-decoration: none; transition: background .12s;
+}
+.buy-coffee:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); text-decoration: none; }
 
 /* ───────────── Listas chave/valor: até 6 linhas, o resto rola (src/panel/kv-scroll.ts) ───────────── */
 .kv-scroll { overflow-y: auto; overscroll-behavior: contain; }
