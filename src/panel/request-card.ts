@@ -1,0 +1,508 @@
+/**
+ * Card "Requisição" no estilo Postman: barra método + URL + Enviar + Importar cURL,
+ * abas Params / Headers / Body da requisição de teste, e o painel de resposta.
+ * Logo abaixo da barra fica o padrão de interceptação, que acompanha a URL da barra
+ * (origem + caminho) até o usuário editá-lo à mão.
+ */
+import { applyBodyAction, buildMockBody } from '../shared/body-transform';
+import { getUrlWithoutQuery } from '../shared/capture-to-rule';
+import { CurlParseError, buildCurlCommand, parseCurlCommand } from '../shared/curl-parser';
+import { createElement, showToast } from '../shared/dom';
+import { createIcon } from '../shared/icons';
+import { isDefaultRuleName, t, type TranslationKey } from '../shared/i18n';
+import { isUrlMatching } from '../shared/match';
+import type { CurlExecutionResult, CurlRequest, HeaderEntry, Rule, RuntimeMessage, UrlMatchType } from '../shared/types';
+
+export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'];
+
+/** Guarda a chave, não o texto: o idioma pode mudar com o painel aberto. */
+const MATCH_TYPE_LABEL_KEYS: Record<UrlMatchType, TranslationKey> = {
+  contains: 'match.contains',
+  equals: 'match.equals',
+  wildcard: 'match.wildcard',
+  regex: 'match.regex',
+};
+
+type RequestTab = 'params' | 'headers' | 'body' | 'test';
+type ResponseTab = 'body' | 'headers' | 'preview';
+
+/** Estado visual por regra, preservado entre redesenhos do editor. */
+interface RequestCardUiState {
+  requestTab: RequestTab;
+  responseTab: ResponseTab;
+  isImportOpen: boolean;
+  /** Padrão de interceptação acompanha a URL da barra? */
+  isPatternLinked?: boolean;
+  isSending: boolean;
+  result?: CurlExecutionResult;
+}
+const uiStateByRule = new Map<string, RequestCardUiState>();
+
+function getUiState(draft: Rule): RequestCardUiState {
+  let state = uiStateByRule.get(draft.id);
+  if (!state) {
+    state = { requestTab: 'params', responseTab: 'body', isImportOpen: false, isSending: false };
+    uiStateByRule.set(draft.id, state);
+  }
+  if (state.isPatternLinked === undefined) {
+    // Regra já salva: só fica vinculada se o padrão é exatamente o derivado da URL.
+    state.isPatternLinked = !draft.match.url || (!!draft.curl
+      && draft.match.matchType === 'contains'
+      && draft.match.url === getUrlWithoutQuery(draft.curl.url));
+  }
+  return state;
+}
+
+function tryFormatJson(text: string): string {
+  try {
+    return JSON.stringify(JSON.parse(text), null, 2);
+  } catch {
+    return text;
+  }
+}
+
+function formatSize(size: number): string {
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} kB`;
+  return `${(size / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** Requisição de teste da regra (cria a partir do padrão quando ainda não existe). */
+function ensureCurlRequest(draft: Rule): CurlRequest {
+  draft.curl ??= {
+    url: /^https?:\/\//i.test(draft.match.url) ? draft.match.url : '',
+    method: draft.match.methods[0] ?? 'GET',
+    headers: [],
+  };
+  return draft.curl;
+}
+
+/** URL da barra mudou: atualiza o padrão (se vinculado) e o nome padrão da regra. */
+function syncPatternFromRequest(draft: Rule, state: RequestCardUiState): void {
+  const request = ensureCurlRequest(draft);
+  if (state.isPatternLinked) {
+    draft.match.matchType = 'contains';
+    draft.match.url = getUrlWithoutQuery(request.url);
+    if (draft.match.methods.length <= 1) draft.match.methods = [request.method];
+  }
+  if (!draft.name.trim() || isDefaultRuleName(draft.name) || /^[A-Z]+ \//.test(draft.name)) {
+    try {
+      draft.name = `${request.method} ${new URL(request.url).pathname}`;
+    } catch {
+      // URL ainda incompleta: mantém o nome.
+    }
+  }
+}
+
+function renderTabs<T extends string>(tabs: Array<{ value: T; label: string }>, current: T, onSelect: (tab: T) => void): HTMLElement {
+  return createElement('div', { class: 'pm-tabs' },
+    ...tabs.map((tab) =>
+      createElement('button', {
+        type: 'button',
+        class: tab.value === current ? 'active' : '',
+        onclick: () => onSelect(tab.value),
+      }, tab.label),
+    ),
+  );
+}
+
+/** Tabela chave/valor no estilo Postman (usada em Params e Headers). */
+function renderKeyValueTable(
+  entries: HeaderEntry[],
+  placeholders: { name: string; value: string },
+  onValueChanged: () => void,
+  onStructureChanged: () => void,
+): HTMLElement {
+  const rows = entries.map((entry, index) =>
+    createElement('tr', {},
+      createElement('td', {}, createElement('input', {
+        type: 'text', class: 'mono', value: entry.name, placeholder: placeholders.name,
+        oninput: (e: Event) => { entry.name = (e.target as HTMLInputElement).value; onValueChanged(); },
+      })),
+      createElement('td', {}, createElement('input', {
+        type: 'text', class: 'mono', value: entry.value, placeholder: placeholders.value,
+        oninput: (e: Event) => { entry.value = (e.target as HTMLInputElement).value; onValueChanged(); },
+      })),
+      createElement('td', { style: 'width: 34px' }, createElement('button', {
+        class: 'btn btn-icon btn-danger', title: t('request.remove'),
+        onclick: () => { entries.splice(index, 1); onStructureChanged(); },
+      }, createIcon('x'))),
+    ),
+  );
+  return createElement('div', {},
+    createElement('table', { class: 'pm-kv' },
+      createElement('thead', {}, createElement('tr', {},
+        createElement('th', {}, t('request.key')), createElement('th', {}, t('request.value')), createElement('th', {}),
+      )),
+      createElement('tbody', {}, ...rows),
+    ),
+    createElement('button', {
+      class: 'btn', style: 'margin-top: 6px',
+      onclick: () => { entries.push({ name: '', value: '' }); onStructureChanged(); },
+    }, createIcon('plus', { tone: 'outgoing' }), ` ${t('request.add')}`),
+  );
+}
+
+function getQueryParams(url: string): HeaderEntry[] {
+  try {
+    return [...new URL(url).searchParams.entries()].map(([name, value]) => ({ name, value }));
+  } catch {
+    return [];
+  }
+}
+
+function setQueryParams(url: string, params: HeaderEntry[]): string {
+  try {
+    const parsed = new URL(url);
+    parsed.search = '';
+    for (const param of params) if (param.name) parsed.searchParams.append(param.name, param.value);
+    return parsed.toString();
+  } catch {
+    return url;
+  }
+}
+
+// ───────────────────────────── barra e importação ─────────────────────────────
+
+function renderImportArea(draft: Rule, state: RequestCardUiState, { redrawEditor, commitDraftChange }: Pick<RequestCardCallbacks, 'redrawEditor' | 'commitDraftChange'>): HTMLElement {
+  const textarea = createElement('textarea', {
+    rows: 6, spellcheck: 'false',
+    placeholder: t('request.curlPlaceholder'),
+  });
+  setTimeout(() => textarea.focus(), 0);
+
+  const applyCurl = () => {
+    let request: CurlRequest;
+    try {
+      request = parseCurlCommand(textarea.value);
+    } catch (error) {
+      showToast(error instanceof CurlParseError ? error.message : t('request.curlInvalid', { error: (error as Error).message }), 'error');
+      return;
+    }
+    draft.curl = request;
+    state.isPatternLinked = true;
+    state.isImportOpen = false;
+    state.result = undefined;
+    state.requestTab = request.body !== undefined ? 'body' : 'headers';
+    syncPatternFromRequest(draft, state);
+    commitDraftChange();
+    showToast(t('request.curlApplied', { method: request.method, url: request.url }));
+  };
+  textarea.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) applyCurl();
+  });
+
+  return createElement('div', { class: 'stack pm-import' },
+    createElement('div', { class: 'help' },
+      t('request.curlHelp')),
+    textarea,
+    createElement('div', { class: 'row' },
+      createElement('button', { class: 'btn btn-primary', onclick: applyCurl }, t('panel.import')),
+      createElement('button', { class: 'btn', onclick: () => { state.isImportOpen = false; redrawEditor(); } }, t('common.cancel')),
+    ),
+  );
+}
+
+async function sendTestRequest(draft: Rule, state: RequestCardUiState, redrawEditor: () => void): Promise<void> {
+  const request = ensureCurlRequest(draft);
+  if (!/^https?:\/\//i.test(request.url)) {
+    showToast(t('request.sendNeedsUrl'), 'error');
+    return;
+  }
+  state.isSending = true;
+  redrawEditor();
+  try {
+    const message: RuntimeMessage = { type: 'executeCurlRequest', request };
+    state.result = (await chrome.runtime.sendMessage(message)) as CurlExecutionResult;
+    state.responseTab = 'body';
+  } finally {
+    state.isSending = false;
+    redrawEditor();
+  }
+}
+
+function renderRequestBar(
+  draft: Rule,
+  state: RequestCardUiState,
+  { redrawEditor, commitDraftChange }: Pick<RequestCardCallbacks, 'redrawEditor' | 'commitDraftChange'>,
+  onValueChanged: () => void,
+): HTMLElement {
+  const request = ensureCurlRequest(draft);
+  const methodSelect = createElement('select', {
+    class: `pm-method method-${request.method.toLowerCase()}`,
+    onchange: (e: Event) => {
+      request.method = (e.target as HTMLSelectElement).value;
+      syncPatternFromRequest(draft, state);
+      commitDraftChange();
+    },
+  }, ...HTTP_METHODS.map((m) => createElement('option', { value: m, selected: m === request.method }, m)));
+
+  const urlInput = createElement('input', {
+    type: 'text', class: 'pm-url mono', value: request.url, spellcheck: 'false',
+    placeholder: t('request.urlPlaceholder'),
+    oninput: (e: Event) => {
+      request.url = (e.target as HTMLInputElement).value.trim();
+      syncPatternFromRequest(draft, state);
+      onValueChanged();
+    },
+    // Ao sair do campo, redesenha (padrão, params e nome refletem a URL nova).
+    onchange: () => commitDraftChange(),
+    onkeydown: (e: Event) => {
+      if ((e as KeyboardEvent).key === 'Enter') void sendTestRequest(draft, state, redrawEditor);
+    },
+  });
+
+  return createElement('div', { class: 'pm-bar' },
+    methodSelect,
+    urlInput,
+    createElement('button', {
+      class: 'btn btn-primary pm-send', disabled: state.isSending,
+      onclick: () => void sendTestRequest(draft, state, redrawEditor),
+    }, createIcon(state.isSending ? 'reload' : 'send'), ` ${state.isSending ? t('request.sending') : t('request.send')}`),
+    createElement('button', {
+      class: `btn ${state.isImportOpen ? 'active' : ''}`,
+      title: t('request.importCurlTitle'),
+      onclick: () => { state.isImportOpen = !state.isImportOpen; redrawEditor(); },
+    }, createIcon('clipboard-paste', { tone: 'incoming' }), ` ${t('request.importCurl')}`),
+    createElement('button', {
+      class: 'btn btn-icon', title: t('request.copyCurl'),
+      onclick: async () => {
+        await navigator.clipboard.writeText(buildCurlCommand(request));
+        showToast(t('request.curlCopied'));
+      },
+    }, createIcon('copy')),
+  );
+}
+
+// ───────────────────────────── padrão de interceptação ─────────────────────────────
+
+function renderInterceptPattern(draft: Rule, state: RequestCardUiState, commitDraftChange: () => void, onValueChanged: () => void): HTMLElement {
+  const typeSelect = createElement('select', {
+    style: 'width: 130px',
+    onchange: (e: Event) => {
+      draft.match.matchType = (e.target as HTMLSelectElement).value as UrlMatchType;
+      state.isPatternLinked = false;
+      commitDraftChange();
+    },
+  }, ...(Object.keys(MATCH_TYPE_LABEL_KEYS) as UrlMatchType[]).map((type) =>
+    createElement('option', { value: type, selected: draft.match.matchType === type }, t(MATCH_TYPE_LABEL_KEYS[type])),
+  ));
+
+  const patternInput = createElement('input', {
+    type: 'text', class: 'mono grow', value: draft.match.url, spellcheck: 'false',
+    placeholder: t('request.patternPlaceholder'),
+    oninput: (e: Event) => {
+      draft.match.url = (e.target as HTMLInputElement).value;
+      state.isPatternLinked = false;
+      linkLabel.textContent = '';
+      onValueChanged();
+    },
+  });
+
+  const isAnyMethod = draft.match.methods.length === 0;
+  const methodsSelect = createElement('select', {
+    style: 'width: 150px',
+    title: t('request.methodsTitle'),
+    onchange: (e: Event) => {
+      const value = (e.target as HTMLSelectElement).value;
+      draft.match.methods = value === '*' ? [] : [value];
+      onValueChanged();
+    },
+  },
+    createElement('option', { value: '*', selected: isAnyMethod }, t('request.anyMethod')),
+    ...HTTP_METHODS.map((m) => createElement('option', {
+      value: m, selected: draft.match.methods.length === 1 && draft.match.methods[0] === m,
+    }, t('request.onlyMethod', { method: m }))),
+    draft.match.methods.length > 1
+      ? createElement('option', { value: draft.match.methods[0], selected: true }, t('request.severalMethods', { methods: draft.match.methods.join(', ') }))
+      : null,
+  );
+
+  const linkLabel = createElement('span', { class: 'help', title: t('request.patternLinkedTitle') },
+    ...(state.isPatternLinked ? [createIcon('link', { tone: 'ref' }), ` ${t('request.patternLinked')}`] : []));
+
+  return createElement('div', { class: 'pm-intercept' },
+    createElement('span', { class: 'pm-intercept-label' }, t('request.interceptWhen')),
+    typeSelect,
+    patternInput,
+    methodsSelect,
+    linkLabel,
+    !state.isPatternLinked && draft.curl?.url
+      ? createElement('button', {
+          class: 'icon-button', title: t('request.relinkPattern'),
+          onclick: () => { state.isPatternLinked = true; syncPatternFromRequest(draft, state); commitDraftChange(); },
+        }, createIcon('link', { tone: 'ref' }))
+      : null,
+  );
+}
+
+function renderMatchTester(draft: Rule): HTMLElement {
+  const urlInput = createElement('input', { type: 'text', class: 'mono grow', placeholder: t('request.testUrlPlaceholder') });
+  const methodSelect = createElement('select', { style: 'width: 110px' },
+    ...HTTP_METHODS.map((m) => createElement('option', { value: m }, m)),
+  );
+  const resultLabel = createElement('span', { class: 'small', style: 'min-width: 110px' });
+  const updateResult = () => {
+    if (!urlInput.value) {
+      resultLabel.textContent = '';
+      return;
+    }
+    const urlMatches = isUrlMatching(urlInput.value, draft.match.url, draft.match.matchType);
+    const methodMatches = draft.match.methods.length === 0 || draft.match.methods.includes(methodSelect.value);
+    const matches = urlMatches && methodMatches;
+    resultLabel.replaceChildren(createIcon(matches ? 'circle-check' : 'circle-x'), ` ${matches ? t('request.testMatches') : urlMatches ? t('request.testMethodMismatch') : t('request.testNoMatch')}`);
+    resultLabel.className = `small ${matches ? 'status-ok' : 'status-error'}`;
+  };
+  urlInput.addEventListener('input', updateResult);
+  methodSelect.addEventListener('change', updateResult);
+  return createElement('div', { class: 'stack' },
+    createElement('div', { class: 'help' }, t('request.testHelp')),
+    createElement('div', { class: 'row' }, methodSelect, urlInput, resultLabel),
+  );
+}
+
+// ───────────────────────────── abas da requisição ─────────────────────────────
+
+function renderRequestTabContent(draft: Rule, state: RequestCardUiState, commitDraftChange: () => void, onValueChanged: () => void): HTMLElement {
+  const request = ensureCurlRequest(draft);
+  switch (state.requestTab) {
+    case 'params': {
+      const params = getQueryParams(request.url);
+      const applyParamsToUrl = () => { request.url = setQueryParams(request.url, params); syncPatternFromRequest(draft, state); };
+      if (!/^https?:\/\//i.test(request.url)) {
+        return createElement('div', { class: 'help' }, t('request.paramsNeedUrl'));
+      }
+      return renderKeyValueTable(params, { name: t('request.paramPlaceholder'), value: t('request.valuePlaceholder') },
+        () => { applyParamsToUrl(); onValueChanged(); },
+        () => { applyParamsToUrl(); commitDraftChange(); });
+    }
+    case 'headers':
+      return createElement('div', { class: 'stack' },
+        createElement('div', { class: 'help' },
+          t('request.headersHelp')),
+        renderKeyValueTable(request.headers, { name: 'Authorization', value: 'Bearer …' }, onValueChanged, commitDraftChange),
+      );
+    case 'body': {
+      const textarea = createElement('textarea', {
+        rows: 8, spellcheck: 'false', placeholder: t('request.bodyPlaceholder'),
+        oninput: (e: Event) => {
+          const value = (e.target as HTMLTextAreaElement).value;
+          request.body = value === '' ? undefined : value;
+          onValueChanged();
+        },
+      });
+      textarea.value = request.body ?? '';
+      return createElement('div', { class: 'stack' },
+        ['GET', 'HEAD'].includes(request.method)
+          ? createElement('div', { class: 'help' }, t('request.methodHasNoBody', { method: request.method }))
+          : null,
+        textarea,
+      );
+    }
+    case 'test':
+      return renderMatchTester(draft);
+  }
+}
+
+// ───────────────────────────── resposta ─────────────────────────────
+
+function renderResponsePanel(
+  draft: Rule,
+  state: RequestCardUiState,
+  { redrawEditor, commitDraftChange }: Pick<RequestCardCallbacks, 'redrawEditor' | 'commitDraftChange'>,
+): HTMLElement {
+  const result = state.result;
+  if (state.isSending) return createElement('div', { class: 'pm-response muted' }, t('request.sending'));
+  if (!result) {
+    return createElement('div', { class: 'pm-response pm-response-empty muted small' },
+      t('request.responseEmpty'));
+  }
+  if (!result.ok) {
+    return createElement('div', { class: 'pm-response status-error' }, t('request.sendFailed', { error: result.error ?? t('request.unknownError') }));
+  }
+
+  let content: HTMLElement;
+  if (state.responseTab === 'headers') {
+    content = createElement('pre', { class: 'code' }, result.headers.map((h) => `${h.name}: ${h.value}`).join('\n'));
+  } else if (state.responseTab === 'preview') {
+    let preview: string;
+    try {
+      const body = draft.mode === 'mock' ? buildMockBody(draft.response.body) : applyBodyAction(result.body, draft.response.body);
+      const status = draft.response.status ?? (draft.mode === 'mock' ? 200 : result.status);
+      preview = `Status ${status}\n\n${tryFormatJson(body)}`;
+    } catch (error) {
+      preview = t('request.previewError', { error: (error as Error).message });
+    }
+    content = createElement('div', { class: 'stack' },
+      createElement('div', { class: 'help' }, t('request.previewHelp')),
+      createElement('pre', { class: 'code' }, preview),
+    );
+  } else if (result.isBinary) {
+    content = createElement('div', { class: 'muted small' },
+      t('request.binaryResponse', { size: formatSize(result.totalBytes), type: result.contentType || t('listen.noContentType') }));
+  } else {
+    content = createElement('pre', { class: 'code', style: 'max-height: 360px' }, tryFormatJson(result.body));
+  }
+  // Resposta cortada não vira body da regra: a regra entregaria só o começo do JSON.
+  const canUseAsBody = !result.isBinary && !result.isTruncated;
+
+  const statusClass = result.status < 400 ? 'status-ok' : 'status-error';
+  return createElement('div', { class: 'pm-response stack' },
+    createElement('div', { class: 'row wrap' },
+      createElement('strong', {}, t('request.response')),
+      createElement('span', { class: statusClass }, `${result.status} ${result.statusText}`),
+      createElement('span', { class: 'muted small' }, `${result.durationMs} ms`),
+      createElement('span', { class: 'muted small' }, formatSize(result.totalBytes)),
+      createElement('div', { class: 'grow' }),
+      createElement('button', {
+        class: 'btn btn-primary', disabled: !canUseAsBody,
+        title: canUseAsBody ? t('request.useAsBodyTitle') : t('request.cannotUseAsBodyTitle'),
+        onclick: () => {
+          draft.response.body = { type: 'replace', content: tryFormatJson(result.body) };
+          commitDraftChange();
+          showToast(t('request.usedAsBody'));
+        },
+      }, createIcon('file-json', { tone: 'incoming' }), ` ${t('request.useAsBody')}`),
+    ),
+    renderTabs<ResponseTab>(
+      [{ value: 'body', label: 'Body' }, { value: 'headers', label: `Headers (${result.headers.length})` }, { value: 'preview', label: t('request.tabPreview') }],
+      state.responseTab,
+      (tab) => { state.responseTab = tab; redrawEditor(); },
+    ),
+    result.isTruncated && createElement('div', { class: 'status-warn small' },
+      t('request.truncatedNotice', { size: formatSize(result.totalBytes) })),
+    content,
+  );
+}
+
+export interface RequestCardCallbacks {
+  /** Só redesenha (troca de aba, abrir importação…): não marca a regra como alterada. */
+  redrawEditor: () => void;
+  /** A regra mudou e o editor precisa ser redesenhado. */
+  commitDraftChange: () => void;
+  /** A regra mudou num campo de texto (sem redesenhar, para não perder o foco). */
+  onValueChanged: () => void;
+}
+
+/** Card completo: barra, padrão de interceptação, abas da requisição e resposta. */
+export function renderRequestCard(draft: Rule, callbacks: RequestCardCallbacks): HTMLElement {
+  const { redrawEditor, commitDraftChange, onValueChanged } = callbacks;
+  const state = getUiState(draft);
+  const request = ensureCurlRequest(draft);
+  const requestTabs: Array<{ value: RequestTab; label: string }> = [
+    { value: 'params', label: `Params${getQueryParams(request.url).length ? ` (${getQueryParams(request.url).length})` : ''}` },
+    { value: 'headers', label: `Headers${request.headers.length ? ` (${request.headers.length})` : ''}` },
+    { value: 'body', label: 'Body' },
+    { value: 'test', label: t('request.tabTest') },
+  ];
+
+  return createElement('div', { class: 'card stack' },
+    createElement('h3', {}, t('request.title')),
+    renderRequestBar(draft, state, { redrawEditor, commitDraftChange }, onValueChanged),
+    state.isImportOpen ? renderImportArea(draft, state, { redrawEditor, commitDraftChange }) : null,
+    renderInterceptPattern(draft, state, commitDraftChange, onValueChanged),
+    renderTabs(requestTabs, state.requestTab, (tab) => { state.requestTab = tab; redrawEditor(); }),
+    renderRequestTabContent(draft, state, commitDraftChange, onValueChanged),
+    renderResponsePanel(draft, state, { redrawEditor, commitDraftChange }),
+  );
+}

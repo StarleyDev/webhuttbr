@@ -1,0 +1,163 @@
+<div align="center">
+
+<img src="docs/webhuttbr-mark.png" alt="WebHuttBr" width="120" />
+
+# WebHuttBr
+
+**Um interceptador de respostas para Chrome e Brave.**
+
+_Mude o status, os headers e o body que o site recebe — ou responda com um mock — para testar as
+telas difíceis de reproduzir: o 500, o cartão recusado, a lista vazia, a API lenta._
+
+[![Licença](https://img.shields.io/badge/licen%C3%A7a-Apache%202.0-ea580c?style=flat-square)](LICENSE)
+![Manifest V3](https://img.shields.io/badge/Manifest-V3-ea580c?style=flat-square)
+![Navegadores](https://img.shields.io/badge/Chrome%20·%20Brave-116%2B-ea580c?style=flat-square)
+![Idiomas](https://img.shields.io/badge/Português%20·%20English-ea580c?style=flat-square)
+
+[English](README.md) · **Português (Brasil)**
+
+<img src="docs/screenshots/rules-pt.webp" alt="O painel do WebHuttBr: regras agrupadas por cenário à esquerda, o editor da regra à direita" width="820" />
+
+</div>
+
+---
+
+> [!WARNING]
+> **Aviso honesto.** O WebHuttBr é novo. Ele é testado no **Brave e no Chrome 116+, no desktop**;
+> outros navegadores Chromium devem funcionar, mas não são testados, e o Firefox não é suportado.
+> Ele **ainda não está na Chrome Web Store**, então a instalação é pelo código-fonte. O motor
+> **Página** só vê as chamadas que o site faz por JavaScript; o **Completo** vê tudo, ao custo da
+> barra "está depurando este navegador". Se quebrar: bom, **na minha máquina funciona**.
+> PRs são bem-vindos. 🧡
+
+## Instalação
+
+```bash
+git clone https://github.com/StarleyDev/webhuttbr.git
+cd webhuttbr
+npm install
+npm run build
+```
+
+1. Abra `chrome://extensions` (Brave: `brave://extensions`).
+2. Ative o **Modo do desenvolvedor**.
+3. Clique em **Carregar sem compactação** e escolha a pasta `dist/`.
+
+Para atualizar: `git pull && npm run build` e ↻ no cartão da extensão. As abas já abertas
+continuam funcionando — a extensão entra nelas sozinha.
+
+## O que tem
+
+Tudo abaixo está pronto, testado de ponta a ponta num navegador de verdade, e na extensão hoje.
+
+### Regras
+
+| | |
+|---|---|
+| **Casar a requisição** | URL que *contém*, *é igual*, casa com *curinga* (`*`) ou *regex*, mais o método. **Testar padrão** diz se uma URL seria interceptada antes de salvar. |
+| **Alterar ou mockar** | *Alterar a resposta real*: a requisição vai ao servidor e o que volta é alterado. *Mock*: a requisição nem sai do navegador e a regra é a resposta. |
+| **Body** | Manter, trocar tudo, **alterar campos do JSON pelo caminho** (`data.items[0].price`, `$` para o documento inteiro) ou substituir por regex. |
+| **Status, headers, atraso** | Transforme um 200 em 401, adicione ou sobrescreva headers, ou segure a resposta alguns segundos para ver os loadings. |
+| **Prévia antes de salvar** | *Com a regra aplicada* mostra exatamente o que a página vai receber. |
+| **Regras que falham com segurança** | Uma regra que não consegue ser aplicada deixa passar a resposta original — regra quebrada nunca quebra o site. |
+
+### Dois motores, dois escopos
+
+| | |
+|---|---|
+| **Página (fetch/XHR)** | Troca as chamadas JavaScript do site dentro da própria página. Sem aviso, nada a anexar. |
+| **Completo (CDP)** | Usa o protocolo do DevTools: HTML, scripts, CSS, imagens e fetch/XHR. O navegador mostra a barra de depuração enquanto ele está ligado; fechar a barra pausa, e o popup oferece *Retomar*. |
+| **Global ou uma aba** | A regra vale para todas as abas ou só para a aba escolhida. Quando essa aba fecha, a regra se desliga e pode ser ligada a outra aba. |
+
+### Escute e clique
+
+<div align="center">
+<img src="docs/screenshots/listen-pt.webp" alt="Aba Escutar: requisições gravadas à esquerda, a resposta escolhida à direita com os botões Criar regra" width="720" />
+</div>
+
+| | |
+|---|---|
+| **Gravar o tráfego** | Comece a escutar uma aba (ou todas) e use o site normalmente: as requisições aparecem com headers e bodies. Respostas que uma regra já alterou ficam marcadas. |
+| **Uma regra num clique** | *Criar regra: alterar resposta* ou *mock* abre o editor com URL, método, padrão e o **body real da resposta** preenchidos — você só edita o que importa. |
+| **Direto num cenário** | Escolha o grupo onde as novas regras entram, e um cenário de teste inteiro sai de uma gravação. |
+| **Copiar como cURL** | Qualquer requisição gravada, pronta para o terminal ou para um colega. |
+
+### Um card de requisição, estilo Postman
+
+| | |
+|---|---|
+| **Importar cURL** | Cole o *Copy as cURL* do DevTools: método, URL, headers e body são preenchidos. |
+| **Enviar** | Faz a chamada de verdade — com Cookie e User-Agent — e mostra status, tempo, tamanho e headers. |
+| **Usar como body da regra** | A resposta real vira o ponto de partida da regra. |
+
+### Organização
+
+| | |
+|---|---|
+| **Grupos** | Um cenário por grupo (*Pagamento recusado*, *Carrinho vazio*), ligado e desligado de uma vez. **Arraste** uma regra para um grupo para movê-la. |
+| **Prioridade** | A ordem é a prioridade: vence a primeira regra ativa que casar. As setas sobem e descem a regra. |
+| **Uma lista que se ajusta** | Busca por nome ou URL, filtro por escopo, e a borda da lista pode ser arrastada para alargá-la. |
+| **Exportar / importar** | Todas as regras e grupos num JSON. A importação confere campo a campo; regras incompletas são ignoradas e contadas. |
+| **Log** | Toda resposta alterada nesta sessão do navegador, com a regra que agiu. |
+
+### O popup
+
+<div align="center">
+<img src="docs/screenshots/popup-pt.webp" alt="O popup: grupos, as regras que valem para a aba atual e as últimas respostas alteradas" width="300" />
+</div>
+
+O que vale para a aba em que você está: as regras dela, dentro dos seus grupos, cada regra e cada
+grupo com seu próprio switch, as
+últimas respostas alteradas, se cada motor está ativo, a escuta num clique e o painel aberto no
+lugar certo — o painel que já estiver aberto é reaproveitado, não duplicado.
+
+### Do seu jeito
+
+<div align="center">
+<img src="docs/screenshots/settings-pt.webp" alt="Configurações: idioma e paletas de cores" width="720" />
+</div>
+
+**Português (Brasil) ou inglês** — ou *Automático*, seguindo o navegador — trocado na hora no
+painel e no popup · **sete paletas de cores**, com a *Capivara*, o laranja do mascote, como
+padrão · uma aba **Ajuda** que explica cada parte e seus limites, a um clique do **?** do popup.
+
+## Seus dados ficam com você
+
+O WebHuttBr não tem backend. Regras, gravações e o log ficam no armazenamento da extensão neste
+navegador e não são enviados a lugar nenhum. As únicas requisições que ele faz são as que você
+pede (*Enviar* no card de requisição).
+
+- **O site só vê o que a regra precisa.** A página recebe o casamento e a resposta a entregar; o
+  cURL salvo com a regra — que pode ter Cookie e Authorization de outro site — fica dentro da extensão.
+- **A ponte não pode ser escutada.** As mensagens da extensão dentro da página usam nomes gerados
+  a cada build e guardam suas próprias cópias das funções do navegador de que dependem.
+- **A exportação é JSON puro.** O cURL salvo numa regra pode levar credenciais; revise o arquivo
+  antes de compartilhar.
+
+## Ajuda
+
+A aba **Ajuda** do painel cobre cada parte da extensão — regras, motores, escopo, grupos, escuta,
+cURL, popup, importação e exportação — e **o que ela não faz**.
+
+## Contribuindo
+
+O **[CONTRIBUTING.md](CONTRIBUTING.md)** (em inglês) tem o combinado de trabalho: comandos de build
+e teste, a organização do código, onde os dados ficam e a regra de tradução — todo texto que o
+usuário lê existe nos dois idiomas.
+
+## Apoie
+
+Se o WebHuttBr te poupou uma tarde fingindo um backend, considere
+[apoiar o desenvolvimento](https://github.com/sponsors/StarleyDev). 🧡
+
+## Licença
+
+Apache 2.0 — veja [LICENSE](LICENSE) e [NOTICE](NOTICE).
+
+---
+
+<div align="center">
+
+Feito por **[Starley - Mestre Jedi](https://github.com/StarleyDev)** com 🧡
+
+</div>

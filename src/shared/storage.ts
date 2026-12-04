@@ -1,0 +1,198 @@
+import type { Appearance, CdpStatus, Language, PanelLayout, HitLogEntry, ListenState, Rule, RuleGroup, Settings } from './types';
+
+/**
+ * Chaves de storage — cada uma guarda um único tipo de dado.
+ * local: persiste entre sessões. session: some ao fechar o navegador.
+ */
+export const STORAGE_KEYS = {
+  rules: 'webhutt.rules', // local — Rule[]
+  groups: 'webhutt.groups', // local — RuleGroup[]
+  settings: 'webhutt.settings', // local — Settings
+  appearance: 'webhutt.appearance', // local — Appearance (paleta de cores)
+  panelLayout: 'webhutt.panelLayout', // local — PanelLayout (largura da lista de regras)
+  language: 'webhutt.language', // local — Language (idioma da interface; ausente = idioma do navegador)
+  hitLog: 'webhutt.hitLog', // session — HitLogEntry[]
+  cdpStatus: 'webhutt.cdpStatus', // session — CdpStatus
+  listenState: 'webhutt.listenState', // session — ListenState (os content scripts recebem por mensagem)
+} as const;
+
+export const DEFAULT_LISTEN_STATE: ListenState = { active: false, scope: { type: 'global' }, engine: 'page' };
+
+export const DEFAULT_SETTINGS: Settings = { enabled: true };
+export const HIT_LOG_LIMIT = 300;
+
+export async function getRules(): Promise<Rule[]> {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.rules);
+  return (data[STORAGE_KEYS.rules] as Rule[] | undefined) ?? [];
+}
+
+/**
+ * Trava única para gravar regras e grupos. Vale entre service worker, painel e popup (mesma
+ * origem): sem ela, dois "ler → alterar → gravar" simultâneos fazem um apagar o outro
+ * (ex.: fechar uma janela com duas abas que têm regra de aba).
+ */
+const RULES_AND_GROUPS_LOCK = 'webhutt.rules-and-groups';
+
+function runWithRulesLock<T>(task: () => Promise<T>): Promise<T> {
+  return navigator.locks.request(RULES_AND_GROUPS_LOCK, task) as Promise<T>;
+}
+
+async function writeRules(rules: Rule[]): Promise<void> {
+  await chrome.storage.local.set({ [STORAGE_KEYS.rules]: rules });
+}
+
+async function writeGroups(groups: RuleGroup[]): Promise<void> {
+  await chrome.storage.local.set({ [STORAGE_KEYS.groups]: groups });
+}
+
+/** Lê as regras atuais, aplica a alteração e grava, sob a trava. Devolve a lista gravada. */
+export function updateRules(changeRules: (rules: Rule[]) => Rule[]): Promise<Rule[]> {
+  return runWithRulesLock(async () => {
+    const next = changeRules(await getRules());
+    await writeRules(next);
+    return next;
+  });
+}
+
+/** Lê os grupos atuais, aplica a alteração e grava, sob a trava. Devolve a lista gravada. */
+export function updateGroups(changeGroups: (groups: RuleGroup[]) => RuleGroup[]): Promise<RuleGroup[]> {
+  return runWithRulesLock(async () => {
+    const next = changeGroups(await getGroups());
+    await writeGroups(next);
+    return next;
+  });
+}
+
+/** Insere ou atualiza uma regra pelo id, mantendo a posição (ordem = prioridade). */
+export async function saveRule(rule: Rule): Promise<void> {
+  const updated = { ...rule, updatedAt: Date.now() };
+  await updateRules((rules) => {
+    const index = rules.findIndex((r) => r.id === rule.id);
+    return index >= 0 ? rules.map((r, i) => (i === index ? updated : r)) : [...rules, updated];
+  });
+}
+
+export async function removeRule(ruleId: string): Promise<void> {
+  await updateRules((rules) => rules.filter((r) => r.id !== ruleId));
+}
+
+export async function getGroups(): Promise<RuleGroup[]> {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.groups);
+  return (data[STORAGE_KEYS.groups] as RuleGroup[] | undefined) ?? [];
+}
+
+export function createGroup(name: string): RuleGroup {
+  return { id: crypto.randomUUID(), name, enabled: true, collapsed: false, createdAt: Date.now() };
+}
+
+/** Exclui o grupo; as regras dele ficam sem grupo (não são apagadas). */
+export async function removeGroup(groupId: string): Promise<void> {
+  await runWithRulesLock(async () => {
+    const [groups, rules] = await Promise.all([getGroups(), getRules()]);
+    await writeRules(rules.map((r) => (r.groupId === groupId ? { ...r, groupId: undefined } : r)));
+    await writeGroups(groups.filter((g) => g.id !== groupId));
+  });
+}
+
+/** Capivara (o laranja do mascote) é a padrão; quem escolheu outra paleta mantém a escolha. */
+export const DEFAULT_APPEARANCE: Appearance = { palette: 'capybara' };
+
+export async function getAppearance(): Promise<Appearance> {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.appearance);
+  return { ...DEFAULT_APPEARANCE, ...(data[STORAGE_KEYS.appearance] as Partial<Appearance> | undefined) };
+}
+
+export async function saveAppearance(appearance: Appearance): Promise<void> {
+  await chrome.storage.local.set({ [STORAGE_KEYS.appearance]: appearance });
+}
+
+export const DEFAULT_PANEL_LAYOUT: PanelLayout = { sidebarWidth: 340 };
+
+export async function getPanelLayout(): Promise<PanelLayout> {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.panelLayout);
+  const saved = data[STORAGE_KEYS.panelLayout] as Partial<PanelLayout> | undefined;
+  return {
+    sidebarWidth: typeof saved?.sidebarWidth === 'number' ? saved.sidebarWidth : DEFAULT_PANEL_LAYOUT.sidebarWidth,
+  };
+}
+
+export async function savePanelLayout(layout: PanelLayout): Promise<void> {
+  await chrome.storage.local.set({ [STORAGE_KEYS.panelLayout]: layout });
+}
+
+/** Idioma escolhido nas Configurações; undefined = ainda não escolheu (vale o do navegador). */
+export async function getLanguagePreference(): Promise<Language | undefined> {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.language);
+  return data[STORAGE_KEYS.language] as Language | undefined;
+}
+
+export async function saveLanguagePreference(language: Language): Promise<void> {
+  await chrome.storage.local.set({ [STORAGE_KEYS.language]: language });
+}
+
+/** Volta a seguir o idioma do navegador. */
+export async function removeLanguagePreference(): Promise<void> {
+  await chrome.storage.local.remove(STORAGE_KEYS.language);
+}
+
+export async function getSettings(): Promise<Settings> {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.settings);
+  return { ...DEFAULT_SETTINGS, ...(data[STORAGE_KEYS.settings] as Partial<Settings> | undefined) };
+}
+
+export async function saveSettings(settings: Settings): Promise<void> {
+  await chrome.storage.local.set({ [STORAGE_KEYS.settings]: settings });
+}
+
+export async function getHitLog(): Promise<HitLogEntry[]> {
+  const data = await chrome.storage.session.get(STORAGE_KEYS.hitLog);
+  return (data[STORAGE_KEYS.hitLog] as HitLogEntry[] | undefined) ?? [];
+}
+
+export async function saveHitLog(entries: HitLogEntry[]): Promise<void> {
+  await chrome.storage.session.set({ [STORAGE_KEYS.hitLog]: entries.slice(-HIT_LOG_LIMIT) });
+}
+
+export async function clearHitLog(): Promise<void> {
+  await chrome.storage.session.remove(STORAGE_KEYS.hitLog);
+}
+
+export async function getCdpStatus(): Promise<CdpStatus> {
+  const data = await chrome.storage.session.get(STORAGE_KEYS.cdpStatus);
+  return (data[STORAGE_KEYS.cdpStatus] as CdpStatus | undefined) ?? { attachedTabIds: [], suspendedByUser: false };
+}
+
+export async function saveCdpStatus(status: CdpStatus): Promise<void> {
+  await chrome.storage.session.set({ [STORAGE_KEYS.cdpStatus]: status });
+}
+
+export async function getListenState(): Promise<ListenState> {
+  const data = await chrome.storage.session.get(STORAGE_KEYS.listenState);
+  return (data[STORAGE_KEYS.listenState] as ListenState | undefined) ?? DEFAULT_LISTEN_STATE;
+}
+
+export async function saveListenState(state: ListenState): Promise<void> {
+  await chrome.storage.session.set({ [STORAGE_KEYS.listenState]: state });
+}
+
+export function createRuleId(): string {
+  return crypto.randomUUID();
+}
+
+export function createEmptyRule(partial: Partial<Rule> = {}): Rule {
+  const now = Date.now();
+  return {
+    id: createRuleId(),
+    name: 'Nova regra',
+    enabled: true,
+    scope: { type: 'global' },
+    engine: 'page',
+    match: { url: '', matchType: 'contains', methods: [] },
+    mode: 'modify',
+    response: { headers: [], body: { type: 'none' } },
+    delayMs: 0,
+    createdAt: now,
+    updatedAt: now,
+    ...partial,
+  };
+}

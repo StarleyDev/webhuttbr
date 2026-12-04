@@ -1,0 +1,164 @@
+<div align="center">
+
+<img src="docs/webhuttbr-mark.png" alt="WebHuttBr" width="120" />
+
+# WebHuttBr
+
+**A response interceptor for Chrome and Brave.**
+
+_Change the status, headers and body the site gets back — or answer with a mock — to test the
+screens that are hard to reproduce: the 500, the declined card, the empty list, the slow API._
+
+[![License](https://img.shields.io/badge/license-Apache%202.0-ea580c?style=flat-square)](LICENSE)
+![Manifest V3](https://img.shields.io/badge/Manifest-V3-ea580c?style=flat-square)
+![Browsers](https://img.shields.io/badge/Chrome%20·%20Brave-116%2B-ea580c?style=flat-square)
+![Languages](https://img.shields.io/badge/English%20·%20Português-ea580c?style=flat-square)
+
+**English** · [Português (Brasil)](README.pt-BR.md)
+
+<img src="docs/screenshots/rules-en.webp" alt="The WebHuttBr panel: rules grouped by scenario on the left, the rule editor on the right" width="820" />
+
+</div>
+
+---
+
+> [!WARNING]
+> **Honest disclaimer.** WebHuttBr is young. It is tested on **Brave and Chrome 116+, on the
+> desktop**; other Chromium browsers should work but are not tested, and Firefox is not supported.
+> It is **not in the Chrome Web Store yet**, so you install it from source. The **Page** engine only
+> sees calls the site makes from JavaScript; the **Full** engine sees everything, at the price of the
+> browser's "is debugging this browser" bar. If it breaks: well, **it works on my machine**.
+> PRs welcome. 🧡
+
+## Install
+
+```bash
+git clone https://github.com/StarleyDev/webhuttbr.git
+cd webhuttbr
+npm install
+npm run build
+```
+
+1. Open `chrome://extensions` (Brave: `brave://extensions`).
+2. Turn on **Developer mode**.
+3. Click **Load unpacked** and pick the `dist/` folder.
+
+To update: `git pull && npm run build`, then ↻ on the extension card. Tabs that are already open
+keep working — the extension enters them on its own.
+
+## What you get
+
+Everything below is built, tested end to end in a real browser, and in the extension today.
+
+### Rules
+
+| | |
+|---|---|
+| **Match a request** | URL that *contains*, *equals*, matches a *wildcard* (`*`) or a *regex*, plus the method. **Test pattern** tells you whether a URL would be intercepted before you save. |
+| **Change or mock** | *Change the real response*: the request goes to the server and what comes back is changed. *Mock*: the request never leaves the browser and the rule is the answer. |
+| **Body** | Keep it, replace it all, **change JSON fields by path** (`data.items[0].price`, `$` for the whole document), or swap with a regex. |
+| **Status, headers, delay** | Turn a 200 into a 401, add or override headers, or hold the response for a few seconds to see your spinners. |
+| **Preview before saving** | *With the rule applied* shows exactly what the page will receive. |
+| **Rules that fail safe** | A rule that cannot be applied lets the original response through — a broken rule never breaks the site. |
+
+### Two engines, two scopes
+
+| | |
+|---|---|
+| **Page (fetch/XHR)** | Swaps the site's JavaScript calls inside the page. No warning, nothing to attach. |
+| **Full (CDP)** | Uses the DevTools protocol: HTML, scripts, CSS, images and fetch/XHR. The browser shows its debugging bar while it is on; closing the bar pauses it, and the popup offers *Resume*. |
+| **Global or one tab** | A rule applies to every tab, or only to the tab you picked. When that tab closes, the rule turns itself off and can be linked to another tab. |
+
+### Listen, then click
+
+<div align="center">
+<img src="docs/screenshots/listen-en.webp" alt="Listen tab: recorded requests on the left, the chosen response on the right with Create rule buttons" width="720" />
+</div>
+
+| | |
+|---|---|
+| **Record the traffic** | Start listening on a tab (or all of them) and use the site as usual: requests show up with headers and bodies. Responses a rule already changed are marked. |
+| **A rule in one click** | *Create rule: change response* or *mock* opens the editor with the URL, method, pattern and the **real response body** filled in — you only edit what matters. |
+| **Straight into a scenario** | Pick the group new rules go into, and a whole test scenario comes out of one recording. |
+| **Copy as cURL** | Any recorded request, ready for the terminal or a teammate. |
+
+### A request card, Postman-style
+
+| | |
+|---|---|
+| **Import cURL** | Paste *Copy as cURL* from DevTools: method, URL, headers and body are filled in. |
+| **Send** | Makes the real call — Cookie and User-Agent included — and shows status, time, size and headers. |
+| **Use as rule body** | The real response becomes the starting point of the rule. |
+
+### Organize
+
+| | |
+|---|---|
+| **Groups** | One scenario per group (*Payment declined*, *Empty cart*), turned on and off at once. **Drag** a rule onto a group to move it there. |
+| **Priority** | Order is priority: the first active rule that matches wins. Arrows move a rule up and down. |
+| **A list that fits** | Search by name or URL, filter by scope, and drag the list's edge to make it wider. |
+| **Export / import** | Every rule and group in one JSON file. Imports are checked field by field; incomplete rules are skipped and counted. |
+| **Log** | Every response changed in this browser session, with the rule that acted. |
+
+### The popup
+
+<div align="center">
+<img src="docs/screenshots/popup-en.webp" alt="The popup: groups, the rules that apply to the current tab and the latest changed responses" width="300" />
+</div>
+
+What applies to the tab you are on: its rules, shown inside their groups, each rule and each group
+with its own switch, the latest
+changed responses, whether each engine is active, listening in one click, and the panel opened
+at the right place — the panel you already have open is reused, not duplicated.
+
+### Make it yours
+
+<div align="center">
+<img src="docs/screenshots/settings-en.webp" alt="Settings: language and color palettes" width="720" />
+</div>
+
+**English or Portuguese (Brazil)** — or *Automatic*, following the browser — switched live in
+the panel and popup · **seven color palettes**, with *Capybara*, the mascot's orange, as the
+default · a **Help** tab that explains every part and its limits, one click from the **?** in the popup.
+
+## Your data stays yours
+
+WebHuttBr has no backend. Rules, recordings and the log live in this browser's extension storage
+and are never sent anywhere. The only requests it makes are the ones you ask for (*Send* on a
+request card).
+
+- **The site sees only what a rule needs.** The page receives the match and the response to
+  deliver; the cURL saved with a rule — which can hold another site's Cookie and Authorization —
+  stays inside the extension.
+- **The bridge cannot be listened to.** The extension's messages inside the page use names
+  generated anew on every build and keep their own copies of the browser functions they rely on.
+- **Exports are plain JSON.** A rule's saved cURL can carry credentials; review the file before
+  sharing it.
+
+## Help
+
+The **Help** tab in the panel covers each part of the extension — rules, engines, scope, groups,
+listening, cURL, the popup, import and export — and **what it does not do**.
+
+## Contributing
+
+**[CONTRIBUTING.md](CONTRIBUTING.md)** has the working agreement: build and test commands, the
+code layout, where data is stored, and the translation rule — every string a user reads exists in
+both languages.
+
+## Sponsor
+
+If WebHuttBr saves you an afternoon of faking a backend, consider
+[sponsoring its development](https://github.com/sponsors/StarleyDev). 🧡
+
+## License
+
+Apache 2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+---
+
+<div align="center">
+
+Made by **[Starley - Mestre Jedi](https://github.com/StarleyDev)** with 🧡
+
+</div>

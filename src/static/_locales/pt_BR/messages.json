@@ -1,0 +1,9 @@
+{
+  "extensionName": {
+    "message": "WebHuttBr — Interceptador de respostas",
+    "description": "Nome na Chrome Web Store, em chrome://extensions e na barra de depuração."
+  },
+  "extensionDescription": {
+    "message": "Intercepta e altera respostas de requisições (status, headers e body), por aba ou em todas as abas."
+  }
+}

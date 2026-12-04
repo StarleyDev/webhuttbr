@@ -1,0 +1,9 @@
+{
+  "extensionName": {
+    "message": "WebHuttBr — Response interceptor",
+    "description": "Name in the Chrome Web Store, chrome://extensions and the debugging bar."
+  },
+  "extensionDescription": {
+    "message": "Intercepts and changes request responses (status, headers and body), per tab or across all tabs."
+  }
+}

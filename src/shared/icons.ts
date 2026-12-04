@@ -1,0 +1,90 @@
+/**
+ * Ícones da interface: Lucide, o mesmo conjunto do GitHuttBr (lá via lucide-react, aqui o
+ * pacote sem framework). Só os ícones importados aqui entram no bundle.
+ *
+ * `tone` segue o GitHuttBr: é o papel do ícone, não uma cor. O CSS mapeia cada papel numa cor
+ * do tema ([data-tone] em styles.css); ícone sem tom fica na cor do texto.
+ * - `incoming`: o que vem do servidor (escuta, importar, enviar).
+ * - `outgoing`: o que cria ou publica (nova regra, exportar).
+ * - `ref`: navegação e organização (grupos, painel, escopo).
+ * - `shelf`: o que fica em espera (pausado, aviso).
+ * - `guard`: o que apaga ou para (excluir, parar).
+ */
+import {
+  Check, ChevronDown, CircleHelp, ChevronRight, ChevronUp, Circle, CircleCheck, CircleDot, CircleX, ClipboardPaste, Copy, Download,
+  Eraser, FileJson, Folder, FolderPlus, Globe, Link2, Palette, PanelsTopLeft, Pause, Pencil, Plus, Radio,
+  RotateCw, ScrollText, Send, Settings, Square, Trash2, TriangleAlert, Upload, WandSparkles, X, createElement,
+  type IconNode,
+} from 'lucide';
+
+const ICONS = {
+  check: Check,
+  'chevron-down': ChevronDown,
+  'chevron-right': ChevronRight,
+  'chevron-up': ChevronUp,
+  circle: Circle,
+  'circle-check': CircleCheck,
+  'circle-dot': CircleDot,
+  'circle-x': CircleX,
+  'clipboard-paste': ClipboardPaste,
+  copy: Copy,
+  download: Download,
+  eraser: Eraser,
+  'file-json': FileJson,
+  folder: Folder,
+  help: CircleHelp,
+  'folder-plus': FolderPlus,
+  globe: Globe,
+  link: Link2,
+  palette: Palette,
+  panel: PanelsTopLeft,
+  pause: Pause,
+  pencil: Pencil,
+  plus: Plus,
+  radio: Radio,
+  reload: RotateCw,
+  'scroll-text': ScrollText,
+  send: Send,
+  settings: Settings,
+  square: Square,
+  trash: Trash2,
+  warning: TriangleAlert,
+  upload: Upload,
+  wand: WandSparkles,
+  x: X,
+} satisfies Record<string, IconNode>;
+
+export type IconName = keyof typeof ICONS;
+export type IconTone = 'incoming' | 'outgoing' | 'ref' | 'shelf' | 'guard';
+
+/** Tamanho padrão do GitHuttBr nos botões e menus. */
+const DEFAULT_ICON_SIZE = 13;
+
+export function createIcon(name: IconName, options: { size?: number; tone?: IconTone } = {}): SVGElement {
+  const size = options.size ?? DEFAULT_ICON_SIZE;
+  const icon = createElement(ICONS[name], {
+    width: size,
+    height: size,
+    class: 'icon',
+    'aria-hidden': 'true',
+    ...(options.tone ? { 'data-tone': options.tone } : {}),
+  });
+  return icon;
+}
+
+function isIconName(value: string): value is IconName {
+  return value in ICONS;
+}
+
+/**
+ * Coloca os ícones declarados no HTML estático: `<button data-icon="plus" data-tone="outgoing">`.
+ * O ícone entra antes do texto; chamar de novo não duplica.
+ */
+export function insertIconsFromDataAttributes(root: ParentNode = document): void {
+  for (const element of root.querySelectorAll<HTMLElement>('[data-icon]')) {
+    const name = element.dataset.icon ?? '';
+    if (!isIconName(name) || element.querySelector(':scope > svg.icon')) continue;
+    const tone = element.dataset.tone as IconTone | undefined;
+    element.prepend(createIcon(name, { tone }));
+  }
+}

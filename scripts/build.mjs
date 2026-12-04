@@ -1,0 +1,74 @@
+// Build da extensão: cada entrada vira um IIFE único (sem chunks compartilhados),
+// requisito para o content script do mundo MAIN e para o service worker.
+import * as esbuild from 'esbuild';
+import { createHash, randomBytes } from 'node:crypto';
+import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
+const isWatch = process.argv.includes('--watch');
+const outdir = 'dist';
+
+const entryPoints = {
+  background: 'src/background/index.ts',
+  'content-isolated': 'src/content/isolated.ts',
+  'content-main': 'src/content/main.ts',
+  popup: 'src/popup/popup.ts',
+  panel: 'src/panel/panel.ts',
+};
+
+/** @type {esbuild.BuildOptions} */
+const options = {
+  entryPoints,
+  outdir,
+  bundle: true,
+  format: 'iife',
+  target: 'chrome111',
+  // Id único por build: os eventos entre content scripts levam esse id, então scripts
+  // órfãos de uma versão anterior (extensão recarregada) não conversam com os novos.
+  // Parte aleatória: o nome dos eventos da ponte não pode ser adivinhado pelo site a partir da data.
+  define: { __BUILD_ID__: JSON.stringify(`${Date.now().toString(36)}${randomBytes(6).toString('hex')}`) },
+  sourcemap: isWatch ? 'inline' : false,
+  logLevel: 'info',
+};
+
+/**
+ * Acrescenta `?v=<hash do arquivo>` às imagens de icons/ referenciadas nos HTML.
+ * O navegador guarda o favicon pelo endereço: sem isso, trocar a arte do ícone deixava
+ * a aba do painel com o favicon antigo mesmo depois de recarregar a extensão.
+ */
+async function addVersionToIconUrls() {
+  const htmlFiles = (await readdir(outdir)).filter((name) => name.endsWith('.html'));
+  for (const name of htmlFiles) {
+    const file = path.join(outdir, name);
+    const html = await readFile(file, 'utf8');
+    const iconPaths = [...new Set([...html.matchAll(/(?:src|href)="(icons\/[^"?]+)"/g)].map((m) => m[1]))];
+    let versioned = html;
+    for (const iconPath of iconPaths) {
+      const hash = createHash('sha256').update(await readFile(path.join(outdir, iconPath))).digest('hex').slice(0, 10);
+      versioned = versioned.replaceAll(`"${iconPath}"`, `"${iconPath}?v=${hash}"`);
+    }
+    await writeFile(file, versioned);
+  }
+}
+
+async function copyStaticFiles() {
+  await cp('src/static', outdir, { recursive: true });
+  // A extensão empacotada leva a licença e os avisos de terceiros (Lucide) junto.
+  await cp('LICENSE', path.join(outdir, 'LICENSE'));
+  await cp('NOTICE', path.join(outdir, 'NOTICE'));
+  await addVersionToIconUrls();
+}
+
+await rm(outdir, { recursive: true, force: true });
+await mkdir(outdir, { recursive: true });
+await copyStaticFiles();
+
+if (isWatch) {
+  const ctx = await esbuild.context({
+    ...options,
+    plugins: [{ name: 'copy-static', setup: (b) => b.onEnd(copyStaticFiles) }],
+  });
+  await ctx.watch();
+} else {
+  await esbuild.build(options);
+}

@@ -1,0 +1,281 @@
+/*
+ * Paletas (Configurações → Aparência). Cada uma redefine só as variáveis; o resto do CSS
+ * usa var(...). A escolha fica em <html data-palette="..."> (src/shared/appearance.ts).
+ * Sem data-palette vale a padrão (Capivara, o laranja do mascote), que também é a dos HTML antes do script rodar.
+ */
+/* Capivara (padrão): o laranja do mascote. */
+:root {
+  --bg: #13100d;
+  --bg-elevated: #1c1712;
+  --bg-input: #261f18;
+  --bg-sunken: #17130f;
+  --bg-hover: #1f1913;
+  --bg-selected: #2c1d10;
+  --border: #3a2e23;
+  --text: #f1e9e1;
+  --text-muted: #a89a8c;
+  --accent: #ea580c;
+  --accent-hover: #c2410c;
+  --accent-contrast: #fff;
+  --accent-text: #fdba74;
+  --link: #fb923c;
+  --tab-indicator: #22d3ee;
+  --switch-off: #4a3d31;
+  --ok: #22c55e;
+  --warn: #f59e0b;
+  --danger: #ef4444;
+  --tone-incoming: #fb923c;
+  --tone-ref: #60a5fa;
+  --method-get: #4ade80;
+  --method-post: #fbbf24;
+  --method-put: #60a5fa;
+  --method-patch: #c084fc;
+  --method-delete: #f87171;
+  --method-other: #a1a1aa;
+  --badge-bg: #3a2e23;
+  --radius: 8px;
+  --mono: ui-monospace, 'JetBrains Mono', 'Fira Code', Menlo, Consolas, monospace;
+  color-scheme: dark;
+}
+
+/* Roxo: a paleta original do WebHuttBr. */
+:root[data-palette='purple'] {
+  --bg: #0f1117; --bg-elevated: #171a23; --bg-input: #1e2230; --bg-sunken: #131722; --bg-hover: #151925;
+  --bg-selected: #1d1830; --border: #2a2f3e; --text: #e6e8ef; --text-muted: #8b91a5; --accent: #7c3aed;
+  --accent-hover: #6d28d9; --accent-text: #c4b5fd; --link: #a78bfa; --tab-indicator: #f97316;
+  --switch-off: #3a3f50; --badge-bg: #2a2f3e; --tone-incoming: #a78bfa;
+}
+
+/* Oceano: azul. */
+:root[data-palette='ocean'] {
+  --bg: #0b1220; --bg-elevated: #111a2b; --bg-input: #16223a; --bg-sunken: #0e1828;
+  --bg-hover: #13203a; --bg-selected: #0f2744; --border: #24324d;
+  --text: #e4ecf7; --text-muted: #8798b3;
+  --accent: #0284c7; --accent-hover: #0369a1; --accent-text: #7dd3fc; --link: #38bdf8;
+  --tab-indicator: #f97316; --switch-off: #2e3d58; --badge-bg: #24324d;
+  --tone-incoming: #38bdf8; --tone-ref: #a5b4fc;
+}
+
+/* Floresta: verde. */
+:root[data-palette='forest'] {
+  --bg: #0c1210; --bg-elevated: #121a17; --bg-input: #18241f; --bg-sunken: #0f1814;
+  --bg-hover: #142019; --bg-selected: #10291f; --border: #24352d;
+  --text: #e3efe8; --text-muted: #89a396;
+  --accent: #059669; --accent-hover: #047857; --accent-text: #6ee7b7; --link: #34d399;
+  --tab-indicator: #f97316; --switch-off: #2f4238; --badge-bg: #24352d;
+  --tone-incoming: #34d399;
+}
+
+/* Rubi: vermelho-rosado. */
+:root[data-palette='ruby'] {
+  --bg: #130d10; --bg-elevated: #1b1316; --bg-input: #24191d; --bg-sunken: #170f12;
+  --bg-hover: #1f1519; --bg-selected: #2a1219; --border: #3a262d;
+  --text: #f3e6ea; --text-muted: #a8909a;
+  --accent: #e11d48; --accent-hover: #be123c; --accent-text: #fda4af; --link: #fb7185;
+  --tab-indicator: #fbbf24; --switch-off: #48323a; --badge-bg: #3a262d;
+  --tone-incoming: #fb7185;
+}
+
+/* Índigo: o tom do GitHuttBr, com fundo neutro. */
+:root[data-palette='indigo'] {
+  --bg: #0e0f13; --bg-elevated: #16171d; --bg-input: #1d1f27; --bg-sunken: #121318;
+  --bg-hover: #181a21; --bg-selected: #1c1d33; --border: #2a2c37;
+  --text: #e6e8ef; --text-muted: #8b91a5;
+  --accent: #6366f1; --accent-hover: #4f46e5; --accent-text: #a5b4fc; --link: #818cf8;
+  --tab-indicator: #f97316; --switch-off: #3a3f50; --badge-bg: #2a2c37;
+  --tone-incoming: #818cf8;
+}
+
+/* Claro: fundo branco, para ambientes iluminados. */
+:root[data-palette='light'] {
+  --bg: #f5f6fa; --bg-elevated: #ffffff; --bg-input: #eef0f5; --bg-sunken: #f0f2f7;
+  --bg-hover: #eceef4; --bg-selected: #ede7fd; --border: #d6dae4;
+  --text: #1c2030; --text-muted: #5d6478;
+  --accent: #7c3aed; --accent-hover: #6d28d9; --accent-text: #6d28d9; --link: #6d28d9;
+  --tab-indicator: #ea580c; --switch-off: #c3c8d4; --badge-bg: #e3e6ee;
+  --ok: #15803d; --warn: #b45309; --danger: #dc2626;
+  --tone-incoming: #7c3aed; --tone-ref: #2563eb;
+  --method-get: #15803d; --method-post: #b45309; --method-put: #1d4ed8;
+  --method-patch: #7e22ce; --method-delete: #b91c1c; --method-other: #52525b;
+  color-scheme: light;
+}
+:root[data-palette='light'] .badge-global { background: #dbeafe; color: #1e40af; }
+:root[data-palette='light'] .badge-tab { background: #ede9fe; color: #5b21b6; }
+:root[data-palette='light'] .badge-orphan { background: #ffedd5; color: #9a3412; }
+:root[data-palette='light'] .badge-cdp { background: #fef3c7; color: #92400e; }
+:root[data-palette='light'] .badge-mock { background: #d1fae5; color: #065f46; }
+
+* { box-sizing: border-box; }
+
+/* Até o idioma salvo ser aplicado (translateStaticElements), o HTML em português não aparece. */
+html.i18n-pending body { visibility: hidden; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.45 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+h1, h2, h3 { margin: 0; font-weight: 600; }
+h2 { font-size: 14px; }
+h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); }
+
+a { color: var(--link); }
+
+.muted { color: var(--text-muted); }
+.mono { font-family: var(--mono); }
+.small { font-size: 11px; }
+.row { display: flex; gap: 8px; align-items: center; }
+.row.wrap { flex-wrap: wrap; }
+.grow { flex: 1; min-width: 0; }
+.stack { display: flex; flex-direction: column; gap: 8px; }
+.hidden { display: none !important; }
+
+input[type='text'], input[type='number'], input[type='search'], select, textarea {
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  padding: 6px 8px;
+  font: inherit;
+  width: 100%;
+}
+textarea { font-family: var(--mono); font-size: 12px; resize: vertical; min-height: 90px; }
+input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+
+label.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-muted); }
+label.check { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+
+.btn {
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 6px 12px;
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn:hover { border-color: var(--accent); }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
+.btn-primary:hover { background: var(--accent-hover); }
+.btn-danger:hover { border-color: var(--danger); color: var(--danger); }
+.btn-icon { padding: 2px 8px; }
+.btn:disabled { opacity: .45; cursor: default; }
+
+/* Interruptor liga/desliga */
+.switch { position: relative; display: inline-block; width: 34px; height: 18px; flex-shrink: 0; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.switch span {
+  position: absolute; inset: 0; background: var(--switch-off); border-radius: 18px; transition: .15s; cursor: pointer;
+}
+.switch span::before {
+  content: ''; position: absolute; width: 14px; height: 14px; left: 2px; top: 2px;
+  background: #fff; border-radius: 50%; transition: .15s;
+}
+.switch input:checked + span { background: var(--accent); }
+.switch input:checked + span::before { transform: translateX(16px); }
+
+.badge {
+  display: inline-block; font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 10px;
+  background: var(--badge-bg); color: var(--text-muted); text-transform: uppercase; letter-spacing: .03em;
+}
+.badge-global { background: #1e3a5f; color: #93c5fd; }
+.badge-tab { background: #3b2a5f; color: #c4b5fd; }
+.badge-orphan { background: #4a2a1a; color: #fdba74; }
+.badge-cdp { background: #4a3a10; color: #fcd34d; }
+.badge-mock { background: #134e3a; color: #6ee7b7; }
+
+.card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+}
+
+.toast {
+  position: fixed; right: 16px; bottom: 16px; padding: 10px 14px; border-radius: 6px;
+  background: var(--bg-elevated); border: 1px solid var(--ok); z-index: 100; max-width: 360px;
+}
+.toast-error { border-color: var(--danger); }
+
+.status-ok { color: var(--ok); }
+.status-warn { color: var(--warn); }
+.status-error { color: var(--danger); }
+
+pre.code {
+  background: var(--bg-input); border: 1px solid var(--border); border-radius: 6px; padding: 8px;
+  font-family: var(--mono); font-size: 12px; overflow: auto; max-height: 280px; margin: 0;
+  white-space: pre-wrap; word-break: break-all;
+}
+
+.help { font-size: 11px; color: var(--text-muted); }
+
+/* ───────────── Card de requisição no estilo Postman ───────────── */
+.pm-bar {
+  display: flex; align-items: stretch; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--bg-input); overflow: hidden;
+}
+.pm-bar select.pm-method {
+  width: 110px; border: 0; border-right: 1px solid var(--border); border-radius: 0;
+  font-weight: 700; font-family: var(--mono); background: transparent;
+}
+.pm-bar input.pm-url { border: 0; border-radius: 0; background: transparent; flex: 1; min-width: 0; font-size: 13px; }
+.pm-bar input.pm-url:focus, .pm-bar select:focus { outline: none; }
+.pm-bar:focus-within { border-color: var(--accent); }
+.pm-bar .btn { border: 0; border-left: 1px solid var(--border); border-radius: 0; }
+.pm-bar .pm-send { padding: 6px 18px; font-weight: 600; }
+.btn.active { border-color: var(--accent); color: var(--accent-text); }
+
+.method-get { color: var(--method-get) !important; }
+.method-post { color: var(--method-post) !important; }
+.method-put { color: var(--method-put) !important; }
+.method-patch { color: var(--method-patch) !important; }
+.method-delete { color: var(--method-delete) !important; }
+.method-options, .method-head { color: var(--method-other) !important; }
+
+.pm-intercept {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+  background: var(--bg-sunken); border: 1px dashed var(--border); border-radius: 6px;
+}
+.pm-intercept-label { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+
+.pm-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); }
+.pm-tabs button {
+  background: none; border: 0; border-bottom: 2px solid transparent; color: var(--text-muted);
+  padding: 6px 12px; cursor: pointer; font: inherit; margin-bottom: -1px;
+}
+.pm-tabs button:hover { color: var(--text); }
+.pm-tabs button.active { color: var(--text); border-bottom-color: var(--tab-indicator); }
+
+table.pm-kv { width: 100%; border-collapse: collapse; }
+table.pm-kv th { text-align: left; font-size: 11px; font-weight: 500; color: var(--text-muted); padding: 4px 6px; }
+table.pm-kv td { padding: 2px 4px 2px 0; }
+table.pm-kv td input { border-radius: 4px; }
+
+.pm-import { background: var(--bg-sunken); border: 1px solid var(--accent); border-radius: 6px; padding: 10px; }
+.pm-response { border-top: 1px solid var(--border); padding-top: 10px; margin-top: 4px; }
+.pm-response-empty { text-align: center; padding: 14px 0 4px; }
+
+/* ───────────── Ícones (Lucide) e tons, como no GitHuttBr ───────────── */
+svg.icon { flex-shrink: 0; vertical-align: -2px; }
+.btn, .icon-button, .pm-tabs button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+svg.icon { pointer-events: none; }
+[data-tone='incoming'] { --tone: var(--tone-incoming); }
+[data-tone='outgoing'] { --tone: var(--ok); }
+[data-tone='ref'] { --tone: var(--tone-ref); }
+[data-tone='shelf'] { --tone: var(--warn); }
+[data-tone='guard'] { --tone: var(--danger); }
+svg.icon[data-tone], [data-tone] > svg.icon { color: var(--tone); }
+.btn-primary svg.icon, .btn-primary > svg.icon[data-tone] { color: currentColor; }
+
+/* ───────────── Crédito do autor (rodapé, como nas configurações do GitHuttBr) ───────────── */
+.made-by-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.made-by {
+  display: flex; align-items: center; gap: 5px; color: var(--text-muted); font-size: 11px; font-weight: 600;
+  text-decoration: none; transition: color .12s;
+}
+.made-by:hover { color: var(--text); }
+.made-by img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; flex-shrink: 0; }
+.made-by-version { color: var(--text-muted); font-size: 10px; font-weight: 500; letter-spacing: .02em; }

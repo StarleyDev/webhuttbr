@@ -1,0 +1,107 @@
+/** Aba Configurações do painel: idioma e paleta de cores (Aparência). */
+import { PALETTE_OPTIONS, type PaletteOption, applyPaletteToDocument } from '../shared/appearance';
+import { createElement, getElementById, showToast } from '../shared/dom';
+import { LANGUAGE_OPTIONS, detectBrowserLanguage, isLanguage, setCurrentLanguage, t } from '../shared/i18n';
+import { createIcon } from '../shared/icons';
+import {
+  STORAGE_KEYS, getAppearance, getLanguagePreference, removeLanguagePreference, saveAppearance, saveLanguagePreference,
+} from '../shared/storage';
+import type { Language, PaletteId } from '../shared/types';
+
+/** Miniatura da interface pintada com a paleta: fundo, cartão, botão de destaque e texto. */
+function createPalettePreview(option: PaletteOption): HTMLElement {
+  const { bg, elevated, accent, text } = option.swatches;
+  return createElement('div', { class: 'palette-preview', style: `background: ${bg}` },
+    createElement('div', { class: 'palette-preview-card', style: `background: ${elevated}` },
+      createElement('span', { class: 'palette-preview-line', style: `background: ${text}` }),
+      createElement('span', { class: 'palette-preview-line short', style: `background: ${text}` }),
+      createElement('span', { class: 'palette-preview-button', style: `background: ${accent}` }),
+    ),
+  );
+}
+
+function createPaletteCard(option: PaletteOption, selected: PaletteId, onSelect: (id: PaletteId) => void): HTMLElement {
+  const isSelected = option.id === selected;
+  return createElement('button', {
+    type: 'button',
+    class: `palette-card ${isSelected ? 'selected' : ''}`,
+    'aria-pressed': String(isSelected),
+    title: t(option.descriptionKey),
+    onclick: () => onSelect(option.id),
+  },
+    createPalettePreview(option),
+    createElement('div', { class: 'palette-card-title' },
+      createElement('span', { class: 'grow' }, t(option.nameKey)),
+      isSelected ? createIcon('check', { tone: 'outgoing' }) : null,
+    ),
+    createElement('div', { class: 'help' }, t(option.descriptionKey)),
+  );
+}
+
+/**
+ * Troca o idioma desta aba na hora (via `onLanguageApplied`) e salva; o popup e as outras
+ * abas do painel recebem pelo storage (watchLanguageChanges).
+ */
+function createLanguageSection(savedLanguage: Language | undefined, onLanguageApplied: () => void): HTMLElement {
+  const select = createElement('select', {
+    id: 'language-select',
+    style: 'width: 240px',
+    onchange: async (e: Event) => {
+      const value = (e.target as HTMLSelectElement).value;
+      const isAutomatic = value === AUTOMATIC_LANGUAGE_VALUE;
+      setCurrentLanguage(isAutomatic ? detectBrowserLanguage() : value as Language);
+      onLanguageApplied();
+      if (isAutomatic) await removeLanguagePreference();
+      else await saveLanguagePreference(value as Language);
+      showToast(t('settings.languageApplied'));
+    },
+  },
+    createElement('option', { value: AUTOMATIC_LANGUAGE_VALUE, selected: !isLanguage(savedLanguage) }, t('settings.languageAutomatic')),
+    ...LANGUAGE_OPTIONS.map((option) =>
+      createElement('option', { value: option.id, selected: option.id === savedLanguage }, option.name)));
+  return createElement('section', { class: 'card stack' },
+    createElement('h3', { class: 'row', style: 'gap: 6px' }, createIcon('globe', { tone: 'ref' }), t('settings.language')),
+    createElement('div', { class: 'help' }, t('settings.languageHelp')),
+    select,
+  );
+}
+
+/** Valor do seletor para "seguir o idioma do navegador" (sem chave salva). */
+const AUTOMATIC_LANGUAGE_VALUE = 'auto';
+
+let onLanguageAppliedInPanel: () => void = () => undefined;
+
+export async function renderSettingsView(): Promise<void> {
+  const [appearance, savedLanguage] = await Promise.all([getAppearance(), getLanguagePreference()]);
+  const selectPalette = async (palette: PaletteId) => {
+    if (palette === appearance.palette) return;
+    applyPaletteToDocument(palette); // na hora; o popup e outras abas recebem pelo storage
+    await saveAppearance({ ...appearance, palette });
+    const option = PALETTE_OPTIONS.find((o) => o.id === palette);
+    showToast(t('settings.paletteApplied', { name: option ? t(option.nameKey) : palette }));
+  };
+
+  getElementById('settings-view').replaceChildren(
+    createElement('div', { class: 'settings-content stack' },
+      createElement('h2', { class: 'row', style: 'gap: 8px' }, createIcon('settings', { size: 16 }), t('tab.settings')),
+      createLanguageSection(savedLanguage, onLanguageAppliedInPanel),
+      createElement('section', { class: 'card stack' },
+        createElement('h3', { class: 'row', style: 'gap: 6px' }, createIcon('palette', { tone: 'shelf' }), t('settings.appearance')),
+        createElement('div', { class: 'help' }, t('settings.appearanceHelp')),
+        createElement('div', { class: 'palette-grid' },
+          ...PALETTE_OPTIONS.map((option) => createPaletteCard(option, appearance.palette, (id) => void selectPalette(id))),
+        ),
+      ),
+    ),
+  );
+}
+
+/** `onLanguageApplied`: redesenha o painel inteiro no idioma novo. */
+export function initSettingsView(onLanguageApplied: () => void): void {
+  onLanguageAppliedInPanel = onLanguageApplied;
+  void renderSettingsView();
+  // Paleta trocada em outra aba do painel: atualiza a marcação do cartão escolhido.
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && (STORAGE_KEYS.appearance in changes || STORAGE_KEYS.language in changes)) void renderSettingsView();
+  });
+}

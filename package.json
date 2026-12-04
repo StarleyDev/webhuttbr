@@ -1,0 +1,35 @@
+{
+  "name": "webhuttbr",
+  "version": "0.2.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Extensão Chrome/Brave (MV3) para interceptar e alterar respostas de requisições",
+  "homepage": "https://github.com/StarleyDev",
+  "author": {
+    "name": "Starley - Mestre Jedi",
+    "email": "9012499+StarleyDev@users.noreply.github.com",
+    "url": "https://github.com/StarleyDev"
+  },
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "watch": "node scripts/build.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "e2e": "npm run build && node scripts/e2e.mjs",
+    "icons": "node scripts/generate-icons.mjs",
+    "screenshots": "npm run build && node scripts/screenshots.mjs",
+    "package": "npm run build && node scripts/package.mjs",
+    "check": "npm run typecheck && npm test && npm run build"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.287",
+    "esbuild": "^0.24.0",
+    "puppeteer-core": "^24.43.1",
+    "typescript": "^5.7.0",
+    "vitest": "^2.1.0"
+  },
+  "dependencies": {
+    "lucide": "^1.87.0"
+  }
+}

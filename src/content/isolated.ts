@@ -1,0 +1,84 @@
+import { applyGroupStateToRules, buildPageRulesPayload, isListeningOnTab } from '../shared/page-rules';
+import { DEFAULT_LISTEN_STATE, STORAGE_KEYS, getGroups, getRules, getSettings } from '../shared/storage';
+import type { HitLogEntry, PageCapturePayload, PageRulesPayload, RuntimeMessage } from '../shared/types';
+import { BRIDGE_EVENTS, dispatchBridgeEvent, isAlreadyInjected, parseBridgeEventDetail } from './bridge-events';
+
+/** Ponte entre a página (MAIN) e a extensão: regras para o MAIN, acertos e gravações para o service worker. */
+function installContentBridge(): void {
+  let lastPayload: PageRulesPayload | undefined;
+
+  function sendRulesToMainWorld(payload: PageRulesPayload): void {
+    lastPayload = payload;
+    dispatchBridgeEvent(BRIDGE_EVENTS.rulesUpdated, payload);
+  }
+
+  function sendMessageToExtension(message: RuntimeMessage): void {
+    // Extensão recarregada: este content script ficou órfão e o envio falha. Ignora.
+    chrome.runtime.sendMessage(message).catch(() => undefined);
+  }
+
+  /** Pergunta ao service worker o id da aba e as regras do motor "page" que valem para ela. */
+  async function getInitialPageRules(): Promise<PageRulesPayload | undefined> {
+    try {
+      const message: RuntimeMessage = { type: 'getPageRulesForSender' };
+      return (await chrome.runtime.sendMessage(message)) as PageRulesPayload;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Recalcula localmente quando regras, grupos ou configurações mudam (storage.local), mantendo
+   * a escuta do payload atual. Calcular aqui evita pedir ao service worker antes do cache dele
+   * ter visto a mudança.
+   */
+  async function getUpdatedPageRules(current: PageRulesPayload): Promise<PageRulesPayload> {
+    const [rules, groups, settings] = await Promise.all([getRules(), getGroups(), getSettings()]);
+    const payload = buildPageRulesPayload(current.tabId, applyGroupStateToRules(rules, groups), settings, DEFAULT_LISTEN_STATE);
+    return { ...payload, capture: current.capture };
+  }
+
+  document.addEventListener(BRIDGE_EVENTS.rulesRequested, () => {
+    if (lastPayload) sendRulesToMainWorld(lastPayload);
+  });
+
+  document.addEventListener(BRIDGE_EVENTS.ruleHit, (event) => {
+    const hit = parseBridgeEventDetail<Omit<HitLogEntry, 'tabId' | 'at'>>(event);
+    if (hit) sendMessageToExtension({ type: 'reportRuleHit', hit });
+  });
+
+  document.addEventListener(BRIDGE_EVENTS.exchangeCaptured, (event) => {
+    // Só repassa com a escuta ligada: a página não consegue gravar sozinha disparando o evento.
+    if (!lastPayload?.capture) return;
+    const capture = parseBridgeEventDetail<PageCapturePayload>(event);
+    if (capture) sendMessageToExtension({ type: 'saveCapturedExchange', capture });
+  });
+
+  /** Pede ao service worker o payload completo; sem ele (worker indisponível), tenta de novo na próxima mudança. */
+  async function refreshPageRulesFromExtension(): Promise<void> {
+    const payload = await getInitialPageRules();
+    if (payload) sendRulesToMainWorld(payload);
+  }
+
+  // Listeners registrados sempre, mesmo se o primeiro pedido falhar (antes só depois dele).
+  chrome.storage.onChanged.addListener(async (changes, area) => {
+    const isRelevant = area === 'local'
+      && (STORAGE_KEYS.rules in changes || STORAGE_KEYS.groups in changes || STORAGE_KEYS.settings in changes);
+    if (!isRelevant) return;
+    if (lastPayload) sendRulesToMainWorld(await getUpdatedPageRules(lastPayload));
+    else await refreshPageRulesFromExtension();
+  });
+
+  chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResponse) => {
+    // Popup pergunta se o content script está vivo nesta aba (senão, pede para recarregar).
+    if (message.type === 'pingContentScript') sendResponse({ alive: true, buildId: __BUILD_ID__ });
+    if (message.type === 'listenStateChanged') {
+      if (lastPayload) sendRulesToMainWorld({ ...lastPayload, capture: isListeningOnTab(message.state, lastPayload.tabId, 'page') });
+      else void refreshPageRulesFromExtension();
+    }
+  });
+
+  void refreshPageRulesFromExtension();
+}
+
+if (!isAlreadyInjected('isolated')) installContentBridge();

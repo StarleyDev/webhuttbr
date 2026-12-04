@@ -1,0 +1,145 @@
+import { buildPageRulesPayload } from '../shared/page-rules';
+import { DEFAULT_LISTEN_STATE, STORAGE_KEYS, getRules, saveListenState, updateRules } from '../shared/storage';
+import type { ListenState, PageRulesPayload, Rule, RuntimeMessage } from '../shared/types';
+import { getCachedListenState, savePageCapture, setCachedListenState } from './capture-recorder';
+import { getCurrentCdpStatus, reconcileCdpAttachments, resumeCdpEngine } from './cdp-engine';
+import { executeCurlRequest } from './curl-executor';
+import { openPanelWithTarget } from './panel-opener';
+import { resetHitCountForTab, saveRuleHit, setGlobalBadgeForSettings } from './hit-log';
+import { addRulesChangeListener, getCachedRules, getCachedSettings } from './rules-cache';
+
+// storage.session (log com URLs de todas as abas, estado do debugger) fica só para as páginas da
+// extensão. Os content scripts recebem o estado da escuta por mensagem (listenStateChanged).
+void chrome.storage.session.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+
+/** Avisa os content scripts de todas as abas que a escuta mudou. */
+async function sendListenStateToTabs(state: ListenState): Promise<void> {
+  const tabs = await chrome.tabs.query({ url: ['http://*/*', 'https://*/*', 'file:///*'] });
+  const message: RuntimeMessage = { type: 'listenStateChanged', state };
+  await Promise.all(tabs.map((tab) => tab.id === undefined
+    ? undefined
+    : chrome.tabs.sendMessage(tab.id, message).catch(() => undefined)));
+}
+
+async function getPageRulesForTab(tabId: number): Promise<PageRulesPayload> {
+  const [rules, settings, listenState] = await Promise.all([getCachedRules(), getCachedSettings(), getCachedListenState()]);
+  return buildPageRulesPayload(tabId, rules, settings, listenState);
+}
+
+/**
+ * Regras de aba cuja aba não existe mais: desativa e solta o vínculo (tabId = -1).
+ * Ids de aba recomeçam do zero ao reabrir o navegador; sem isso, a regra passaria a
+ * valer para uma aba nova qualquer que recebesse o mesmo id.
+ */
+async function detachRulesFromClosedTabs(closedTabId?: number): Promise<void> {
+  const openTabIds = closedTabId === undefined
+    ? new Set((await chrome.tabs.query({})).map((t) => t.id))
+    : undefined;
+  const isRuleOnClosedTab = (rule: Rule) =>
+    rule.scope.type === 'tab'
+    && rule.scope.tabId !== chrome.tabs.TAB_ID_NONE
+    && (closedTabId !== undefined ? rule.scope.tabId === closedTabId : !openTabIds!.has(rule.scope.tabId));
+  if (!(await getRules()).some(isRuleOnClosedTab)) return;
+  // Sob a trava: várias abas fechando juntas (janela inteira) não apagam a gravação uma da outra.
+  await updateRules((rules) => rules.map((rule) => (isRuleOnClosedTab(rule) && rule.scope.type === 'tab'
+    ? { ...rule, enabled: false, scope: { ...rule.scope, tabId: chrome.tabs.TAB_ID_NONE } }
+    : rule)));
+}
+
+chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendResponse) => {
+  const respondWith = (promise: Promise<unknown>) => {
+    promise.then(sendResponse, (error) => sendResponse({ error: String(error) }));
+    return true; // resposta assíncrona
+  };
+
+  switch (message.type) {
+    case 'getPageRulesForSender': {
+      const tabId = sender.tab?.id;
+      if (tabId === undefined) return false;
+      return respondWith(getPageRulesForTab(tabId));
+    }
+    case 'reportRuleHit': {
+      const tabId = sender.tab?.id;
+      if (tabId !== undefined) saveRuleHit({ ...message.hit, tabId, at: Date.now() });
+      return false;
+    }
+    case 'executeCurlRequest':
+      return respondWith(executeCurlRequest(message.request));
+    case 'getCdpStatus':
+      return respondWith(getCurrentCdpStatus());
+    case 'resumeCdpEngine':
+      return respondWith(resumeCdpEngine().then(getCurrentCdpStatus));
+    case 'openPanelWithTarget':
+      return respondWith(openPanelWithTarget(message.query));
+    case 'saveCapturedExchange': {
+      const tabId = sender.tab?.id;
+      if (tabId !== undefined) void savePageCapture(tabId, message.capture);
+      return false;
+    }
+  }
+});
+
+addRulesChangeListener(() => {
+  void reconcileCdpAttachments();
+  void getCachedSettings().then((settings) => setGlobalBadgeForSettings(settings.enabled));
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (changeInfo.status === 'loading' && changeInfo.url) resetHitCountForTab(tabId);
+  // Aba nova ou que saiu de chrome:// para um site: pode precisar do debugger agora.
+  if (changeInfo.url || changeInfo.status === 'loading') void reconcileCdpAttachments();
+});
+
+chrome.tabs.onCreated.addListener(() => void reconcileCdpAttachments());
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'session' || !(STORAGE_KEYS.listenState in changes)) return;
+  const state = (changes[STORAGE_KEYS.listenState].newValue as ListenState | undefined) ?? DEFAULT_LISTEN_STATE;
+  setCachedListenState(state);
+  void reconcileCdpAttachments();
+  void sendListenStateToTabs(state);
+});
+
+/** Escuta presa a uma aba que fechou: para a escuta (as gravações continuam no painel). */
+async function stopListeningOnClosedTab(tabId: number): Promise<void> {
+  const state = await getCachedListenState();
+  if (state.active && state.scope.type === 'tab' && state.scope.tabId === tabId) {
+    await saveListenState({ ...state, active: false });
+  }
+}
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  resetHitCountForTab(tabId);
+  void detachRulesFromClosedTabs(tabId);
+  void stopListeningOnClosedTab(tabId);
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  void detachRulesFromClosedTabs().then(reconcileCdpAttachments);
+});
+
+/**
+ * O Chrome só injeta content scripts em páginas carregadas depois da instalação. Ao instalar
+ * ou atualizar (inclusive o ↻ em modo desenvolvedor), injeta nas abas já abertas para o
+ * motor página funcionar sem precisar recarregar cada aba.
+ */
+async function injectContentScriptsIntoOpenTabs(): Promise<void> {
+  const tabs = await chrome.tabs.query({ url: ['http://*/*', 'https://*/*', 'file:///*'] });
+  await Promise.all(tabs.map(async (tab) => {
+    if (tab.id === undefined || tab.discarded) return;
+    const target = { tabId: tab.id, allFrames: true };
+    try {
+      await chrome.scripting.executeScript({ target, files: ['content-main.js'], world: 'MAIN', injectImmediately: true });
+      await chrome.scripting.executeScript({ target, files: ['content-isolated.js'], world: 'ISOLATED', injectImmediately: true });
+    } catch {
+      // Página sem acesso (Web Store, erro de rede, PDF): segue.
+    }
+  }));
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  void injectContentScriptsIntoOpenTabs();
+  void detachRulesFromClosedTabs().then(reconcileCdpAttachments);
+});
+
+void getCachedSettings().then((settings) => setGlobalBadgeForSettings(settings.enabled));
