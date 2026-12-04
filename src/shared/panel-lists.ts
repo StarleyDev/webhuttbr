@@ -1,0 +1,70 @@
+/**
+ * Busca e filtros das listas do painel (regras e escuta). Funções puras: o painel só lê o valor
+ * dos campos e chama estas funções.
+ */
+import type { BodyAction, Rule } from './types';
+
+/** Valores do select `#scope-filter`. */
+export type RuleListFilter = 'all' | 'global' | 'tab' | 'active' | 'mockOrFail' | 'delayed';
+
+export const RULE_LIST_FILTERS: RuleListFilter[] = ['all', 'global', 'tab', 'active', 'mockOrFail', 'delayed'];
+
+export function isRuleListFilter(value: string): value is RuleListFilter {
+  return (RULE_LIST_FILTERS as string[]).includes(value);
+}
+
+/**
+ * A regra passa no filtro da lista? `rule` precisa vir com o estado do grupo aplicado
+ * (applyGroupStateToRules): "Só ativas" quer dizer ativa de fato, não só o interruptor da regra.
+ */
+export function isRuleMatchingListFilter(rule: Rule, filter: RuleListFilter): boolean {
+  const steps = rule.sequence?.steps ?? [];
+  switch (filter) {
+    case 'all': return true;
+    case 'global': return rule.scope.type === 'global';
+    case 'tab': return rule.scope.type === 'tab';
+    case 'active': return rule.enabled;
+    case 'mockOrFail': return rule.mode !== 'modify' || steps.some((step) => step.mode !== 'modify');
+    case 'delayed': return rule.delayMs > 0 || steps.some((step) => step.delayMs > 0);
+  }
+}
+
+/** Textos que o usuário digitou num body (substituir, regex ou campos JSON). */
+function getBodyActionTexts(body: BodyAction): string[] {
+  switch (body.type) {
+    case 'replace': return [body.content];
+    case 'regex': return [body.pattern, body.replacement];
+    case 'jsonPatch': return body.operations.flatMap((op) => [op.path, op.value ?? '']);
+    default: return [];
+  }
+}
+
+/**
+ * Tudo da regra onde a busca procura: nome, URL, headers da resposta, bodies (inclusive da
+ * sequência), operação GraphQL, "body contém" e as condições de header/query.
+ */
+export function getRuleSearchTexts(rule: Rule): string[] {
+  const conditions = [...(rule.match.requestHeaders ?? []), ...(rule.match.queryParams ?? [])];
+  return [
+    rule.name,
+    rule.match.url,
+    rule.match.graphqlOperation ?? '',
+    rule.match.bodyContains ?? '',
+    ...conditions.flatMap((c) => [c.name, c.value]),
+    ...rule.response.headers.flatMap((h) => [h.name, h.value]),
+    ...getBodyActionTexts(rule.response.body),
+    ...(rule.sequence?.steps ?? []).flatMap((step) => getBodyActionTexts(step.body)),
+  ].filter(Boolean);
+}
+
+/** A regra tem o texto buscado (sem diferenciar maiúsculas)? Busca vazia = todas. */
+export function isRuleMatchingSearch(rule: Rule, text: string): boolean {
+  const search = text.trim().toLowerCase();
+  if (!search) return true;
+  return getRuleSearchTexts(rule).some((value) => value.toLowerCase().includes(search));
+}
+
+/** Requisição GraphQL pela URL (contém "graphql", sem diferenciar maiúsculas). Filtro e selo da Escuta. */
+export function isGraphqlUrl(url: string): boolean {
+  return /graphql/i.test(url);
+}

@@ -504,6 +504,42 @@ try {
   await environmentPanel.close();
   await worker.evaluate(() => chrome.storage.local.remove(['webhutt.environments', 'webhutt.activeEnvironmentId']));
 
+  // ── 20. Painel: aviso de regras arriscadas, contador do Log, busca funda e Ctrl+K ──
+  const slowRule = makeRule({
+    name: 'lenta 1500', delayMs: 1500, match: { url: '/api/lenta', matchType: 'contains', methods: [] },
+    response: { headers: [], body: { type: 'replace', content: '{"segredo":"abacaxi-azul"}' } },
+  });
+  await setRules([slowRule]);
+  const listsPanel = await browser.newPage();
+  await listsPanel.setViewport({ width: 1400, height: 900 });
+  const listsPanelErrors = [];
+  listsPanel.on('pageerror', (e) => listsPanelErrors.push(e.message));
+  await listsPanel.goto(`chrome-extension://${extensionId}/panel.html`);
+  await delay(500);
+  const readHazardBanner = () => listsPanel.$eval('#hazard-banner', (el) => ({ visible: !el.classList.contains('hidden'), text: el.textContent }));
+  const bannerOn = await readHazardBanner();
+  check('UI/aviso: regra ativa com atraso de 1500 ms mostra a faixa', bannerOn.visible && bannerOn.text.includes('lenta 1500') && bannerOn.text.includes('atraso alto'), JSON.stringify(bannerOn));
+  await listsPanel.screenshot({ path: path.join(screenshotDir, 'painel-aviso.png') });
+  await setRules([{ ...slowRule, enabled: false }]);
+  await delay(400);
+  const bannerOff = await readHazardBanner();
+  check('UI/aviso: desligar a regra esconde a faixa', !bannerOff.visible, JSON.stringify(bannerOff));
+  const logCounter = await listsPanel.evaluate(async () => ({
+    shown: document.querySelector('.view-tabs .btn[data-view="log"]')?.dataset.count,
+    stored: ((await chrome.storage.session.get('webhutt.hitLog'))['webhutt.hitLog'] ?? []).length,
+  }));
+  check('UI/contador: aba Log mostra o nº de entradas do log', logCounter.stored > 0 && logCounter.shown === String(logCounter.stored), JSON.stringify(logCounter));
+  await listsPanel.keyboard.down('Control');
+  await listsPanel.keyboard.press('k');
+  await listsPanel.keyboard.up('Control');
+  const isSearchFocused = await listsPanel.evaluate(() => document.activeElement?.id === 'rule-search');
+  await listsPanel.keyboard.type('abacaxi-azul');
+  await delay(200);
+  const searchResult = await listsPanel.$$eval('#rule-list .rule-title', (titles) => titles.map((title) => title.textContent));
+  check('UI/busca: Ctrl+K foca a busca e o texto do body acha a regra', isSearchFocused && searchResult.join() === 'lenta 1500', JSON.stringify({ isSearchFocused, searchResult }));
+  check('UI/aviso e listas: sem erros de JavaScript', listsPanelErrors.length === 0, listsPanelErrors.join(' | '));
+  await listsPanel.close();
+
   // HAR do DevTools → mocks num grupo novo desligado; editor com lista longa rola depois de 6 linhas.
   const harPath = path.join(userDataDir, 'tela.har');
   await writeFile(harPath, JSON.stringify({ log: { entries: [
@@ -802,7 +838,7 @@ try {
     saved: (await chrome.storage.local.get('webhutt.language'))['webhutt.language'],
   }));
   check('idioma: painel troca para inglês na hora e salva a escolha', panelInEnglish.lang === 'en' && panelInEnglish.saved === 'en'
-    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Log|Settings|Help' && panelInEnglish.search === 'Search by name or URL'
+    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Log|Settings|Help' && panelInEnglish.search === 'Search rules (Ctrl+K)'
     && panelInEnglish.credit?.includes('with ♥ from Starley - Mestre Jedi') && panelInEnglish.settingsTitle === 'Settings',
     JSON.stringify(panelInEnglish));
   const popupInEnglish = await popupForLanguage.evaluate(() => ({

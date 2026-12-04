@@ -31,7 +31,7 @@ export const HELP_SECTIONS: HelpSection[] = [
   },
   {
     id: 'editor', icon: 'circle-check', tone: 'outgoing', titleKey: 'help.editorTitle', paragraphKeys: ['help.editorText'],
-    itemKeys: ['help.editorSave', 'help.editorSend', 'help.editorEscape'],
+    itemKeys: ['help.editorSave', 'help.editorSend', 'help.editorSearch', 'help.editorEscape'],
   },
   {
     id: 'engines', icon: 'circle-dot', tone: 'ref', titleKey: 'help.enginesTitle', paragraphKeys: ['help.enginesText'],
@@ -46,6 +46,10 @@ export const HELP_SECTIONS: HelpSection[] = [
     itemKeys: ['help.groupsPriority', 'help.groupsToggle', 'help.groupsDrag', 'help.groupsVariables', 'help.groupsEnvironments', 'help.groupsExport'],
   },
   {
+    id: 'lists', icon: 'warning', tone: 'guard', titleKey: 'help.listsTitle', paragraphKeys: [],
+    itemKeys: ['help.listsHazard', 'help.listsFilters', 'help.listsSearch', 'help.listsCounters'],
+  },
+  {
     id: 'listen', icon: 'radio', tone: 'incoming', titleKey: 'help.listenTitle', paragraphKeys: ['help.listenText'],
     itemKeys: ['help.listenStart', 'help.listenCreate', 'help.listenLimits'],
   },
@@ -58,7 +62,7 @@ export const HELP_SECTIONS: HelpSection[] = [
   },
   {
     id: 'data', icon: 'file-json', tone: 'outgoing', titleKey: 'help.dataTitle', paragraphKeys: [],
-    itemKeys: ['help.dataExport', 'help.dataImport', 'help.dataLog', 'help.dataSettings'],
+    itemKeys: ['help.dataExport', 'help.dataImport', 'help.dataLog', 'help.dataLogExport', 'help.dataSettings'],
   },
   {
     id: 'limits', icon: 'warning', tone: 'shelf', titleKey: 'help.limitsTitle', paragraphKeys: ['help.limitsText'],
