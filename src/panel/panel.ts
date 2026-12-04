@@ -589,6 +589,7 @@ function renderEditor(): void {
     onDelete: () => void deleteDraft(),
     onDuplicate: () => duplicateDraft(),
     attachRuntimeVariables: (rule) => applyGroupStateToRules([rule], groups, activeEnvironment)[0],
+    priority: isDraftNew ? undefined : rules.findIndex((rule) => rule.id === draft!.id) + 1 || undefined,
   });
 }
 

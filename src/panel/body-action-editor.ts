@@ -98,7 +98,7 @@ function renderReplaceEditor(action: Extract<BodyAction, { type: 'replace' }>, o
   const { onValueChanged } = options;
   const liveBadge = createElement('span', { class: 'badge json-live-badge' });
   const textarea = createElement('textarea', {
-    rows: 14, spellcheck: 'false',
+    rows: 8, spellcheck: 'false',
     placeholder: t('editor.bodyReplacePlaceholder'),
     oninput: (e: Event) => {
       action.content = (e.target as HTMLTextAreaElement).value;
@@ -130,7 +130,7 @@ function renderReplaceEditor(action: Extract<BodyAction, { type: 'replace' }>, o
   return createElement('div', { class: 'stack' },
     renderTemplateVariableChips(textarea, options.areTemplatesEnabled ?? false, onVariableInserted),
     textarea,
-    createElement('div', { class: 'row wrap' },
+    createElement('div', { class: 'row wrap body-format-row' },
       createElement('button', { class: 'btn', onclick: formatJson }, t('editor.formatJson')),
       liveBadge,
       jsonStatus,

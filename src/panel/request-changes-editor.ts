@@ -61,8 +61,9 @@ export function renderRequestChangesCard(draft: Rule, { commitDraftChange, onVal
       changeCount > 0
         ? createElement('span', { class: 'badge badge-mock' }, t('requestChanges.count', { count: changeCount }))
         : createElement('span', { class: 'muted small' }, t('requestChanges.none')),
+      createElement('span', { class: 'editor-summary-link' }, t('requestChanges.editHint')),
     ),
-    createElement('div', { class: 'stack', style: 'margin-top: 10px' },
+    createElement('div', { class: 'stack editor-collapsible-body' },
       createElement('div', { class: 'help' }, t('requestChanges.help')),
       createElement('label', { class: 'field' },
         t('requestChanges.redirect'),

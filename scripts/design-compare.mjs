@@ -18,9 +18,9 @@ const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 const PANEL_VIEWPORT = { width: 1400, height: 1000 };
 const POPUP_VIEWPORT = { width: 420, height: 1000 };
 
-// ── Mockups ──
-const mockBrowser = await puppeteer.launch({ executablePath: browserPath, headless: true });
-try {
+// ── Mockups (SKIP_MOCKUPS=1 reaproveita os prints já gerados: o mockup depende do CDN do Tailwind) ──
+const mockBrowser = process.env.SKIP_MOCKUPS ? undefined : await puppeteer.launch({ executablePath: browserPath, headless: true });
+if (mockBrowser) try {
   const panel = await mockBrowser.newPage();
   await panel.setViewport(PANEL_VIEWPORT);
   await panel.goto(`file://${path.join(mockupDir, 'webhuttbr_mockup_interativo_pro.html')}`, { waitUntil: 'networkidle0' });
@@ -91,7 +91,24 @@ try {
   await panel.goto(`chrome-extension://${extensionId}/panel.html?rule=${mainRule.id}`);
   await delay(800);
   await panel.screenshot({ path: path.join(outDir, 'ext-panel-rules.png') });
+  // Mesmos estados do mockup: mais condições, alterar a requisição aberto e body "Substituir".
+  await panel.setViewport({ ...PANEL_VIEWPORT, height: 1500 });
+  await panel.evaluate(() => document.querySelector('details.pm-conditions > summary')?.click());
+  await delay(100);
+  await panel.evaluate(() => document.querySelector('details.request-changes > summary')?.click());
+  await delay(100);
+  await panel.evaluate(() => {
+    const responseCard = [...document.querySelectorAll('.editor .card')].find((card) => card.querySelector('.editor-mode'));
+    [...(responseCard?.querySelectorAll('.segmented button') ?? [])].find((button) => button.textContent === 'Replace')?.click();
+  });
+  await delay(300);
+  await panel.evaluate(() => {
+    const textarea = document.querySelector('.template-chips-area ~ textarea');
+    if (textarea) { textarea.value = '{\n  "status": "CONCLUIDO",\n  "saldoPontos": 9500,\n  "requestId": "{{$guid}}"\n}'; textarea.dispatchEvent(new Event('input')); }
+  });
+  await delay(200);
   await panel.screenshot({ path: path.join(outDir, 'ext-panel-rules-expanded.png'), fullPage: true });
+  await panel.setViewport(PANEL_VIEWPORT);
   for (const view of ['listen', 'log', 'settings']) {
     await panel.goto(`chrome-extension://${extensionId}/panel.html?view=${view}`);
     await delay(600);

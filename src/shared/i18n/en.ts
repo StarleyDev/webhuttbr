@@ -626,4 +626,9 @@ export const en: Record<TranslationKey, string> = {
   'popup.groupEmptyForTab': 'No rule from this group applies to this tab.',
   'popup.ruleToggleTitle': 'Turns the rule on/off',
   'popup.badgeModify': 'modifies',
+  'editor.priority': 'Priority #{position}',
+  'editor.compare': 'Compare',
+  'editor.compareTitle': 'See the real response before × after the rule (sends the test request if it was not sent yet)',
+  'requestChanges.editHint': 'Edit headers/query',
+  'sequence.editHint': 'Set up calls',
 };

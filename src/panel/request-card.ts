@@ -45,6 +45,8 @@ interface RequestCardUiState {
   isPatternLinked?: boolean;
   isSending: boolean;
   result?: CurlExecutionResult;
+  /** "Comparar" pediu a prévia: rola até ela quando a resposta aparecer. */
+  shouldScrollToResponse?: boolean;
 }
 const uiStateByRule = new Map<string, RequestCardUiState>();
 
@@ -143,8 +145,8 @@ function renderKeyValueTable(
         type: 'text', class: 'mono', value: entry.value, placeholder: placeholders.value,
         oninput: (e: Event) => { entry.value = (e.target as HTMLInputElement).value; onValueChanged(); },
       })),
-      createElement('td', { style: 'width: 34px' }, createElement('button', {
-        class: 'btn btn-icon btn-danger', title: t('request.remove'),
+      createElement('td', { class: 'pm-kv-remove-cell' }, createElement('button', {
+        class: 'btn btn-icon btn-danger kv-remove-button', title: t('request.remove'),
         onclick: () => { entries.splice(index, 1); onStructureChanged(); },
       }, createIcon('x'))),
     ),
@@ -153,15 +155,15 @@ function renderKeyValueTable(
     createKvScrollArea(scrollKey,
       createElement('table', { class: 'pm-kv' },
         createElement('thead', {}, createElement('tr', {},
-          createElement('th', {}, t('request.key')), createElement('th', {}, t('request.value')), createElement('th', {}),
+          createElement('th', { class: 'pm-kv-name' }, t('request.key')), createElement('th', {}, t('request.value')), createElement('th', { class: 'pm-kv-remove-cell' }),
         )),
         createElement('tbody', {}, ...rows),
       ),
     ),
     createElement('button', {
-      class: 'btn', style: 'margin-top: 6px',
+      class: 'btn kv-add-button',
       onclick: () => { entries.push({ name: '', value: '' }); scrollKvAreaToEndOnNextRender(scrollKey); onStructureChanged(); },
-    }, createIcon('plus', { tone: 'outgoing' }), ` ${t('request.add')}`),
+    }, createIcon('plus'), ` ${t('request.add')}`),
   );
 }
 
@@ -225,7 +227,12 @@ function renderImportArea(draft: Rule, state: RequestCardUiState, { redrawEditor
   );
 }
 
-async function sendTestRequest(draft: Rule, state: RequestCardUiState, redrawEditor: () => void): Promise<void> {
+async function sendTestRequest(
+  draft: Rule,
+  state: RequestCardUiState,
+  redrawEditor: () => void,
+  responseTab: ResponseTab = 'body',
+): Promise<void> {
   const request = ensureCurlRequest(draft);
   if (!/^https?:\/\//i.test(request.url)) {
     showToast(t('request.sendNeedsUrl'), 'error');
@@ -236,7 +243,7 @@ async function sendTestRequest(draft: Rule, state: RequestCardUiState, redrawEdi
   try {
     const message: RuntimeMessage = { type: 'executeCurlRequest', request };
     state.result = (await chrome.runtime.sendMessage(message)) as CurlExecutionResult;
-    state.responseTab = 'body';
+    state.responseTab = responseTab;
   } finally {
     state.isSending = false;
     redrawEditor();
@@ -301,7 +308,7 @@ function renderRequestBar(
 
 function renderInterceptPattern(draft: Rule, state: RequestCardUiState, commitDraftChange: () => void, onValueChanged: () => void): HTMLElement {
   const typeSelect = createElement('select', {
-    style: 'width: 130px',
+    class: 'pm-intercept-type',
     onchange: (e: Event) => {
       draft.match.matchType = (e.target as HTMLSelectElement).value as UrlMatchType;
       state.isPatternLinked = false;
@@ -324,7 +331,7 @@ function renderInterceptPattern(draft: Rule, state: RequestCardUiState, commitDr
 
   const isAnyMethod = draft.match.methods.length === 0;
   const methodsSelect = createElement('select', {
-    style: 'width: 150px',
+    class: 'pm-intercept-methods',
     title: t('request.methodsTitle'),
     onchange: (e: Event) => {
       const value = (e.target as HTMLSelectElement).value;
@@ -341,7 +348,7 @@ function renderInterceptPattern(draft: Rule, state: RequestCardUiState, commitDr
       : null,
   );
 
-  const linkLabel = createElement('span', { class: 'help', title: t('request.patternLinkedTitle') },
+  const linkLabel = createElement('span', { class: 'help pm-intercept-link', title: t('request.patternLinkedTitle') },
     ...(state.isPatternLinked ? [createIcon('link', { tone: 'ref' }), ` ${t('request.patternLinked')}`] : []));
 
   return createElement('div', { class: 'pm-intercept' },
@@ -406,7 +413,7 @@ function renderMatchConditions(draft: Rule, commitDraftChange: () => void, onVal
   const field = (label: string, input: HTMLElement) => createElement('label', { class: 'field' }, label, input);
   details.append(
     createElement('summary', { class: 'small' }, t('conditions.title'), ' ', countLabel),
-    createElement('div', { class: 'stack', style: 'margin-top: 8px' },
+    createElement('div', { class: 'stack pm-conditions-box' },
       createElement('div', { class: 'grid-3' },
         field(t('conditions.graphql'), createElement('input', {
           type: 'text', class: 'mono', value: draft.match.graphqlOperation ?? '', placeholder: 'GetProducts', spellcheck: 'false',
@@ -528,6 +535,12 @@ function renderRequestTabContent(draft: Rule, state: RequestCardUiState, commitD
 
 // ───────────────────────────── resposta ─────────────────────────────
 
+/** Destaca o "▶ Enviar" da dica, como o botão. */
+function renderTextWithSendHighlight(text: string): Node[] {
+  return text.split(/(▶\s*\S+)/).filter(Boolean).map((part) =>
+    part.startsWith('▶') ? createElement('span', { class: 'pm-send-hint' }, part) : document.createTextNode(part));
+}
+
 /** Linhas do antes × depois, com o mesmo visual do log. */
 function renderDiffBlock(lines: DiffLine[]): HTMLElement {
   return createElement('pre', { class: 'code diff' },
@@ -592,7 +605,7 @@ function renderResponsePanel(
   if (state.isSending) return createElement('div', { class: 'pm-response muted' }, t('request.sending'));
   if (!result) {
     return createElement('div', { class: 'pm-response pm-response-empty muted small' },
-      t('request.responseEmpty'));
+      ...renderTextWithSendHighlight(t('request.responseEmpty')));
   }
   if (!result.ok) {
     return createElement('div', { class: 'pm-response status-error' }, t('request.sendFailed', { error: result.error ?? t('request.unknownError') }));
@@ -652,8 +665,26 @@ export interface RequestCardCallbacks {
   attachRuntimeVariables: (rule: Rule) => Rule;
 }
 
+export interface RequestCardDisplay {
+  /** Posição da regra na lista, mostrada como "Prioridade #N" (sem valor: não aparece). */
+  priority?: number;
+}
+
+/**
+ * Abre a aba "Com a regra aplicada" (antes × depois) e rola até ela. Sem resposta ainda, envia a
+ * requisição de teste primeiro (sem URL, o envio avisa o que falta).
+ */
+export function openRulePreview(draft: Rule, redrawEditor: () => void): void {
+  const state = getUiState(draft);
+  state.responseTab = 'preview';
+  state.shouldScrollToResponse = true;
+  if (state.isSending) return;
+  if (!state.result?.ok) void sendTestRequest(draft, state, redrawEditor, 'preview');
+  else redrawEditor();
+}
+
 /** Card completo: barra, padrão de interceptação, abas da requisição e resposta. */
-export function renderRequestCard(draft: Rule, callbacks: RequestCardCallbacks): HTMLElement {
+export function renderRequestCard(draft: Rule, callbacks: RequestCardCallbacks, display: RequestCardDisplay = {}): HTMLElement {
   const { redrawEditor, commitDraftChange, onValueChanged } = callbacks;
   const state = getUiState(draft);
   const request = ensureCurlRequest(draft);
@@ -664,14 +695,22 @@ export function renderRequestCard(draft: Rule, callbacks: RequestCardCallbacks):
     { value: 'test', label: t('request.tabTest') },
   ];
 
+  const responsePanel = renderResponsePanel(draft, state, { redrawEditor, commitDraftChange, attachRuntimeVariables: callbacks.attachRuntimeVariables });
+  if (state.shouldScrollToResponse && state.result && !state.isSending) {
+    state.shouldScrollToResponse = false;
+    requestAnimationFrame(() => responsePanel.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+  }
   return createElement('div', { class: 'card stack' },
-    createElement('h3', {}, t('request.title')),
+    createElement('div', { class: 'editor-card-head' },
+      createElement('h3', {}, t('request.title')),
+      display.priority ? createElement('span', { class: 'editor-priority mono' }, t('editor.priority', { position: display.priority })) : null,
+    ),
     renderRequestBar(draft, state, { redrawEditor, commitDraftChange }, onValueChanged),
     state.isImportOpen ? renderImportArea(draft, state, { redrawEditor, commitDraftChange }) : null,
     renderInterceptPattern(draft, state, commitDraftChange, onValueChanged),
     renderMatchConditions(draft, commitDraftChange, onValueChanged),
     renderTabs(requestTabs, state.requestTab, (tab) => { state.requestTab = tab; redrawEditor(); }),
     renderRequestTabContent(draft, state, commitDraftChange, onValueChanged),
-    renderResponsePanel(draft, state, { redrawEditor, commitDraftChange, attachRuntimeVariables: callbacks.attachRuntimeVariables }),
+    responsePanel,
   );
 }

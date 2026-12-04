@@ -17,18 +17,18 @@ export interface ListEditorCallbacks {
 
 function renderAddButton(label: string, scrollKey: string, addRow: () => void, onStructureChanged: () => void): HTMLElement {
   return createElement('button', {
-    class: 'btn',
+    class: 'btn kv-add-button',
     onclick: () => {
       addRow();
       scrollKvAreaToEndOnNextRender(scrollKey);
       onStructureChanged();
     },
-  }, createIcon('plus', { tone: 'outgoing' }), ` ${label}`);
+  }, createIcon('plus'), ` ${label}`);
 }
 
 function renderRemoveButton(title: string, removeRow: () => void, onStructureChanged: () => void): HTMLElement {
   return createElement('button', {
-    class: 'btn btn-icon btn-danger', title,
+    class: 'btn btn-icon btn-danger kv-remove-button', title,
     onclick: () => { removeRow(); onStructureChanged(); },
   }, createIcon('x'));
 }
