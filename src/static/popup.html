@@ -7,11 +7,11 @@
 </head>
 <body class="popup-page">
   <header class="popup-header">
-    <img src="icons/icon-128.png" alt="Mascote do WebHuttBr" data-i18n-alt="brand.mascotAlt" />
-    <h1 class="grow">WebHuttBr</h1>
+    <span class="popup-brand-mark"><img src="icons/icon-128.png" alt="Mascote do WebHuttBr" data-i18n-alt="brand.mascotAlt" /></span>
+    <h1 class="popup-brand grow">WebHutt<span>Br</span></h1>
     <button class="env-pill" id="environment-pill" type="button"></button>
     <button class="popup-icon-btn" id="privacy-toggle" type="button"></button>
-    <button class="popup-icon-btn" id="open-help" type="button" title="Ajuda" data-i18n-title="popup.helpTitle" data-icon="help"></button>
+    <button class="popup-icon-btn popup-help-btn" id="open-help" type="button" title="Ajuda" data-i18n-title="popup.helpTitle">?</button>
     <button class="popup-icon-btn" id="open-settings" type="button" title="Configurações" data-i18n-title="popup.settingsTitle" data-icon="settings"></button>
     <label class="popup-power" title="Liga/desliga a extensão em todas as abas" data-i18n-title="common.globalToggleTitle">
       <span id="global-label"></span>
@@ -21,36 +21,38 @@
 
   <div id="hazard-banner" class="popup-hazard-banner hidden"></div>
 
-  <section class="popup-section">
+  <section class="popup-section popup-tab-section">
     <div class="popup-section-head">
-      <h3 class="grow" data-i18n="popup.currentTab">Aba atual</h3>
+      <span class="popup-tab-label grow" data-i18n="popup.currentTab">Aba atual</span>
       <button class="popup-link-btn" id="reload-without-cache" type="button" data-icon="reload" data-i18n="popup.reloadWithoutCache">Recarregar sem cache</button>
     </div>
-    <div class="tab-card">
-      <div class="tab-card-title">
-        <span id="tab-title" class="grow"></span>
-        <span id="tab-id" class="popup-pill mono hidden"></span>
+    <div class="popup-tab-title">
+      <div class="grow">
+        <div id="tab-title" class="popup-tab-name"></div>
+        <div id="tab-url" class="popup-tab-url mono"></div>
       </div>
-      <div id="tab-url" class="tab-card-url mono"></div>
-      <div id="cdp-status" class="engine-line"></div>
-      <div id="cdp-error" class="small status-error hidden"></div>
-      <div id="page-engine-status" class="small"></div>
+      <span id="tab-id" class="popup-tab-id mono hidden"></span>
     </div>
+    <div id="cdp-status" class="engine-line"></div>
+    <div id="cdp-error" class="small status-error hidden"></div>
+    <div id="page-engine-status" class="small"></div>
   </section>
 
   <section class="popup-section">
     <div class="popup-section-head">
       <h3 class="grow" data-i18n="popup.listenSection">Escuta</h3>
-      <a href="#" id="open-listen" class="small"></a>
+      <a href="#" id="open-listen" class="popup-recordings-link"></a>
     </div>
-    <button class="btn listen-button" id="listen-toggle" type="button"></button>
-    <div id="listen-status" class="small listen-status"></div>
+    <div class="popup-listen-row">
+      <button class="btn listen-button" id="listen-toggle" type="button"></button>
+      <div id="listen-status" class="listen-status"></div>
+    </div>
   </section>
 
-  <section class="popup-section">
+  <section class="popup-section popup-rules-section">
     <div class="popup-section-head">
       <h3 class="grow" data-i18n="popup.rulesSection">Regras que valem nesta aba</h3>
-      <span id="active-rules-count" class="small muted"></span>
+      <span id="active-rules-count" class="popup-count mono"></span>
     </div>
     <div id="rules-list" class="popup-rules"></div>
   </section>
@@ -63,11 +65,13 @@
   </section>
 
   <footer class="popup-footer">
-    <button class="btn btn-primary" id="new-tab-rule" type="button" data-icon="plus" title="Nova regra que vale só nesta aba" data-i18n-title="popup.newTabRuleTitle" data-i18n="popup.newTabRule">Regra na aba</button>
-    <button class="btn" id="new-global-rule" type="button" data-icon="globe" data-tone="outgoing" title="Nova regra que vale em todas as abas" data-i18n-title="popup.newGlobalRuleTitle" data-i18n="popup.newGlobalRule">Regra global</button>
-    <button class="btn" id="open-panel" type="button" data-icon="panel" data-tone="ref" data-i18n="popup.openPanel">Painel</button>
+    <div class="popup-actions">
+      <button class="btn btn-primary" id="new-tab-rule" type="button" data-icon="plus" title="Nova regra que vale só nesta aba" data-i18n-title="popup.newTabRuleTitle" data-i18n="popup.newTabRule">Regra na aba</button>
+      <button class="btn" id="new-global-rule" type="button" data-icon="globe" data-tone="outgoing" title="Nova regra que vale em todas as abas" data-i18n-title="popup.newGlobalRuleTitle" data-i18n="popup.newGlobalRule">Regra global</button>
+      <button class="btn" id="open-panel" type="button" data-icon="panel" data-tone="ref" data-i18n="popup.openPanel">Painel</button>
+    </div>
+    <div id="made-by"></div>
   </footer>
-  <div id="made-by"></div>
   <script src="popup.js"></script>
 </body>
 </html>
