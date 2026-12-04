@@ -29,6 +29,10 @@ import { convertHarToRules, isHarFile } from '../shared/har-import';
 import { createRuleBehaviorBadges } from '../shared/rule-badges';
 import type { BodyAction, HitChange, HitLogEntry, Rule, RuleGroup, RuntimeMessage } from '../shared/types';
 import { diffLines, HIT_BODY_LIMIT } from '../shared/hit-change';
+import { buildHitLogExport } from '../shared/hit-log-export';
+import { applyGroupStateToRules } from '../shared/page-rules';
+import { isRuleListFilter, isRuleMatchingListFilter, isRuleMatchingSearch } from '../shared/panel-lists';
+import { getRuleHazards, type RuleHazard } from '../shared/rule-hazards';
 import { openGroupVariablesDialog } from './group-variables-dialog';
 import { initListenView, redrawListenView, refreshListenControls } from './listen-view';
 import { renderHelpView } from './help-view';
@@ -314,13 +318,15 @@ function renderGroupHeader(group: RuleGroup, groupRules: Rule[]): HTMLElement {
 
 function renderRuleList(): void {
   const list = getElementById('rule-list');
-  const search = getElementById<HTMLInputElement>('rule-search').value.trim().toLowerCase();
-  const scopeFilter = getElementById<HTMLSelectElement>('scope-filter').value;
-  const isFiltering = !!search || scopeFilter !== 'all';
+  const search = getElementById<HTMLInputElement>('rule-search').value.trim();
+  const filterValue = getElementById<HTMLSelectElement>('scope-filter').value;
+  const listFilter = isRuleListFilter(filterValue) ? filterValue : 'all';
+  const isFiltering = !!search || listFilter !== 'all';
 
-  const visible = rules.filter((rule) =>
-    (scopeFilter === 'all' || rule.scope.type === scopeFilter) &&
-    (!search || rule.name.toLowerCase().includes(search) || rule.match.url.toLowerCase().includes(search)),
+  // O filtro olha a regra como os motores a veem ("Só ativas" = regra e grupo ligados).
+  const effectiveRules = applyGroupStateToRules(rules, groups);
+  const visible = rules.filter((rule, index) =>
+    isRuleMatchingListFilter(effectiveRules[index], listFilter) && isRuleMatchingSearch(rule, search),
   );
 
   list.replaceChildren();
@@ -359,6 +365,104 @@ function renderRuleList(): void {
   if (isFiltering && visible.length === 0) {
     list.append(createElement('div', { class: 'empty' }, t('panel.noRulesInFilter')));
   }
+}
+
+// ───────────────────────────── aviso de regras arriscadas ─────────────────────────────
+
+/** Liga/desliga geral (o aviso só aparece com a extensão ligada). */
+let isExtensionEnabled = true;
+/** Riscos que o usuário ocultou (só em memória): o aviso volta quando a lista mudar. */
+let dismissedHazardsKey: string | undefined;
+/** Quantos nomes de regra o aviso mostra antes do "+N". */
+const MAX_HAZARD_NAMES = 4;
+
+function getHazardsKey(hazards: RuleHazard[]): string {
+  return hazards.map((h) => `${h.ruleId}:${h.kind}:${h.delayMs ?? ''}`).join('|');
+}
+
+function getCurrentRuleHazards(): RuleHazard[] {
+  return isExtensionEnabled ? getRuleHazards(applyGroupStateToRules(rules, groups)) : [];
+}
+
+/** "2 regras com atraso alto, 1 com falha de rede". */
+function getHazardSummaryText(hazards: RuleHazard[]): string {
+  const delayCount = hazards.filter((h) => h.kind === 'highDelay').length;
+  const failCount = hazards.filter((h) => h.kind === 'networkFailure').length;
+  const parts: string[] = [];
+  if (delayCount) parts.push(delayCount === 1 ? t('panel.hazardDelayOne') : t('panel.hazardDelayMany', { count: delayCount }));
+  if (failCount && delayCount) parts.push(failCount === 1 ? t('panel.hazardFailOne') : t('panel.hazardFailMany', { count: failCount }));
+  if (failCount && !delayCount) parts.push(failCount === 1 ? t('panel.hazardFailOnlyOne') : t('panel.hazardFailOnlyMany', { count: failCount }));
+  return parts.join(', ');
+}
+
+/** Redesenha a faixa de aviso (some sem riscos, com a extensão desligada ou se o usuário ocultou). */
+function renderRuleHazardBanner(): void {
+  const banner = getElementById('hazard-banner');
+  const hazards = getCurrentRuleHazards();
+  const key = getHazardsKey(hazards);
+  if (hazards.length === 0 || key === dismissedHazardsKey) {
+    banner.classList.add('hidden');
+    banner.replaceChildren();
+    return;
+  }
+  // Uma entrada por regra (a mesma regra pode ter atraso alto e falha de rede).
+  const hazardsByRule = new Map<string, RuleHazard[]>();
+  hazards.forEach((h) => hazardsByRule.set(h.ruleId, [...(hazardsByRule.get(h.ruleId) ?? []), h]));
+  const ruleEntries = [...hazardsByRule.values()];
+  const ruleLinks = ruleEntries.slice(0, MAX_HAZARD_NAMES).map((ruleHazards) => {
+    const title = ruleHazards.map((h) => (h.kind === 'highDelay'
+      ? t('panel.hazardDelayTitle', { delay: h.delayMs ?? 0 })
+      : t('panel.hazardFailTitle'))).join(' · ');
+    return createElement('button', {
+      class: 'hazard-rule', type: 'button', title,
+      onclick: () => {
+        if (selectRule(ruleHazards[0].ruleId)) switchView('rules');
+      },
+    }, truncateText(ruleHazards[0].ruleName, 28));
+  });
+  const hiddenCount = ruleEntries.length - ruleLinks.length;
+  banner.replaceChildren(
+    createIcon('warning', { size: 14 }),
+    createElement('span', { class: 'hazard-summary' }, `${getHazardSummaryText(hazards)}:`),
+    createElement('span', { class: 'hazard-rules' },
+      ...ruleLinks,
+      hiddenCount > 0 && createElement('span', {}, t('panel.hazardMore', { count: hiddenCount })),
+    ),
+    createElement('button', {
+      class: 'btn hazard-dismiss', type: 'button', title: t('panel.hazardDismissTitle'),
+      onclick: () => {
+        dismissedHazardsKey = key;
+        renderRuleHazardBanner();
+      },
+    }, t('panel.hazardDismiss')),
+  );
+  banner.classList.remove('hidden');
+}
+
+// ───────────────────────────── contadores das abas ─────────────────────────────
+
+/** Pílula com o total na aba do topo (some com 0). Vai em data-count: o CSS desenha. */
+function setViewTabCount(view: PanelView, count: number, titleKey: TranslationKey): void {
+  const button = document.querySelector<HTMLButtonElement>(`.view-tabs .btn[data-view="${view}"]`);
+  if (!button) return;
+  if (count > 0) {
+    button.dataset.count = count > 999 ? '999+' : String(count);
+    button.title = t(titleKey, { count });
+  } else {
+    delete button.dataset.count;
+    button.removeAttribute('title');
+  }
+}
+
+let listenExchangeCount = 0;
+
+function setListenTabCount(count: number): void {
+  listenExchangeCount = count;
+  setViewTabCount('listen', count, 'panel.tabCountListen');
+}
+
+async function refreshLogTabCount(): Promise<void> {
+  setViewTabCount('log', (await getHitLog()).length, 'panel.tabCountLog');
 }
 
 // ───────────────────────────── editor ─────────────────────────────
@@ -582,6 +686,18 @@ async function renderLog(): Promise<void> {
   );
 }
 
+/** Baixa as entradas do log da sessão (formato webhuttbr-hit-log). */
+async function exportHitLog(): Promise<void> {
+  const entries = await getHitLog();
+  if (entries.length === 0) {
+    showToast(t('log.exportEmpty'), 'error');
+    return;
+  }
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+  downloadJsonFile(buildHitLogExport(entries), `webhuttbr-log-${stamp}.json`);
+  showToast(t('log.exportDone', { count: entries.length }));
+}
+
 function switchView(view: PanelView): void {
   document.querySelectorAll<HTMLButtonElement>('.view-tabs .btn').forEach((b) => {
     b.classList.toggle('active', b.dataset.view === view);
@@ -687,6 +803,8 @@ async function renderGlobalToggle(): Promise<void> {
   const settings = await getSettings();
   getElementById<HTMLInputElement>('global-toggle').checked = settings.enabled;
   getElementById('global-label').textContent = settings.enabled ? t('panel.extensionOn') : t('panel.extensionOff');
+  isExtensionEnabled = settings.enabled;
+  renderRuleHazardBanner();
 }
 
 async function refreshRulesFromStorage(): Promise<void> {
@@ -699,6 +817,7 @@ async function refreshRulesFromStorage(): Promise<void> {
   // Redesenha o editor também quando só os grupos mudaram (opções do seletor).
   if (!isDraftDirty || isDraftNew) renderEditor();
   renderRuleList();
+  renderRuleHazardBanner();
   refreshListenControls();
 }
 
@@ -740,6 +859,8 @@ function redrawPanelInCurrentLanguage(): void {
   void renderGlobalToggle();
   renderRuleList();
   renderEditor();
+  setListenTabCount(listenExchangeCount);
+  void refreshLogTabCount();
   if (!getElementById('log-view').classList.contains('hidden')) void renderLog();
   redrawListenView();
   void renderSettingsView();
@@ -781,6 +902,7 @@ async function initPanel(): Promise<void> {
     await clearHitLog();
     void renderLog();
   });
+  getElementById('export-log').addEventListener('click', () => void exportHitLog());
   getElementById('export-rules').addEventListener('click', () => exportRules());
   getElementById('import-rules').addEventListener('click', () => getElementById('import-file').click());
   getElementById<HTMLInputElement>('import-file').addEventListener('change', (e) => {
@@ -801,7 +923,10 @@ async function initPanel(): Promise<void> {
   chrome.storage.onChanged.addListener((changes) => {
     if (STORAGE_KEYS.rules in changes || STORAGE_KEYS.groups in changes) void refreshRulesFromStorage();
     if (STORAGE_KEYS.settings in changes) void renderGlobalToggle();
-    if (STORAGE_KEYS.hitLog in changes && !getElementById('log-view').classList.contains('hidden')) void renderLog();
+    if (STORAGE_KEYS.hitLog in changes) {
+      void refreshLogTabCount();
+      if (!getElementById('log-view').classList.contains('hidden')) void renderLog();
+    }
   });
 
   // Abas abertas/fechadas mudam as opções de escopo e os selos "aba fechada".
@@ -829,7 +954,9 @@ async function initPanel(): Promise<void> {
       switchView('rules');
       showToast(t('panel.ruleFromCapture'));
     },
+    onExchangeCountChanged: setListenTabCount,
   });
+  void refreshLogTabCount();
 
   // Só depois da escuta pronta: o redesenho usa o estado dela.
   watchLanguageChanges(redrawPanelInCurrentLanguage);
@@ -866,9 +993,16 @@ async function restoreEditorDraft({ keepCurrentView }: { keepCurrentView: boolea
   return true;
 }
 
+/** Campo de busca da aba visível (Regras ou Escuta); as outras abas não têm busca. */
+function getVisibleSearchInput(): HTMLInputElement | undefined {
+  if (!getElementById('rules-view').classList.contains('hidden')) return getElementById<HTMLInputElement>('rule-search');
+  if (!getElementById('listen-view').classList.contains('hidden')) return getElementById<HTMLInputElement>('listen-search');
+  return undefined;
+}
+
 /**
- * Ctrl/⌘+S salva a regra; Ctrl/⌘+Enter envia a requisição de teste; Esc fecha a importação de
- * cURL. Os botões que os atalhos acionam têm `data-shortcut`.
+ * Ctrl/⌘+S salva a regra; Ctrl/⌘+Enter envia a requisição de teste; Ctrl/⌘+K foca a busca da aba
+ * atual; Esc fecha a importação de cURL. Os botões que os atalhos acionam têm `data-shortcut`.
  */
 function initKeyboardShortcuts(): void {
   document.addEventListener('keydown', (e) => {
@@ -878,6 +1012,14 @@ function initKeyboardShortcuts(): void {
     if (isModifier && e.key.toLowerCase() === 's') {
       e.preventDefault(); // sem isso o navegador abre "Salvar página como"
       if (isRulesViewVisible && draft) void saveDraft();
+      return;
+    }
+    if (isModifier && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+      const searchInput = getVisibleSearchInput();
+      if (!searchInput) return;
+      e.preventDefault(); // sem isso o Chrome leva o foco para a barra de endereço
+      searchInput.focus();
+      searchInput.select();
       return;
     }
     if (!isRulesViewVisible) return;

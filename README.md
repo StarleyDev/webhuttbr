@@ -86,7 +86,7 @@ Everything below is built, tested end to end in a real browser, and in the exten
 | **A rule in one click** | *Create rule: change response* or *mock* opens the editor with the URL, method, pattern and the **real response body** filled in — you only edit what matters. |
 | **Straight into a scenario** | Pick the group new rules go into, and a whole test scenario comes out of one recording. |
 | **Copy as cURL** | Any recorded request, ready for the terminal or a teammate. |
-| **Filter and export** | By text, type, status range or only those changed by a rule; what is on screen goes out as **HAR**, which opens in DevTools and comes back through Import. |
+| **Filter and export** | By text, type (including **GraphQL**, marked with a GQL badge), status range or only those changed by a rule; what is on screen goes out as **HAR**, which opens in DevTools and comes back through Import. The tab shows how many requests were recorded. |
 
 ### A request card, Postman-style
 
@@ -102,11 +102,12 @@ Everything below is built, tested end to end in a real browser, and in the exten
 |---|---|
 | **Groups** | One scenario per group (*Payment declined*, *Empty cart*), turned on and off at once. **Drag** a rule onto a group to move it there. |
 | **Priority** | Order is priority: the first active rule that matches wins. Arrows move a rule up and down. |
-| **A list that fits** | Search by name or URL, filter by scope, and drag the list's edge to make it wider. |
+| **A list that fits** | Search goes deep: name, URL, response headers, body content, GraphQL operation and header/query conditions. Filter by scope, *active only*, *mock or network failure* or *with delay*, and drag the list's edge to make it wider. `Ctrl/⌘+K` jumps to the search of the current tab. |
+| **Risky rules warning** | With the extension on, an amber strip below the header lists active rules with a delay of 1 s or more or a simulated network failure — click a name to open the rule, or hide it until the list changes. |
 | **Group variables** | `{{vars.baseUrl}}`, `{{vars.token}}`: one set per group. Change a value and every rule in the group follows (dev → staging). |
 | **Export / import** | Every rule and group in one JSON file, or **just one group** to send a scenario to a teammate. Imports are checked field by field; incomplete rules are skipped and counted. **Import a HAR** from DevTools and every fetch/XHR call becomes a mock, in a new group that starts off. |
 | **Long lists stay short** | Headers, params and JSON operations show six rows and scroll the rest, so a request with twenty headers does not push the editor away. |
-| **Log** | Every response changed in this browser session, with the rule that acted. Click to see **before × after**: original status, redirect and the body line by line. |
+| **Log** | Every response changed in this browser session, with the rule that acted. Click to see **before × after**: original status, redirect and the body line by line. **Export log (JSON)** downloads the entries; the tab shows how many there are. |
 
 ### The popup
 

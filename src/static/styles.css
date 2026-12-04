@@ -354,3 +354,25 @@ dialog.group-variables-dialog {
 dialog.group-variables-dialog::backdrop { background: rgb(0 0 0 / 50%); }
 .log-caret-space { display: inline-block; width: 11px; }
 table.log td.nowrap { white-space: nowrap; }
+
+/* ───── Painel: aviso, filtros e contadores ───── */
+.hazard-banner {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 6px 16px; font-size: 12px;
+  color: var(--warn); border-bottom: 1px solid color-mix(in srgb, var(--warn) 35%, var(--border));
+  background: color-mix(in srgb, var(--warn) 10%, var(--bg-elevated));
+}
+.hazard-banner .hazard-summary { font-weight: 600; }
+.hazard-banner .hazard-rules { display: inline-flex; flex-wrap: wrap; gap: 4px 8px; }
+.hazard-banner .hazard-rule {
+  background: none; border: 0; padding: 0; font: inherit; color: var(--warn); cursor: pointer;
+  text-decoration: underline dotted; text-underline-offset: 3px;
+}
+.hazard-banner .hazard-rule:hover { color: var(--text); }
+.hazard-banner .hazard-dismiss { margin-left: auto; padding: 2px 8px; font-size: 12px; }
+/* Contador nas abas do topo: vem de data-count (não entra no textContent do botão). */
+.view-tabs .btn[data-count]::after {
+  content: attr(data-count); margin-left: 6px; padding: 0 6px; min-width: 18px; border-radius: 999px;
+  font-size: 10px; line-height: 16px; text-align: center; background: var(--bg-hover); color: var(--text-muted);
+  border: 1px solid var(--border);
+}
+.view-tabs .btn.active[data-count]::after { color: var(--accent-text); border-color: var(--accent); }

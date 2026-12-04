@@ -136,12 +136,14 @@
       <input type="checkbox" id="global-toggle" /><span></span>
     </label>
   </div>
+  <!-- Aviso de regras arriscadas (atraso alto, falha de rede): preenchido por panel.ts. -->
+  <div id="hazard-banner" class="hazard-banner hidden" role="status"></div>
 
   <div class="layout" id="rules-view">
     <aside>
       <div class="filters stack">
         <div class="row">
-          <input type="search" id="rule-search" placeholder="Buscar por nome ou URL" data-i18n-placeholder="panel.searchRules" class="grow" />
+          <input type="search" id="rule-search" placeholder="Buscar regras (Ctrl+K)" data-i18n-placeholder="panel.searchRules" data-i18n-title="panel.searchRulesTitle" class="grow" />
           <button class="btn btn-primary" id="new-rule" data-icon="plus" data-i18n="panel.newRule">Regra</button>
           <button class="btn" id="new-group" title="Novo grupo de regras" data-i18n-title="panel.newGroupTitle" data-icon="folder-plus" data-tone="ref" data-i18n="panel.newGroup">Grupo</button>
         </div>
@@ -149,6 +151,9 @@
           <option value="all" data-i18n="panel.filterAll">Todas as regras</option>
           <option value="global" data-i18n="panel.filterGlobal">Só globais</option>
           <option value="tab" data-i18n="panel.filterTab">Só de aba</option>
+          <option value="active" data-i18n="panel.filterActive">Só ativas</option>
+          <option value="mockOrFail" data-i18n="panel.filterMockOrFail">Mock ou falha de rede</option>
+          <option value="delayed" data-i18n="panel.filterDelayed">Com atraso</option>
         </select>
         <div class="help" data-i18n="panel.priorityHelp">A ordem é a prioridade: vale a primeira regra ativa que casar. Grupo desligado desliga todas as regras dele.</div>
       </div>
@@ -161,7 +166,7 @@
   <div id="listen-view" class="hidden">
     <div id="listen-controls"></div>
     <div class="listen-filters row">
-      <input type="search" id="listen-search" placeholder="Filtrar por URL ou método" data-i18n-placeholder="listen.searchPlaceholder" class="grow" />
+      <input type="search" id="listen-search" placeholder="Filtrar por URL ou método (Ctrl+K)" data-i18n-placeholder="listen.searchPlaceholder" data-i18n-title="listen.searchTitle" class="grow" />
       <select id="listen-type-filter" style="width: 160px"></select>
       <select id="listen-status-filter" style="width: 150px"></select>
       <label class="check small"><input type="checkbox" id="listen-only-errors" /> <span data-i18n="listen.onlyErrors">Só erros (4xx/5xx)</span></label>
@@ -178,6 +183,7 @@
   <div id="log-view" class="hidden" style="flex: 1; overflow: auto; padding: 16px 20px">
     <div class="row" style="margin-bottom: 10px">
       <h2 class="grow" data-i18n="log.title">Respostas alteradas nesta sessão do navegador</h2>
+      <button class="btn" id="export-log" data-icon="upload" data-tone="outgoing" data-i18n-title="log.exportTitle" data-i18n="log.export">Exportar log (JSON)</button>
       <button class="btn" id="clear-log" data-icon="eraser" data-tone="guard" data-i18n="log.clear">Limpar log</button>
     </div>
     <div id="log-table"></div>

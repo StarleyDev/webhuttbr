@@ -86,7 +86,7 @@ Tudo abaixo está pronto, testado de ponta a ponta num navegador de verdade, e n
 | **Uma regra num clique** | *Criar regra: alterar resposta* ou *mock* abre o editor com URL, método, padrão e o **body real da resposta** preenchidos — você só edita o que importa. |
 | **Direto num cenário** | Escolha o grupo onde as novas regras entram, e um cenário de teste inteiro sai de uma gravação. |
 | **Copiar como cURL** | Qualquer requisição gravada, pronta para o terminal ou para um colega. |
-| **Filtrar e exportar** | Por texto, tipo, faixa de status ou só as alteradas por regra; o que está na tela sai como **HAR**, que abre no DevTools e volta pelo Importar. |
+| **Filtrar e exportar** | Por texto, tipo (inclusive **GraphQL**, marcado com o selo GQL), faixa de status ou só as alteradas por regra; o que está na tela sai como **HAR**, que abre no DevTools e volta pelo Importar. A aba mostra quantas requisições foram gravadas. |
 
 ### Um card de requisição, estilo Postman
 
@@ -102,11 +102,12 @@ Tudo abaixo está pronto, testado de ponta a ponta num navegador de verdade, e n
 |---|---|
 | **Grupos** | Um cenário por grupo (*Pagamento recusado*, *Carrinho vazio*), ligado e desligado de uma vez. **Arraste** uma regra para um grupo para movê-la. |
 | **Prioridade** | A ordem é a prioridade: vence a primeira regra ativa que casar. As setas sobem e descem a regra. |
-| **Uma lista que se ajusta** | Busca por nome ou URL, filtro por escopo, e a borda da lista pode ser arrastada para alargá-la. |
+| **Uma lista que se ajusta** | A busca vai fundo: nome, URL, headers da resposta, conteúdo do body, operação GraphQL e condições de header/query. Filtro por escopo, *só ativas*, *mock ou falha de rede* ou *com atraso*, e a borda da lista pode ser arrastada para alargá-la. `Ctrl/⌘+K` leva à busca da aba atual. |
+| **Aviso de regras arriscadas** | Com a extensão ligada, uma faixa âmbar abaixo do cabeçalho lista as regras ativas com atraso de 1 s ou mais ou falha de rede simulada — clique no nome para abrir a regra, ou oculte até a lista mudar. |
 | **Variáveis do grupo** | `{{vars.baseUrl}}`, `{{vars.token}}`: um conjunto por grupo. Troque o valor e todas as regras do grupo mudam juntas (dev → homologação). |
 | **Exportar / importar** | Todas as regras e grupos num JSON, ou **só um grupo** para mandar um cenário a um colega. A importação confere campo a campo; regras incompletas são ignoradas e contadas. **Importe um HAR** do DevTools e cada chamada fetch/XHR vira um mock, num grupo novo que começa desligado. |
 | **Listas longas ficam curtas** | Headers, params e operações JSON mostram seis linhas e rolam o resto: uma requisição com vinte headers não empurra o editor para longe. |
-| **Log** | Toda resposta alterada nesta sessão do navegador, com a regra que agiu. Clique para ver o **antes × depois**: status original, redirecionamento e o body linha a linha. |
+| **Log** | Toda resposta alterada nesta sessão do navegador, com a regra que agiu. Clique para ver o **antes × depois**: status original, redirecionamento e o body linha a linha. **Exportar log (JSON)** baixa as entradas; a aba mostra quantas são. |
 
 ### O popup
 

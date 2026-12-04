@@ -15,6 +15,7 @@ import { createElement, downloadJsonFile, formatTime, getElementById, showToast 
 import { buildHarFromExchanges } from '../shared/har-export';
 import { createIcon } from '../shared/icons';
 import { t, type TranslationKey } from '../shared/i18n';
+import { isGraphqlUrl } from '../shared/panel-lists';
 import { STORAGE_KEYS, getListenState, saveListenState } from '../shared/storage';
 import { NETWORK_FAILURE_ERROR } from '../shared/types';
 import type { CapturedExchange, CapturedExchangeBodies, ListenState, Rule, RuleGroup, RuleMode, RuleScope } from '../shared/types';
@@ -26,12 +27,18 @@ export interface ListenViewOptions {
   onCreateGroup: (name: string) => Promise<RuleGroup>;
   /** Abre o editor com uma regra nova já preenchida. */
   onCreateRule: (partial: Partial<Rule>) => void;
+  /** Total de requisições gravadas mudou (contador da aba Escuta). */
+  onExchangeCountChanged: (count: number) => void;
 }
 
-/** Filtros de tipo; os tipos vêm do CDP (document, script…) ou do motor página (fetch, xhr). */
-const TYPE_FILTERS: Record<string, { labelKey: TranslationKey; types: string[] | null }> = {
+/**
+ * Filtros de tipo; os tipos vêm do CDP (document, script…) ou do motor página (fetch, xhr).
+ * `matchesUrl` filtra pela URL em vez do tipo (GraphQL).
+ */
+const TYPE_FILTERS: Record<string, { labelKey: TranslationKey; types: string[] | null; matchesUrl?: (url: string) => boolean }> = {
   all: { labelKey: 'listen.typeAll', types: null },
   api: { labelKey: 'listen.typeApi', types: ['fetch', 'xhr'] },
+  graphql: { labelKey: 'listen.typeGraphql', types: null, matchesUrl: isGraphqlUrl },
   document: { labelKey: 'listen.typeDocument', types: ['document'] },
   script: { labelKey: 'listen.typeScript', types: ['script'] },
   stylesheet: { labelKey: 'listen.typeStylesheet', types: ['stylesheet'] },
@@ -104,6 +111,7 @@ function getFilteredExchanges(): CapturedExchange[] {
     if (search && !exchange.request.url.toLowerCase().includes(search) && !exchange.request.method.toLowerCase().includes(search)) {
       return false;
     }
+    if (typeFilter.matchesUrl && !typeFilter.matchesUrl(exchange.request.url)) return false;
     if (typeFilter.types) {
       const type = exchange.resourceType;
       const matchesType = typeFilter.types.length === 0 ? !KNOWN_TYPES.has(type) : typeFilter.types.includes(type);
@@ -196,6 +204,7 @@ function renderListenControls(): void {
           if (!confirm(t('listen.confirmClear'))) return;
           await clearCapturedExchanges();
           exchanges = [];
+          options.onExchangeCountChanged(0);
           selectedExchangeId = undefined;
           renderExchangeList();
           renderExchangeDetail();
@@ -239,6 +248,7 @@ function renderExchangeList(): void {
       createElement('td', { class: 'muted' }, exchange.resourceType),
       createElement('td', { class: 'url', title: exchange.request.url },
         exchange.request.url,
+        isGraphqlUrl(exchange.request.url) && createElement('span', { class: 'badge badge-graphql', style: 'margin-left: 6px', title: t('listen.graphqlBadgeTitle') }, 'GQL'),
         exchange.appliedRuleName && createElement('span', { class: 'badge badge-mock', style: 'margin-left: 6px' }, t('listen.appliedRule', { name: exchange.appliedRuleName })),
       ),
       createElement('td', { class: 'muted' }, formatSize(exchange.response?.size)),
@@ -370,6 +380,7 @@ export function refreshListenControls(): void {
 
 export async function refreshListenView(): Promise<void> {
   exchanges = await getCapturedExchanges();
+  options.onExchangeCountChanged(exchanges.length);
   renderListenControls();
   renderExchangeList();
   await renderExchangeDetail();
@@ -426,9 +437,11 @@ export async function initListenView(viewOptions: ListenViewOptions): Promise<vo
   new BroadcastChannel(CAPTURE_CHANNEL_NAME).addEventListener('message', (event: MessageEvent<CaptureChannelMessage>) => {
     if (event.data.type === 'exchangeAdded') {
       exchanges.push(event.data.exchange);
+      options.onExchangeCountChanged(exchanges.length);
       scheduleExchangeListRender();
     } else if (event.data.type === 'exchangesCleared') {
       exchanges = [];
+      options.onExchangeCountChanged(0);
       scheduleExchangeListRender();
     }
   });
