@@ -1428,3 +1428,13 @@ div#settings-view { padding: 16px; background: var(--bg); }
 .brand-link:hover span, .brand-link:focus-visible span { text-decoration: underline; text-underline-offset: 3px; }
 .topbar-brand .brand-share { width: 28px; height: 28px; border-radius: 8px; }
 a.popup-icon-btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+
+/* ───── Código JS na resposta ───── */
+textarea.script-code { min-height: 180px; tab-size: 2; white-space: pre; overflow-wrap: normal; overflow-x: auto; font: 12px/1.55 var(--mono); }
+.script-test-output { white-space: pre-wrap; word-break: break-word; }
+details.script-help > summary { cursor: pointer; list-style: none; color: var(--text-muted); }
+details.script-help > summary::-webkit-details-marker { display: none; }
+details.script-help > summary::before { content: '▸'; display: inline-block; margin-right: 6px; transition: transform .12s; }
+details.script-help[open] > summary::before { transform: rotate(90deg); }
+.script-help-list { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.log-script-error { word-break: break-word; }

@@ -7,7 +7,7 @@ import type { NetworkFailureReason, Rule, RuleEngine, RuleGroup, RuleMode } from
 import { renderBodyActionEditor } from './body-action-editor';
 import { limitKvScrollAreas, restoreKvScrollPositions, saveKvScrollPositions } from './kv-scroll';
 import { renderHeadersEditor } from './list-editors';
-import { getTestResponseBody, openRulePreview, renderRequestCard } from './request-card';
+import { getScriptTestInput, getTestResponseBody, openRulePreview, renderRequestCard } from './request-card';
 import { renderRequestChangesCard } from './request-changes-editor';
 import { renderSequenceCard } from './sequence-editor';
 
@@ -119,7 +119,12 @@ function renderTemplatesToggle(draft: Rule, commitDraftChange: () => void): HTML
 }
 
 /** Modify e mock: status, atraso, headers e body da resposta. */
-function renderResponseEditor(draft: Rule, commitDraftChange: () => void, onValueChanged: () => void): HTMLElement {
+function renderResponseEditor(
+  draft: Rule,
+  commitDraftChange: () => void,
+  onValueChanged: () => void,
+  attachRuntimeVariables: (rule: Rule) => Rule,
+): HTMLElement {
   return createElement('div', { class: 'stack editor-card-body' },
     createElement('div', { class: 'grid-2 editor-field-grid' },
       renderField('Status', createElement('input', {
@@ -160,6 +165,8 @@ function renderResponseEditor(draft: Rule, commitDraftChange: () => void, onValu
         getSampleText: () => getTestResponseBody(draft.id),
         sampleLabel: t('editor.sampleResponse'),
         areTemplatesEnabled: !!draft.templatesEnabled,
+        isScriptAllowed: true,
+        getScriptTestInput: () => getScriptTestInput(draft, 1, attachRuntimeVariables),
       }),
     ),
     renderTemplatesToggle(draft, commitDraftChange),
@@ -322,7 +329,7 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
     ),
     draft.mode === 'fail'
       ? renderFailureEditor(draft, commitDraftChange, onDraftChanged)
-      : renderResponseEditor(draft, commitDraftChange, onDraftChanged),
+      : renderResponseEditor(draft, commitDraftChange, onDraftChanged, options.attachRuntimeVariables),
   );
 
   const actions = createElement('div', { class: 'sticky-actions editor-actions' },
@@ -351,6 +358,7 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
           renderSequenceCard(draft, {
             commitDraftChange, onValueChanged: onDraftChanged,
             getSampleText: () => getTestResponseBody(draft.id), sampleLabel: t('editor.sampleResponse'),
+            getScriptTestInput: (hitCount) => getScriptTestInput(draft, hitCount, options.attachRuntimeVariables),
           }),
         ),
       ),

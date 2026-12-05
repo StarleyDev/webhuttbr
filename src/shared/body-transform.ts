@@ -74,7 +74,10 @@ export function applyJsonPatch(body: string, operations: JsonPatchOperation[]): 
   return JSON.stringify(json);
 }
 
-/** Aplica a ação de body sobre a resposta original. Lança erro se o body não for JSON no jsonPatch. */
+/**
+ * Aplica a ação de body sobre a resposta original. Lança erro se o body não for JSON no jsonPatch
+ * e no código JS (que roda pela sandbox, de forma assíncrona: veja script-action.ts).
+ */
 export function applyBodyAction(body: string, action: BodyAction): string {
   switch (action.type) {
     case 'none':
@@ -85,6 +88,9 @@ export function applyBodyAction(body: string, action: BodyAction): string {
       return applyJsonPatch(body, action.operations);
     case 'regex':
       return body.replace(new RegExp(action.pattern, action.flags), action.replacement);
+    case 'script':
+      // Código JS é assíncrono e roda na sandbox: os motores tratam antes de chegar aqui.
+      throw new Error('código JS só roda pela sandbox');
   }
 }
 

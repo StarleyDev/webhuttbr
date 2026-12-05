@@ -40,6 +40,9 @@ const server = http.createServer((req, res) => {
     const code = Number(url.searchParams.get('code') ?? 200);
     res.writeHead(code, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ code }));
+  } else if (url.pathname === '/api/products') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ items: [{ id: 1, stock: 0, price: 10 }, { id: 2, stock: 3, price: 5 }, { id: 3, stock: 1, price: 7 }] }));
   } else if (url.pathname === '/api/echo') {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ cookie: req.headers.cookie ?? null, ua: req.headers['user-agent'], method: req.method }));
@@ -787,6 +790,137 @@ try {
     if (!tabPopup.isClosed()) await tabPopup.close();
     await setRules([]);
     await worker.evaluate(() => chrome.storage.local.remove('webhutt.environments'));
+  }
+
+  // ── Código JS na resposta: sandbox (offscreen) nos dois motores, erro e tempo esgotado ──
+  {
+    const filterCode = [
+      'const items = response.json.items.filter((i) => i.stock > 0);',
+      "return { status: 202, headers: { 'X-Script': 'sim' }, body: { items, total: items.reduce((s, i) => s + i.price, 0), hit: context.hit, method: request.method } };",
+    ].join('\n');
+    const makeScriptRules = (engine) => [
+      makeRule({ name: `script filtra ${engine}`, engine, match: { url: '/api/products', matchType: 'contains', methods: [] },
+        response: { headers: [], body: { type: 'script', code: filterCode } } }),
+      makeRule({ name: `script mock ${engine}`, engine, mode: 'mock', match: { url: '/api/script-mock', matchType: 'contains', methods: [] },
+        response: { headers: [], body: { type: 'script', code: "return { mock: true, q: new URL(request.url).searchParams.get('q'), fetchType: typeof fetch, xhrType: typeof XMLHttpRequest, docType: typeof document, body: response.body }" } } }),
+      makeRule({ name: `script erro ${engine}`, engine, match: { url: '/api/data?script=erro', matchType: 'contains', methods: [] },
+        response: { headers: [], body: { type: 'script', code: "throw new Error('falhou de propósito')" } } }),
+      makeRule({ name: `script loop ${engine}`, engine, match: { url: '/api/status?code=200&script=loop', matchType: 'contains', methods: [] },
+        response: { headers: [], body: { type: 'script', code: 'while (true) {}' } } }),
+    ];
+    const runScriptCases = (page) => page.evaluate(async () => {
+      const filtered = await fetch('/api/products').then(async (r) => ({ status: r.status, header: r.headers.get('x-script'), body: await r.json() }));
+      const mocked = await fetch('/api/script-mock?q=abc').then((r) => r.json());
+      const failed = await fetch('/api/data?script=erro').then((r) => r.json());
+      // Durante o while(true) a página precisa continuar viva: o contador do setInterval tem que andar.
+      let ticks = 0;
+      const interval = setInterval(() => { ticks++; }, 50);
+      const startedAt = performance.now();
+      const looped = await fetch('/api/status?code=200&script=loop').then(async (r) => ({ status: r.status, body: await r.json() }));
+      clearInterval(interval);
+      return { filtered, mocked, failed, looped, loopMs: Math.round(performance.now() - startedAt), ticks };
+    });
+    const checkScriptCases = (engine, cases) => {
+      check(`${engine}: código JS filtra itens, soma o total e troca status/header`,
+        cases.filtered.status === 202 && cases.filtered.header === 'sim' && cases.filtered.body.items.map((i) => i.id).join() === '2,3'
+          && cases.filtered.body.total === 12 && cases.filtered.body.hit === 1 && cases.filtered.body.method === 'GET',
+        JSON.stringify(cases.filtered));
+      check(`${engine}: código JS no mock, sem rede nem DOM na sandbox`,
+        cases.mocked.mock === true && cases.mocked.q === 'abc' && cases.mocked.fetchType === 'undefined'
+          && cases.mocked.xhrType === 'undefined' && cases.mocked.docType === 'undefined' && cases.mocked.body === '',
+        JSON.stringify(cases.mocked));
+      check(`${engine}: código com erro segue com a resposta original`, cases.failed.user?.name === 'Ana' && cases.failed.price === 10, JSON.stringify(cases.failed));
+      check(`${engine}: while(true) cai no tempo esgotado sem travar a página`,
+        cases.looped.status === 200 && cases.looped.body.code === 200 && cases.loopMs >= 1800 && cases.loopMs < 8000 && cases.ticks >= 15,
+        JSON.stringify({ loopMs: cases.loopMs, ticks: cases.ticks, body: cases.looped.body }));
+    };
+    const readScriptErrors = async (engine) => {
+      const hits = await worker.evaluate(async () => (await chrome.storage.session.get('webhutt.hitLog'))['webhutt.hitLog'] ?? []);
+      return {
+        error: hits.find((hit) => hit.ruleName === `script erro ${engine}`)?.change?.scriptError ?? '',
+        timeout: hits.find((hit) => hit.ruleName === `script loop ${engine}`)?.change?.scriptError ?? '',
+      };
+    };
+
+    await setRules(makeScriptRules('page'));
+    await pageB.reload();
+    await delay(300);
+    const pageScript = await runScriptCases(pageB);
+    checkScriptCases('page', pageScript);
+    const pageXhr = await xhrJson(pageB, '/api/products');
+    check('page/XHR: código JS aplicado', pageXhr.status === 202 && pageXhr.body?.total === 12, JSON.stringify(pageXhr));
+    await delay(300);
+    const pageScriptErrors = await readScriptErrors('page');
+    check('page: erro e tempo esgotado do código vão para o Log',
+      pageScriptErrors.error.includes('falhou de propósito') && pageScriptErrors.timeout.includes('2000'), JSON.stringify(pageScriptErrors));
+
+    await setRules(makeScriptRules('cdp'));
+    await delay(800);
+    const cdpScript = await runScriptCases(pageB);
+    checkScriptCases('cdp', cdpScript);
+    await delay(300);
+    const cdpScriptErrors = await readScriptErrors('cdp');
+    check('cdp: erro e tempo esgotado do código vão para o Log',
+      cdpScriptErrors.error.includes('falhou de propósito') && cdpScriptErrors.timeout.includes('2000'), JSON.stringify(cdpScriptErrors));
+
+    // Editor: opção "Código JS", Testar com a resposta do Enviar e a prévia "Comparar".
+    const scriptRule = makeRule({
+      name: 'código JS no editor', match: { url: '/api/products', matchType: 'contains', methods: [] },
+      curl: { url: `${origin}/api/products`, method: 'GET', headers: [] },
+      response: { headers: [], body: { type: 'script', code: filterCode } },
+    });
+    await setRules([scriptRule]);
+    const scriptPanel = await browser.newPage();
+    await scriptPanel.setViewport({ width: 1400, height: 1100 });
+    const scriptPanelErrors = [];
+    scriptPanel.on('pageerror', (e) => scriptPanelErrors.push(e.message));
+    await scriptPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${scriptRule.id}`);
+    await delay(500);
+    const scriptOption = await scriptPanel.evaluate(() => [...document.querySelectorAll('.segmented button.active')].some((b) => b.textContent === 'Código JS'));
+    await scriptPanel.click('.pm-send');
+    await delay(800);
+    await scriptPanel.click('.script-test-button');
+    await delay(800);
+    const scriptTest = await scriptPanel.evaluate(() => ({
+      status: document.querySelector('.script-test-status')?.textContent ?? '',
+      output: document.querySelector('.script-test-output')?.textContent ?? '',
+    }));
+    check('UI/código JS: opção ativa e "Testar" mostra o resultado da sandbox',
+      scriptOption && scriptTest.output.includes('Status: 202') && scriptTest.output.includes('"total": 12'), JSON.stringify({ scriptOption, ...scriptTest }));
+    await scriptPanel.evaluate(() => {
+      [...document.querySelectorAll('.pm-response .pm-tabs button')].find((button) => button.textContent === 'Com a regra aplicada')?.click();
+    });
+    await delay(800);
+    const scriptPreview = await scriptPanel.evaluate(() => ({
+      summary: document.querySelector('.rule-preview-summary')?.textContent ?? '',
+      lines: [...document.querySelectorAll('.rule-preview pre.diff > div')].map((line) => `${line.className}|${line.textContent}`),
+    }));
+    check('UI/código JS: "Comparar" roda o código (200 → 202, total no diff)',
+      scriptPreview.summary.includes('200 → 202') && scriptPreview.lines.some((line) => line.startsWith('diff-added') && line.includes('"total": 12')),
+      JSON.stringify(scriptPreview));
+    // Erro no código: o Testar mostra a mensagem.
+    await scriptPanel.evaluate(() => {
+      const textarea = document.querySelector('textarea.script-code');
+      textarea.value = 'return response.json.naoExiste.campo';
+      textarea.dispatchEvent(new Event('input'));
+    });
+    await scriptPanel.click('.script-test-button');
+    await delay(800);
+    const scriptTestError = await scriptPanel.$eval('.script-test-status', (el) => ({ text: el.textContent, isError: el.classList.contains('status-error') }));
+    check('UI/código JS: erro do código aparece no Testar', scriptTestError.isError && scriptTestError.text.includes('TypeError'), JSON.stringify(scriptTestError));
+    await scriptPanel.evaluate(() => {
+      const textarea = document.querySelector('textarea.script-code');
+      textarea.value = textarea.placeholder;
+      textarea.dispatchEvent(new Event('input'));
+      document.querySelector('details.script-help').open = true;
+    });
+    await scriptPanel.click('.script-test-button');
+    await delay(800);
+    const scriptEditorSection = await scriptPanel.evaluateHandle(() => document.querySelector('.script-editor').closest('.editor-subsection'));
+    await scriptEditorSection.screenshot({ path: path.join(screenshotDir, 'editor-codigo-js.png') });
+    check('UI/código JS: sem erros de JavaScript', scriptPanelErrors.length === 0, scriptPanelErrors.join(' | '));
+    await scriptPanel.close();
+    await setRules([]);
   }
 
   // HAR do DevTools → mocks num grupo novo desligado; editor com lista longa rola depois de 6 linhas.

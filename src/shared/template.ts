@@ -162,6 +162,9 @@ function renderBodyAction(action: BodyAction, context: TemplateContext): BodyAct
       return { ...action, content: renderTemplate(action.content, context) };
     case 'regex':
       return { ...action, replacement: renderTemplate(action.replacement, context) };
+    case 'script':
+      // O código lê as variáveis por `context.env`/`context.vars`; {{…}} no código ficaria frágil.
+      return action;
     case 'jsonPatch':
       return {
         ...action,

@@ -29,12 +29,13 @@ export function isRuleMatchingListFilter(rule: Rule, filter: RuleListFilter): bo
   }
 }
 
-/** Textos que o usuário digitou num body (substituir, regex ou campos JSON). */
+/** Textos que o usuário digitou num body (substituir, regex, campos JSON ou código JS). */
 function getBodyActionTexts(body: BodyAction): string[] {
   switch (body.type) {
     case 'replace': return [body.content];
     case 'regex': return [body.pattern, body.replacement];
     case 'jsonPatch': return body.operations.flatMap((op) => [op.path, op.value ?? '']);
+    case 'script': return [body.code];
     default: return [];
   }
 }

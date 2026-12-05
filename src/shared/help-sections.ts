@@ -30,6 +30,10 @@ export const HELP_SECTIONS: HelpSection[] = [
     itemKeys: ['help.rulesMatch', 'help.rulesConditions', 'help.rulesMode', 'help.rulesBody', 'help.rulesRequest', 'help.rulesSequence', 'help.rulesWhenStatus', 'help.rulesTemplates', 'help.rulesExtras'],
   },
   {
+    id: 'script', icon: 'braces', tone: 'incoming', titleKey: 'help.scriptTitle', paragraphKeys: ['help.scriptText'],
+    itemKeys: ['help.scriptContract', 'help.scriptTest', 'help.scriptIsolation'],
+  },
+  {
     id: 'editor', icon: 'circle-check', tone: 'outgoing', titleKey: 'help.editorTitle', paragraphKeys: ['help.editorText'],
     itemKeys: ['help.editorAutoSave', 'help.editorSave', 'help.editorSend', 'help.editorSearch', 'help.editorEscape'],
   },

@@ -1,14 +1,17 @@
 /**
- * Seletor de ação de body (manter / substituir / alterar campos JSON / regex) e o campo de cada
- * uma. Serve ao body da resposta e ao body da requisição.
+ * Seletor de ação de body (manter / substituir / alterar campos JSON / regex / código JS) e o campo
+ * de cada uma. Serve ao body da resposta e ao body da requisição (este sem o código JS).
  */
 import { switchBodyActionType } from '../shared/body-action-switch';
 import { createElement } from '../shared/dom';
+import { createIcon } from '../shared/icons';
 import { t } from '../shared/i18n';
+import { type ScriptArgumentsInput, SCRIPT_EXAMPLE, SCRIPT_TIMEOUT_MS } from '../shared/script-action';
 import { isJsonTextIgnoringTemplates, TEMPLATE_VARIABLES } from '../shared/template';
-import type { BodyAction } from '../shared/types';
+import type { BodyAction, ScriptResult } from '../shared/types';
 import { renderJsonPathPicker } from './json-path-picker';
 import { type ListEditorCallbacks, renderJsonPatchEditor } from './list-editors';
+import { runScriptInPanelSandbox } from './script-sandbox';
 
 /** Abertura do seletor de campos JSON por editor, preservada entre redesenhos. */
 const isJsonPickerOpenByScrollKey = new Map<string, boolean>();
@@ -31,6 +34,13 @@ export interface BodyActionEditorOptions extends ListEditorCallbacks {
   sampleLabel?: string;
   /** A regra tem "Usar variáveis" ligado? Desligado = os atalhos de variável mostram uma dica. */
   areTemplatesEnabled?: boolean;
+  /** Mostra a opção "Código JS" (só no body da resposta e nos passos da sequência). */
+  isScriptAllowed?: boolean;
+  /**
+   * Dados para o "Testar" do código JS (requisição e resposta do Enviar). undefined = ainda sem
+   * resposta: o botão fica desligado com a dica.
+   */
+  getScriptTestInput?: () => ScriptArgumentsInput | undefined;
 }
 
 function renderSegmentedBodyTypes(options: BodyActionEditorOptions): HTMLElement {
@@ -39,6 +49,9 @@ function renderSegmentedBodyTypes(options: BodyActionEditorOptions): HTMLElement
     { value: 'replace', label: t('editor.bodyReplace') },
     { value: 'jsonPatch', label: t('editor.bodyJsonPatch') },
     { value: 'regex', label: 'Regex' },
+    ...(options.isScriptAllowed || options.action.type === 'script'
+      ? [{ value: 'script' as const, label: t('editor.bodyScript') }]
+      : []),
   ];
   return createElement('div', { class: 'segmented' },
     ...types.map((type) =>
@@ -253,11 +266,113 @@ function renderJsonPatchWithPicker(action: Extract<BodyAction, { type: 'jsonPatc
   return createElement('div', { class: 'stack' }, editor, details);
 }
 
+/** Resultado do "Testar": status/headers trocados (se houver) e o body formatado. */
+function describeScriptResult(result: ScriptResult): string {
+  const lines: string[] = [];
+  if (result.status !== undefined) lines.push(`Status: ${result.status}`);
+  for (const header of result.headers ?? []) lines.push(`${header.name}: ${header.value}`);
+  if (lines.length) lines.push('');
+  if (result.body === undefined) lines.push(t('editor.scriptBodyKept'));
+  else {
+    try {
+      lines.push(JSON.stringify(JSON.parse(result.body), null, 2));
+    } catch {
+      lines.push(result.body);
+    }
+  }
+  const text = lines.join('\n');
+  return text.length > REGEX_PREVIEW_LIMIT ? `${text.slice(0, REGEX_PREVIEW_LIMIT)}…` : text;
+}
+
+/** Contrato da função e o isolamento, num "Como funciona" recolhido. */
+function renderScriptHelp(): HTMLElement {
+  return createElement('details', { class: 'script-help' },
+    createElement('summary', { class: 'small' }, t('editor.scriptHelpTitle')),
+    createElement('ul', { class: 'help script-help-list' },
+      createElement('li', {}, t('editor.scriptHelpRequest')),
+      createElement('li', {}, t('editor.scriptHelpResponse')),
+      createElement('li', {}, t('editor.scriptHelpContext')),
+      createElement('li', {}, t('editor.scriptHelpReturn')),
+      createElement('li', {}, t('editor.scriptHelpErrors', { ms: SCRIPT_TIMEOUT_MS })),
+      createElement('li', {}, t('editor.scriptHelpIsolation')),
+    ),
+  );
+}
+
+/** Editor do código JS: textarea, "Testar com a resposta do Enviar", exemplo e o contrato. */
+function renderScriptEditor(action: Extract<BodyAction, { type: 'script' }>, options: BodyActionEditorOptions): HTMLElement {
+  const { onValueChanged } = options;
+  const textarea = createElement('textarea', {
+    class: 'mono script-code', rows: 10, spellcheck: 'false', placeholder: SCRIPT_EXAMPLE,
+    oninput: (e: Event) => {
+      action.code = (e.target as HTMLTextAreaElement).value;
+      onValueChanged();
+    },
+  });
+  textarea.value = action.code;
+  // Tab no código insere 2 espaços em vez de sair do campo.
+  textarea.addEventListener('keydown', (event) => {
+    if (event.key !== 'Tab' || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+    event.preventDefault();
+    insertTextAtCursor(textarea, '  ');
+    action.code = textarea.value;
+    onValueChanged();
+  });
+  const status = createElement('span', { class: 'small script-test-status' });
+  const output = createElement('pre', { class: 'code script-test-output', style: 'max-height: 260px' });
+  output.hidden = true;
+  const testInput = options.getScriptTestInput?.();
+  const testButton = createElement('button', {
+    type: 'button', class: 'btn btn-primary script-test-button', disabled: !testInput,
+    title: testInput ? t('editor.scriptTestTitle') : t('editor.scriptTestNoSample'),
+    onclick: async () => {
+      const input = options.getScriptTestInput?.();
+      if (!input) return;
+      if (!action.code.trim()) {
+        status.textContent = t('validation.scriptRequired');
+        status.className = 'small script-test-status status-warn';
+        return;
+      }
+      status.textContent = t('editor.scriptTestRunning');
+      status.className = 'small script-test-status muted';
+      output.hidden = true;
+      try {
+        const result = await runScriptInPanelSandbox(action.code, input);
+        status.textContent = t('editor.scriptTestOk');
+        status.className = 'small script-test-status status-ok';
+        output.textContent = describeScriptResult(result);
+        output.hidden = false;
+      } catch (error) {
+        status.textContent = t('editor.scriptTestError', { error: error instanceof Error ? error.message : String(error) });
+        status.className = 'small script-test-status status-error';
+      }
+    },
+  }, createIcon('send'), ` ${t('editor.scriptTest')}`);
+  const exampleButton = createElement('button', {
+    type: 'button', class: 'btn',
+    onclick: () => {
+      if (action.code.trim() && !confirm(t('editor.scriptExampleConfirm'))) return;
+      action.code = SCRIPT_EXAMPLE;
+      textarea.value = action.code;
+      onValueChanged();
+    },
+  }, t('editor.scriptInsertExample'));
+  return createElement('div', { class: 'stack script-editor' },
+    createElement('div', { class: 'help' }, t('editor.scriptIntro')),
+    textarea,
+    createElement('div', { class: 'row wrap' }, testButton, exampleButton, status),
+    testInput ? null : createElement('div', { class: 'help muted small' }, t('editor.scriptTestNoSample')),
+    output,
+    renderScriptHelp(),
+  );
+}
+
 export function renderBodyActionEditor(options: BodyActionEditorOptions): HTMLElement {
   const { action, onValueChanged } = options;
   let content: HTMLElement | null = null;
   if (action.type === 'replace') content = renderReplaceEditor(action, options);
   else if (action.type === 'jsonPatch') content = renderJsonPatchWithPicker(action, options);
   else if (action.type === 'regex') content = renderRegexEditor(action, onValueChanged, options);
+  else if (action.type === 'script') content = renderScriptEditor(action, options);
   return createElement('div', { class: 'stack' }, createElement('div', {}, renderSegmentedBodyTypes(options)), content);
 }
