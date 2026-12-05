@@ -76,3 +76,81 @@ export function formatTime(timestamp: number): string {
 export function truncateText(text: string, max: number): string {
   return text.length > max ? text.slice(0, max - 1) + '…' : text;
 }
+
+// ───────────────────────────── acessibilidade (teclado e foco) ─────────────────────────────
+
+/**
+ * Linha clicável que não pode ser <button> (tem switch e botões dentro): entra no Tab e responde a
+ * Enter/Espaço como um clique. As teclas nos filhos (switch, setas de prioridade) seguem com eles.
+ */
+export function makeElementKeyboardClickable<T extends HTMLElement>(element: T): T {
+  element.tabIndex = 0;
+  element.setAttribute('role', 'button');
+  element.addEventListener('keydown', (event) => {
+    if (event.target !== element || (event.key !== 'Enter' && event.key !== ' ')) return;
+    event.preventDefault(); // Espaço rolaria a lista
+    element.click();
+  });
+  return element;
+}
+
+/**
+ * Chave de foco (`data-focus-key`) do elemento focado dentro do contêiner. Listas redesenhadas
+ * com replaceChildren perdem o foco: guarde a chave antes e devolva o foco com `focusElementByKey`.
+ */
+export function getFocusedElementKey(container: Element): string | undefined {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || !container.contains(active)) return undefined;
+  return active.dataset.focusKey;
+}
+
+/** Devolve o foco ao elemento com a chave. Retorna se achou. */
+export function focusElementByKey(container: ParentNode, key: string | undefined): boolean {
+  if (!key) return false;
+  const target = [...container.querySelectorAll<HTMLElement>('[data-focus-key]')].find((element) => element.dataset.focusKey === key);
+  target?.focus();
+  return !!target;
+}
+
+/**
+ * Setas ↑/↓ (e Home/End) movem o foco entre os itens visíveis da lista. Retorna se tratou a tecla.
+ * Só age com o foco num dos itens: dentro de um campo ou switch as setas ficam com eles.
+ */
+export function moveFocusBetweenItems(container: ParentNode, itemSelector: string, event: KeyboardEvent): boolean {
+  if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey) return false;
+  const items = [...container.querySelectorAll<HTMLElement>(itemSelector)].filter((item) => item.getClientRects().length > 0);
+  const index = items.indexOf(event.target as HTMLElement);
+  if (index === -1) return false;
+  const nextIndex = event.key === 'Home' ? 0
+    : event.key === 'End' ? items.length - 1
+      : Math.min(items.length - 1, Math.max(0, index + (event.key === 'ArrowDown' ? 1 : -1)));
+  event.preventDefault();
+  items[nextIndex].focus();
+  return true;
+}
+
+/**
+ * Botões e links só com ícone ganham `aria-label` igual ao `title` (o leitor de tela lê o nome,
+ * não o tooltip). Observa a página: vale também para o que é desenhado depois e para títulos trocados.
+ * Quem já tem `aria-label` próprio fica como está.
+ */
+export function watchIconOnlyButtonLabels(root: HTMLElement = document.body): void {
+  const labelIconOnlyButtons = (scope: HTMLElement) => {
+    const candidates = scope.matches('button[title], a[title]') ? [scope] : [];
+    candidates.push(...scope.querySelectorAll<HTMLElement>('button[title], a[title]'));
+    for (const element of candidates) {
+      const title = element.getAttribute('title');
+      const hasOwnLabel = element.hasAttribute('aria-label') && element.dataset.autoAriaLabel === undefined;
+      if (!title || hasOwnLabel || element.textContent?.trim()) continue;
+      element.setAttribute('aria-label', title);
+      element.dataset.autoAriaLabel = '';
+    }
+  };
+  labelIconOnlyButtons(root);
+  new MutationObserver((mutations) => {
+    for (const mutation of mutations) {
+      if (mutation.type === 'attributes') labelIconOnlyButtons(mutation.target as HTMLElement);
+      else mutation.addedNodes.forEach((node) => node instanceof HTMLElement && labelIconOnlyButtons(node));
+    }
+  }).observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['title'] });
+}

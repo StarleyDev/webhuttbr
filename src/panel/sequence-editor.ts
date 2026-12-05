@@ -122,6 +122,7 @@ function renderStep(draft: Rule, step: ResponseSequenceStep, index: number, call
           sampleLabel: callbacks.sampleLabel,
           areTemplatesEnabled: !!draft.templatesEnabled,
           isScriptAllowed: true,
+          isGraphqlSchemaAllowed: step.mode === 'mock',
           getScriptTestInput: () => callbacks.getScriptTestInput?.(index + 2),
         })
       : null,

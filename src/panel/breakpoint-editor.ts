@@ -39,12 +39,12 @@ export function renderThrottleField(draft: Rule, { commitDraftChange, onValueCha
       }),
       createElement('div', { class: 'segmented throttle-presets' },
         ...THROTTLE_PRESETS.map((preset) => createElement('button', {
-          type: 'button', class: current === preset.kbps ? 'active' : '', 'data-throttle-preset': preset.kbps,
+          type: 'button', class: current === preset.kbps ? 'active' : '', 'aria-pressed': String(current === preset.kbps), 'data-throttle-preset': preset.kbps,
           title: t('throttle.presetTitle', { kbps: preset.kbps }),
           onclick: () => { setThrottle(preset.kbps); commitDraftChange(); },
         }, t(THROTTLE_PRESET_LABEL_KEYS[preset.id]))),
         createElement('button', {
-          type: 'button', class: current === undefined ? 'active' : '',
+          type: 'button', class: current === undefined ? 'active' : '', 'aria-pressed': String(current === undefined),
           onclick: () => { setThrottle(undefined); commitDraftChange(); },
         }, t('throttle.presetNone')),
       ),

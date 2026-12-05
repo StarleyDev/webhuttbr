@@ -26,6 +26,7 @@ function renderStreamSegmented<T extends string>(
     createElement('button', {
       type: 'button',
       class: option.value === current ? 'active' : '',
+      'aria-pressed': String(option.value === current),
       onclick: () => onSelect(option.value),
     }, option.label)));
 }

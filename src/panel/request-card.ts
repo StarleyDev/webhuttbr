@@ -7,6 +7,7 @@
 import { applyBodyAction, buildMockBody } from '../shared/body-transform';
 import { getUrlWithoutQuery } from '../shared/capture-to-rule';
 import { describeFileBody } from '../shared/file-body';
+import { buildGraphqlSchemaMockBody } from '../shared/graphql-mock';
 import { CurlParseError, buildCurlCommand, parseCurlCommand } from '../shared/curl-parser';
 import { createElement, showToast } from '../shared/dom';
 import { maskCurlRequest } from '../shared/sensitive-data';
@@ -507,6 +508,9 @@ function renderRulePreview(
     } else if (rule.response.body.type === 'file') {
       // Arquivo local binário não vira texto: a prévia mostra nome, tamanho e tipo.
       body = describeFileBody(rule.response.body);
+    } else if (rule.response.body.type === 'graphqlSchema') {
+      // Mock de GraphQL: responde à query da requisição de teste, com o schema anexado à regra.
+      body = buildGraphqlSchemaMockBody(rule.response.body, rule.graphqlSchemas, { url: request.url, method: request.method, bodyText: request.body });
     } else {
       body = rule.mode === 'mock' ? buildMockBody(rule.response.body) : applyBodyAction(result.body, rule.response.body);
     }

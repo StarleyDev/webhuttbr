@@ -3,7 +3,7 @@
  * espaço do editor de regras). Salvamento automático como o das regras: a injeção válida é gravada
  * pouco depois da última alteração, sem redesenhar o editor (e tirar o foco) enquanto se digita.
  */
-import { createElement, formatTime, showToast, truncateText } from '../shared/dom';
+import { createElement, formatTime, makeElementKeyboardClickable, showToast, truncateText } from '../shared/dom';
 import { showConfirmDialog, showPromptDialog } from '../shared/app-dialog';
 import { createIcon } from '../shared/icons';
 import { t, type TranslationKey } from '../shared/i18n';
@@ -15,8 +15,10 @@ import { URL_MATCH_TYPES } from '../shared/match';
 import { isRuleListFilter } from '../shared/panel-lists';
 import { stringifyWithSortedKeys } from '../shared/stable-json';
 import { STORAGE_KEYS, createEmptyInjection, getInjections, removeInjection, saveInjection } from '../shared/storage';
+import { hasOptionalPermission, watchOptionalPermissionChanges } from '../shared/optional-permissions';
 import { isUserScriptsApiAvailable } from '../shared/user-scripts-api';
 import type { InjectionKind, InjectionRunAt, PageInjection, RuleGroup, RuntimeMessage, UrlMatchType } from '../shared/types';
+import { renderPermissionNotice } from './permission-notice';
 
 export interface InjectionsViewOptions {
   getGroups: () => RuleGroup[];
@@ -61,6 +63,8 @@ let autoSavedSignature: string | undefined;
 /** Seção recolhida (só em memória, como o menu dos grupos). */
 let isSectionCollapsed = false;
 let isUserScriptsAvailable = false;
+/** Permissão opcional `userScripts` concedida (sem ela, nem a chave "Permitir scripts de usuário" aparece). */
+let isUserScriptsPermissionGranted = false;
 /** Elemento fixo da seção: o painel o coloca no fim da lista a cada redesenho. */
 const section = createElement('div', { class: 'group-card injection-section' });
 
@@ -82,9 +86,9 @@ export function isInjectionEditorOpen(): boolean {
   return draft !== undefined;
 }
 
-/** Tem injeção JS ativa (efetiva) e a API dos scripts de usuário está bloqueada? */
+/** Tem injeção JS ativa (efetiva) e falta a permissão ou a API dos scripts de usuário está bloqueada? */
 function hasBlockedJsInjections(): boolean {
-  if (isUserScriptsAvailable) return false;
+  if (isUserScriptsPermissionGranted && isUserScriptsAvailable) return false;
   return getEffectiveInjections(injections, getOptions().getGroups(), { enabled: true }).some((i) => i.kind === 'js');
 }
 
@@ -232,6 +236,8 @@ async function duplicateDraft(): Promise<void> {
 async function toggleInjectionFromList(injectionId: string, enabled: boolean): Promise<void> {
   const injection = injections.find((i) => i.id === injectionId);
   if (!injection) return;
+  // Ligou uma injeção JS sem a permissão: abre o editor, que explica e tem o botão "Permitir".
+  if (enabled && injection.kind === 'js' && !isUserScriptsPermissionGranted) selectInjection(injectionId);
   await saveInjection({ ...injection, enabled });
   if (draft?.id === injectionId && !isDraftDirty) draft.enabled = enabled;
 }
@@ -247,11 +253,15 @@ function renderInjectionRow(injection: PageInjection, groupsById: Map<string, Ru
     injection.enabled ? '' : 'disabled',
     isPausedByGroup ? 'group-off' : '',
   ].join(' ');
-  return createElement('div', { class: classes, onclick: () => void selectInjection(injection.id) },
+  return makeElementKeyboardClickable(createElement('div', {
+    class: classes, onclick: () => void selectInjection(injection.id),
+    'data-focus-key': `injection:${injection.id}`, 'aria-current': injection.id === draft?.id ? 'true' : undefined,
+  },
     createElement('label', { class: 'switch switch-sm', onclick: (e: Event) => e.stopPropagation() },
       createElement('input', {
         type: 'checkbox', checked: injection.enabled && !isPausedByGroup, disabled: isPausedByGroup,
         title: isPausedByGroup ? t('injection.pausedByGroupTitle', { group: group.name }) : '',
+        'aria-label': t('panel.ruleToggleAria', { name: injection.name }), 'data-focus-key': `injection-switch:${injection.id}`,
         onchange: (e: Event) => void toggleInjectionFromList(injection.id, (e.target as HTMLInputElement).checked),
       }),
       createElement('span'),
@@ -270,7 +280,7 @@ function renderInjectionRow(injection: PageInjection, groupsById: Map<string, Ru
           : null,
       ),
     ),
-  );
+  ));
 }
 
 /**
@@ -301,7 +311,10 @@ export function renderInjectionSection(): HTMLElement {
       renderInjectionSection();
     },
   },
-    createElement('button', { class: 'caret', type: 'button', 'aria-label': t('injection.sectionToggleTitle') },
+    createElement('button', {
+      class: 'caret', type: 'button', 'aria-label': t('injection.sectionToggleTitle'),
+      'aria-expanded': String(!isCollapsed), 'data-focus-key': 'injection-section-caret',
+    },
       createIcon(isCollapsed ? 'chevron-right' : 'chevron-down', { size: 12 })),
     createElement('span', { class: 'group-name grow' }, createIcon('code', { tone: 'incoming' }),
       createElement('span', { class: 'group-name-text' }, t('injection.sectionTitle'))),
@@ -337,7 +350,8 @@ function renderField(label: string, input: HTMLElement, help?: string): HTMLElem
 function renderSegmented<T extends string>(choices: Array<{ value: T; label: string }>, current: T, onSelect: (value: T) => void): HTMLElement {
   return createElement('div', { class: 'segmented segmented-fill', style: `grid-template-columns: repeat(${choices.length}, minmax(0, 1fr))` },
     ...choices.map((choice) => createElement('button', {
-      type: 'button', class: choice.value === current ? 'active' : '', onclick: () => onSelect(choice.value),
+      type: 'button', class: choice.value === current ? 'active' : '', 'aria-pressed': String(choice.value === current),
+      onclick: () => onSelect(choice.value),
     }, choice.label)));
 }
 
@@ -362,6 +376,16 @@ function renderUserScriptsNotice(): HTMLElement {
         createIcon('reload'), ` ${t('injection.checkAgain')}`),
     ),
   );
+}
+
+/** Injeção JS parada: primeiro falta a permissão opcional; com ela, a chave do navegador (outro aviso). */
+function renderJsInjectionBlockedNotice(): HTMLElement | null {
+  if (!isUserScriptsPermissionGranted) {
+    return renderPermissionNotice({
+      permission: 'userScripts', titleKey: 'permissions.userScriptsNoticeTitle', textKey: 'permissions.userScriptsNoticeText',
+    });
+  }
+  return isUserScriptsAvailable ? null : renderUserScriptsNotice();
 }
 
 function renderGroupSelect(current: PageInjection, commitChange: () => void): HTMLElement {
@@ -490,7 +514,7 @@ function renderInjectionEditor(): void {
   container.replaceChildren(
     createElement('div', { class: 'editor injection-editor' },
       header,
-      current.kind === 'js' && !isUserScriptsAvailable ? renderUserScriptsNotice() : null,
+      current.kind === 'js' ? renderJsInjectionBlockedNotice() : null,
       where,
       code,
       actions,
@@ -511,15 +535,20 @@ export function redrawInjectionEditor(): void {
 
 // ───────────────────────────── estado de fora ─────────────────────────────
 
-/** Confere de novo se os scripts de usuário foram liberados (o usuário volta de chrome://extensions). */
+/**
+ * Confere de novo a permissão e se os scripts de usuário foram liberados (o usuário volta de
+ * chrome://extensions ou concedeu/revogou a permissão).
+ */
 async function refreshUserScriptsAvailability(): Promise<void> {
   const wasAvailable = isUserScriptsAvailable;
+  const wasGranted = isUserScriptsPermissionGranted;
+  isUserScriptsPermissionGranted = await hasOptionalPermission('userScripts');
   isUserScriptsAvailable = isUserScriptsApiAvailable();
-  if (isUserScriptsAvailable && !wasAvailable) {
+  if (isUserScriptsPermissionGranted && isUserScriptsAvailable && !wasAvailable) {
     const message: RuntimeMessage = { type: 'syncUserScripts' };
     await chrome.runtime.sendMessage(message).catch(() => undefined);
   }
-  if (isUserScriptsAvailable !== wasAvailable) {
+  if (isUserScriptsAvailable !== wasAvailable || isUserScriptsPermissionGranted !== wasGranted) {
     renderInjectionSection();
     redrawInjectionEditor();
   }
@@ -544,7 +573,11 @@ async function refreshInjectionsFromStorage(): Promise<void> {
 export async function initInjectionsView(viewOptions: InjectionsViewOptions): Promise<void> {
   options = viewOptions;
   injections = await getInjections();
+  isUserScriptsPermissionGranted = await hasOptionalPermission('userScripts');
   isUserScriptsAvailable = isUserScriptsApiAvailable();
+  watchOptionalPermissionChanges(({ permission }) => {
+    if (permission === 'userScripts') void refreshUserScriptsAvailability();
+  });
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && STORAGE_KEYS.injections in changes) void refreshInjectionsFromStorage();
   });

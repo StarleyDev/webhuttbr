@@ -46,12 +46,19 @@ export function isDomainPatternValid(pattern: string): boolean {
   return parseDomainPattern(pattern) !== undefined;
 }
 
+/** Regex do curinga do host, montada uma vez por padrão (a checagem roda a cada requisição). */
+const hostWildcardRegexCache = new Map<string, RegExp>();
+
 function isHostMatching(host: string, patternHost: string): boolean {
   if (patternHost === '*') return true;
   if (!patternHost.includes('*')) return host === patternHost;
   // `*.exemplo.com` também vale para o próprio `exemplo.com`.
   if (patternHost.startsWith('*.') && host === patternHost.slice(2)) return true;
-  const regex = new RegExp('^' + patternHost.split('*').map(escapeRegex).join('.*') + '$');
+  let regex = hostWildcardRegexCache.get(patternHost);
+  if (!regex) {
+    regex = new RegExp('^' + patternHost.split('*').map(escapeRegex).join('.*') + '$');
+    hostWildcardRegexCache.set(patternHost, regex);
+  }
   return regex.test(host);
 }
 
@@ -62,24 +69,44 @@ function getUrlPort(url: URL): string {
   return '';
 }
 
+/** Host (minúsculo) e porta efetiva da página, lidos uma vez para testar vários padrões. */
+export interface ScopePageLocation {
+  host: string;
+  port: string;
+}
+
+/** URL da página de topo em host e porta; sem URL, inválida ou sem host (about:, chrome:) = undefined. */
+export function parseScopePageLocation(pageUrl: string | undefined): ScopePageLocation | undefined {
+  if (!pageUrl) return undefined;
+  let url: URL;
+  try {
+    url = new URL(pageUrl);
+  } catch {
+    return undefined;
+  }
+  if (!url.hostname) return undefined;
+  return { host: url.hostname.toLowerCase(), port: getUrlPort(url) };
+}
+
+/**
+ * Teste do padrão montado uma vez (mesmo resultado de isPageUrlInDomainScope), para quem testa o
+ * mesmo padrão em muitas requisições. Padrão inválido = nunca casa.
+ */
+export function compileDomainScopePattern(pattern: string): (page: ScopePageLocation | undefined) => boolean {
+  const parsedPattern = parseDomainPattern(pattern);
+  if (!parsedPattern) return () => false;
+  // URL guarda IPv6 entre colchetes; o padrão não aceita `:` no host, então IPv6 nunca casa.
+  return (page) => !!page && isHostMatching(page.host, parsedPattern.host)
+    && (parsedPattern.port === undefined || parsedPattern.port === page.port);
+}
+
 /**
  * A página (URL do documento de topo da aba) está no escopo do padrão? URL sem host (about:,
  * chrome:, file:) ou padrão inválido = não está.
  */
 export function isPageUrlInDomainScope(pageUrl: string | undefined, pattern: string): boolean {
   if (!pageUrl) return false;
-  const parsedPattern = parseDomainPattern(pattern);
-  if (!parsedPattern) return false;
-  let url: URL;
-  try {
-    url = new URL(pageUrl);
-  } catch {
-    return false;
-  }
-  if (!url.hostname) return false;
-  // URL guarda IPv6 entre colchetes; o padrão não aceita `:` no host, então IPv6 nunca casa.
-  if (!isHostMatching(url.hostname.toLowerCase(), parsedPattern.host)) return false;
-  return parsedPattern.port === undefined || parsedPattern.port === getUrlPort(url);
+  return compileDomainScopePattern(pattern)(parseScopePageLocation(pageUrl));
 }
 
 /**

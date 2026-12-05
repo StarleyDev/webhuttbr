@@ -3,7 +3,8 @@
  * - JS: um script de usuário por injeção no chrome.userScripts (mundo MAIN), sincronizado com o
  *   storage. O MV3 não deixa rodar código digitado pelo usuário pelo chrome.scripting; o
  *   userScripts é o caminho oficial e só existe com "Permitir scripts de usuário" (ou o Modo do
- *   desenvolvedor, antes do Chrome 138) ligado.
+ *   desenvolvedor, antes do Chrome 138) ligado. A permissão `userScripts` é opcional: sem ela nada é
+ *   registrado; ao ganhá-la, sincroniza; ao perdê-la, tira os registros.
  * - CSS: chrome.scripting.insertCSS no documento que pediu (o content script do frame principal
  *   pede ao carregar e a cada mudança), e removeCSS do que deixou de valer.
  * Erro ao aplicar nunca quebra a página: a injeção só fica de fora.
@@ -13,8 +14,14 @@ import {
   getUserScriptId, isRunAtReached,
 } from '../shared/injections';
 import { STORAGE_KEYS, getGroups, getInjections, getSettings } from '../shared/storage';
+import { hasOptionalPermission, watchOptionalPermissionChanges } from '../shared/optional-permissions';
 import { isUserScriptsApiAvailable } from '../shared/user-scripts-api';
 import type { InjectionRunAt, InsertedInjectionStyle, PageInjection, RuntimeMessage } from '../shared/types';
+
+/** Dá para registrar scripts de usuário? Precisa da permissão opcional e da chave do navegador ligada. */
+async function canRegisterUserScripts(): Promise<boolean> {
+  return await hasOptionalPermission('userScripts') && isUserScriptsApiAvailable();
+}
 
 async function getEffectivePageInjections(): Promise<PageInjection[]> {
   const [injections, groups, settings] = await Promise.all([getInjections(), getGroups(), getSettings()]);
@@ -41,7 +48,7 @@ let userScriptsSyncQueue: Promise<void> = Promise.resolve();
  */
 export function syncUserScriptsWithInjections(): Promise<void> {
   userScriptsSyncQueue = userScriptsSyncQueue.then(async () => {
-    if (!isUserScriptsApiAvailable()) return;
+    if (!(await canRegisterUserScripts())) return;
     try {
       const desired = (await getEffectivePageInjections())
         .filter((injection) => injection.kind === 'js')
@@ -66,7 +73,7 @@ export function syncUserScriptsWithInjections(): Promise<void> {
  * religada, o navegador limpou os registros), sincroniza. Barato quando já está tudo certo.
  */
 async function syncUserScriptsIfOutdated(): Promise<void> {
-  if (!isUserScriptsApiAvailable()) return;
+  if (!(await canRegisterUserScripts())) return;
   try {
     const desiredIds = (await getEffectivePageInjections())
       .filter((injection) => injection.kind === 'js')
@@ -79,6 +86,22 @@ async function syncUserScriptsIfOutdated(): Promise<void> {
   } catch {
     // API indisponível no meio do caminho: a próxima navegação tenta de novo.
   }
+}
+
+/**
+ * Permissão `userScripts` revogada: tira os registros nossos. O navegador costuma limpá-los
+ * sozinho e a API pode já ter sumido; aí não há o que fazer.
+ */
+function removeAllUserScripts(): Promise<void> {
+  userScriptsSyncQueue = userScriptsSyncQueue.then(async () => {
+    try {
+      const ids = (await chrome.userScripts.getScripts()).map((script) => script.id).filter((id) => id.startsWith(USER_SCRIPT_ID_PREFIX));
+      if (ids.length) await chrome.userScripts.unregister({ ids });
+    } catch {
+      // API indisponível sem a permissão: os registros já se foram com ela.
+    }
+  });
+  return userScriptsSyncQueue;
 }
 
 // ───────────────────────────── CSS ─────────────────────────────
@@ -143,7 +166,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
     return true; // resposta assíncrona
   }
   if (message.type === 'syncUserScripts') {
-    syncUserScriptsWithInjections().then(() => sendResponse({ available: isUserScriptsApiAvailable() }));
+    syncUserScriptsWithInjections().then(async () => sendResponse({ available: await canRegisterUserScripts() }));
     return true;
   }
   return false;
@@ -162,3 +185,8 @@ chrome.tabs.onUpdated.addListener((_tabId, changeInfo) => {
 
 chrome.runtime.onInstalled.addListener(() => void syncUserScriptsWithInjections());
 chrome.runtime.onStartup.addListener(() => void syncUserScriptsWithInjections());
+
+watchOptionalPermissionChanges(({ permission, isGranted }) => {
+  if (permission !== 'userScripts') return;
+  void (isGranted ? syncUserScriptsWithInjections() : removeAllUserScripts());
+});

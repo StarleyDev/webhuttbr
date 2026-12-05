@@ -1718,6 +1718,182 @@ dialog.rule-history-dialog::backdrop { background: rgb(0 0 0 / 50%); }
 }
 .help-shortcut-key.is-empty { color: var(--text-muted); font-weight: 400; }
 @media (max-width: 720px) { .rule-history-body { grid-template-columns: 1fr; } }
+
+/* ───── Permissões opcionais (aviso no editor e seção nas Configurações) ───── */
+.permission-notice { border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: color-mix(in srgb, var(--accent) 7%, var(--bg-elevated)); }
+.permission-notice-title { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--accent); }
+.permission-notice p { margin: 0; line-height: 1.5; }
+#settings-view .permission-row { cursor: default; }
+.permission-row-actions { flex-shrink: 0; gap: 10px; }
+.permission-api-name { font-family: var(--mono); font-size: 11px; font-weight: 500; color: var(--text-muted); }
+
+/* ───── Asserções da escuta e gravação de WebSocket/SSE (assertions-panel.ts, listen-view.ts) ───── */
+.view-tabs .btn[data-view='listen'][data-failures]::after {
+  content: attr(data-count) " · ✕" attr(data-failures);
+  background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger);
+}
+#listen-view .listen-action-button.is-active { border-color: color-mix(in srgb, var(--accent) 55%, transparent); color: var(--accent-text); }
+.listen-assertion-badge {
+  padding: 0 6px; border-radius: 4px; font: 700 10px/15px var(--mono); white-space: nowrap; flex-shrink: 0;
+  color: var(--danger); background: color-mix(in srgb, var(--danger) 15%, transparent);
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+}
+#listen-view .listen-assertions {
+  display: flex; flex-direction: column; gap: 12px; padding: 12px 16px; max-height: 48vh; overflow-y: auto;
+  background: var(--bg-sunken); border-bottom: 1px solid var(--design-line);
+}
+#listen-view .listen-assertions.hidden { display: none; }
+.listen-assertions-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.listen-assertions-heading { gap: 2px; min-width: 0; }
+.listen-assertions-heading .help { margin: 0; }
+.listen-assertions-body { display: grid; grid-template-columns: minmax(200px, 280px) minmax(0, 1fr); gap: 12px; min-height: 0; }
+.listen-assertions-list { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.listen-assertions-empty { padding: 8px 4px; }
+.listen-assertion-item {
+  padding: 8px 10px; border-radius: 8px; cursor: pointer; min-width: 0;
+  background: var(--bg-elevated); border: 1px solid var(--border); border-left: 2px solid transparent; transition: background .15s;
+}
+.listen-assertion-item:hover { background: var(--design-hover); }
+.listen-assertion-item:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.listen-assertion-item.is-selected { background: var(--design-selected); border-left-color: var(--accent); }
+.listen-assertion-item.is-disabled { opacity: .6; }
+.listen-assertion-item-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.listen-assertion-item-name { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.listen-assertion-item-url { font: 11px/1.5 var(--mono); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.listen-assertion-editor {
+  background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 12px; padding: 12px; gap: 10px; min-width: 0;
+}
+.listen-assertion-editor .row { flex-wrap: wrap; }
+#listen-view .listen-assertion-editor select { width: auto; }
+#listen-view .listen-assertion-editor input[type='text'], #listen-view .listen-assertion-editor input[type='number'] {
+  font-size: 12px; padding: 5px 8px; border-radius: 8px; min-width: 0;
+}
+.listen-assertion-editor .assertion-url { flex: 1; min-width: 180px; }
+.listen-assertion-editor .assertion-methods { width: 170px; }
+.listen-assertion-check {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px; border-radius: 8px;
+  background: var(--design-row); border: 1px solid var(--design-row-border);
+}
+.listen-assertion-check.is-invalid { border-color: color-mix(in srgb, var(--warn) 50%, transparent); }
+.listen-assertion-check input[type='text'] { flex: 1; min-width: 120px; }
+.listen-assertion-check input.assertion-check-duration { width: 100px; }
+.listen-assertions-card.has-failures { border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
+.listen-assertion-result { gap: 4px; }
+.listen-assertion-check-result { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12px; }
+.listen-assertion-check-result.is-pass svg.icon { color: var(--ok); }
+.listen-assertion-check-result.is-fail svg.icon { color: var(--danger); }
+.listen-assertion-reason { color: var(--danger); font-family: var(--mono); font-size: 11px; }
+.listen-method.listen-method-stream { color: var(--tone-ref); }
+.listen-stream-messages { display: flex; flex-direction: column; gap: 8px; }
+.listen-stream-message { display: flex; flex-direction: column; gap: 4px; padding-left: 8px; border-left: 2px solid var(--tone-incoming); }
+.listen-stream-message.is-out { border-left-color: var(--tone-outgoing); }
+.listen-stream-message-head { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-muted); }
+#listen-view pre.listen-code.listen-stream-data { max-height: 180px; padding: 8px 10px; }
+/* ───── Mock GraphQL a partir do schema (src/panel/graphql-schema-editor.ts) ───── */
+.graphql-schema-picker { gap: 8px; align-items: center; }
+.editor .graphql-schema-picker select { flex: 1; min-width: 180px; width: auto; }
+.graphql-schema-form {
+  padding: 12px; border-radius: var(--radius-lg); background: var(--bg-sunken); border: 1px solid var(--border);
+}
+.editor textarea.graphql-schema-text { min-height: 200px; tab-size: 2; white-space: pre; overflow-wrap: normal; overflow-x: auto; }
+.graphql-schema-summary {
+  gap: 6px; padding: 10px 12px; border-radius: var(--radius); background: var(--bg-sunken); border: 1px solid var(--border);
+}
+.graphql-root-fields { gap: 6px; align-items: center; }
+.graphql-root-fields .badge { text-transform: none; letter-spacing: 0; color: var(--tone-incoming); }
+.graphql-root-field {
+  padding: 1px 6px; border-radius: 4px; background: var(--bg-input); border: 1px solid var(--border); color: var(--text-soft);
+}
+.editor textarea.graphql-test-query { min-height: 96px; tab-size: 2; white-space: pre; overflow-wrap: normal; overflow-x: auto; }
+.graphql-test-output { margin: 0; }
+
+/* ───── Importar OpenAPI / Swagger ───── */
+dialog.openapi-import-dialog {
+  width: min(720px, calc(100vw - 32px)); border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--bg-elevated); color: var(--text); padding: 16px;
+}
+dialog.openapi-import-dialog::backdrop { background: rgb(0 0 0 / 50%); }
+.openapi-import-api { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; }
+.openapi-import-api .badge { text-transform: none; }
+.openapi-import-host { display: flex; flex-direction: column; gap: 6px; margin: 0; }
+.openapi-import-host .segmented { align-self: flex-start; }
+.openapi-import-host .segmented button:disabled { opacity: .45; cursor: not-allowed; }
+.openapi-import-server { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.openapi-import-toolbar { align-items: center; gap: 12px; }
+.openapi-select-all { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.openapi-import-filter { flex: 1; min-width: 0; }
+.openapi-operation-list {
+  display: flex; flex-direction: column; max-height: 340px; overflow: auto;
+  background: var(--bg-input); border: 1px solid var(--border); border-radius: 8px;
+}
+.openapi-operation-row {
+  display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: 12px; cursor: pointer;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+.openapi-operation-row:last-child { border-bottom: 0; }
+.openapi-operation-row:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.openapi-operation-row[hidden] { display: none; }
+.openapi-operation-row .rule-method { width: 52px; flex-shrink: 0; font-size: 11px; }
+.openapi-operation-path { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.openapi-operation-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.openapi-operation-tag { text-transform: none; letter-spacing: 0; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+
+/* ───── Boas-vindas e cenários prontos (welcome-dialog.ts, scenario-gallery.ts, release-notes-banner.ts) ───── */
+dialog.welcome-dialog, dialog.scenario-gallery-dialog {
+  border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-elevated); color: var(--text); padding: 20px;
+  box-shadow: 0 20px 25px -5px rgb(0 0 0 / .25), 0 8px 10px -6px rgb(0 0 0 / .2);
+}
+dialog.welcome-dialog { width: min(560px, calc(100vw - 32px)); }
+dialog.scenario-gallery-dialog { width: min(780px, calc(100vw - 32px)); max-height: calc(100vh - 48px); }
+dialog.welcome-dialog::backdrop, dialog.scenario-gallery-dialog::backdrop { background: rgb(0 0 0 / 55%); }
+.welcome-content { gap: 14px; }
+.welcome-head, .scenario-gallery-head { align-items: center; gap: 10px; }
+.welcome-head h2 { margin: 0; font-size: 18px; font-weight: 700; }
+.scenario-gallery-head h3 { margin: 0; font-size: 15px; font-weight: 700; }
+.welcome-mascot { width: 40px; height: 40px; }
+.welcome-points { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.5; }
+.welcome-engines { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.welcome-engine {
+  padding: 10px 12px; border-radius: var(--radius); background: var(--bg-sunken); border: 1px solid var(--border);
+  font-size: 12px; line-height: 1.5; color: var(--text-muted);
+}
+.welcome-engine-name {
+  display: block; margin-bottom: 2px; font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--text);
+}
+.welcome-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.welcome-help-link { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; font-size: 12px; color: var(--link); }
+@media (max-width: 520px) { .welcome-engines { grid-template-columns: 1fr; } }
+.scenario-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.scenario-card {
+  display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; text-align: left; cursor: pointer; font: inherit; color: var(--text);
+  background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--radius-lg);
+}
+.scenario-card:hover { border-color: var(--accent); }
+.scenario-card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); background: var(--bg-selected); }
+.scenario-card-icon {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 30px; height: 30px;
+  border-radius: 8px; background: var(--bg-sunken); border: 1px solid var(--border);
+}
+.scenario-card-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.scenario-card-title { font-size: 13px; font-weight: 600; }
+.scenario-card-description { font-size: 11px; line-height: 1.4; color: var(--text-muted); }
+.scenario-details { padding-top: 12px; border-top: 1px solid var(--border); gap: 12px; }
+.scenario-details input { width: 100%; }
+.scenario-preview { padding: 10px 12px; border-radius: var(--radius); background: var(--bg-sunken); border: 1px solid var(--border); gap: 6px; }
+.scenario-preview-title { font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--text-muted); }
+.scenario-preview-rule { display: flex; flex-direction: column; gap: 3px; padding-top: 6px; border-top: 1px dashed var(--border); }
+.scenario-preview-rule-head { flex-wrap: wrap; gap: 6px; }
+.scenario-preview-rule-name { font-size: 12px; font-weight: 600; }
+.scenario-preview-match { word-break: break-all; }
+.scenario-filter-row select { min-width: 0; }
+.scenario-filter-row .btn { flex-shrink: 0; padding: 6px 10px; }
+.scenario-empty-cta { margin-top: 14px; display: flex; justify-content: center; }
+.release-notes-banner {
+  display: flex; align-items: center; gap: 8px; padding: 5px 16px; font-size: 12px; line-height: 16px;
+  color: var(--text-muted); background: var(--bg-sunken); border-bottom: 1px solid var(--border);
+}
+.release-notes-link { color: var(--link); }
+.release-notes-dismiss { margin-left: auto; display: inline-flex; }
 /* ───── Janelas próprias (confirmar / pedir texto / aviso; src/shared/app-dialog.ts) ───── */
 dialog.app-dialog {
   width: min(400px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto;
@@ -1738,3 +1914,133 @@ dialog.app-dialog[open] { animation: app-dialog-in .12s ease-out; }
 .app-dialog .app-dialog-actions .btn { min-width: 84px; padding: 7px 14px; }
 .app-dialog .app-dialog-actions .btn-danger { background: rgb(239 68 68 / .1); border-color: rgb(239 68 68 / .3); color: #f87171; font-weight: 600; }
 .app-dialog .app-dialog-actions .btn-danger:hover { background: rgb(239 68 68 / .2); border-color: rgb(239 68 68 / .3); }
+
+/* ───── Acessibilidade: contraste AA das paletas ───── */
+/*
+ * Ajustes medidos por scripts/contrast-check.mjs (texto normal ≥ 4.5:1 sobre todas as superfícies,
+ * inclusive os 11 px em tons apagados, os selos e os placeholders). A identidade fica: mesma cor de
+ * cada paleta, só um tom mais claro (texto apagado) ou mais escuro (preenchimento com texto branco).
+ */
+/*
+ * Fundo dos botões com texto branco (primário, segmentado/chip/cartão ativos): variável própria,
+ * para o laranja da marca (--accent: "HuttBr", destaques, seleção, anel de foco) não mudar.
+ * Capivara: branco sobre #f97316 dá 2.8:1; #c2410c dá 5.2:1 e o hover/ativo #9a3412, 7.3:1.
+ */
+:root {
+  --primary-button-bg: var(--accent);
+  --primary-button-bg-hover: var(--accent-hover);
+}
+:root:not([data-palette]) {
+  --primary-button-bg: #c2410c; --primary-button-bg-hover: #9a3412;
+  --text-faint: #9a948f; --editor-text-subtle: #9a948f; --pp-text-faint: #9a948f; --design-text-faint: #9a948f;
+}
+:root[data-palette='purple'] {
+  --text-muted: #969bae;
+  --text-faint: #979ba7; --editor-text-subtle: #979ba7; --pp-text-faint: #979ba7; --design-text-faint: #979ba7;
+}
+:root[data-palette='ocean'] {
+  --primary-button-bg: #0278b8; --primary-button-bg-hover: #075985;
+  --text-faint: #919ba9; --editor-text-subtle: #919ba9; --pp-text-faint: #919ba9; --design-text-faint: #919ba9;
+}
+:root[data-palette='forest'] {
+  --primary-button-bg: #04845d; --primary-button-bg-hover: #036c4d;
+  --text-faint: #8d9d96; --editor-text-subtle: #8d9d96; --pp-text-faint: #8d9d96; --design-text-faint: #8d9d96;
+}
+:root[data-palette='ruby'] {
+  --text-faint: #9e9197; --editor-text-subtle: #9e9197; --pp-text-faint: #9e9197; --design-text-faint: #9e9197;
+}
+:root[data-palette='indigo'] {
+  --primary-button-bg: #5f62ee; --primary-button-bg-hover: #4f46e5;
+  --text-muted: #9297ab;
+  --text-faint: #979ba6; --editor-text-subtle: #979ba6; --pp-text-faint: #979ba6; --design-text-faint: #979ba6;
+}
+/* Claro: os tons de status e métodos (verde, âmbar, vermelho…) descem para o 800 do Tailwind. */
+:root[data-palette='light'] {
+  --text-muted: #4f5566;
+  --text-faint: #545866; --editor-text-subtle: #545866; --pp-text-faint: #545866; --design-text-faint: #545866;
+  --link: #5b21b6; --accent-text: #5b21b6; --selection-text: #3b0764;
+  --ok: #166534; --ok-text: #166534; --warn: #92400e; --danger: #991b1b;
+  --tone-incoming: #6d28d9; --tone-ref: #1e40af;
+  --editor-segment-bg: #e2e5ec;
+  --method-get: #166534; --method-post: #92400e; --method-put: #1e40af; --method-patch: #6b21a8; --method-delete: #991b1b;
+  --design-graphql-text: #6b21a8; --design-title: #3f4350;
+}
+/* Claro: textos com cor fixa pastel (feitos para fundo escuro) passam a usar os tons da paleta. */
+:root[data-palette='light'] .btn-danger, :root[data-palette='light'] .btn-icon.btn-danger:hover,
+:root[data-palette='light'] .group-menu button.is-danger,
+:root[data-palette='light'] .app-dialog .app-dialog-actions .btn-danger { color: var(--danger); }
+:root[data-palette='light'] .topbar-actions .privacy-toggle.is-on, :root[data-palette='light'] .privacy-toggle.is-on,
+:root[data-palette='light'] .group-add:hover, :root[data-palette='light'] .breakpoint-stage-response { color: var(--ok); }
+:root[data-palette='light'] .badge.badge-delay-ms, :root[data-palette='light'] .popup-hazard-banner,
+:root[data-palette='light'] .popup-page .hazard-action, :root[data-palette='light'] .popup-page .hazard-link,
+:root[data-palette='light'] .hazard-banner > svg.icon, :root[data-palette='light'] .hazard-banner .hazard-rule:hover { color: var(--warn); }
+:root[data-palette='light'] .breakpoint-stage-request { color: var(--tone-ref); }
+:root[data-palette='light'] #listen-view .listen-action-button:hover, :root[data-palette='light'] #listen-view .listen-chip:hover,
+:root[data-palette='light'] #settings-view .settings-button:hover { color: var(--text); }
+
+/* ───── Acessibilidade: foco visível pelo teclado ───── */
+/* Anel na cor de destaque (laranja na Capivara) só no foco por teclado (:focus-visible). */
+button:focus-visible, a:focus-visible, summary:focus-visible, [tabindex]:focus-visible,
+input[type='checkbox']:focus-visible, input[type='radio']:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+.btn:focus-visible, .popup-page .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Linhas e itens de lista: anel por dentro (a lista rola e cortaria o de fora). */
+.rule-row:focus-visible, .listen-item:focus-visible, .session-item:focus-visible, .group-menu button:focus-visible,
+.segmented button:focus-visible, .group-header .caret:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: -2px;
+}
+/* Campo focado pelo Tab não fica escondido sob a barra fixa de Salvar (WCAG 2.4.11). */
+#editor-container, #collection-editor { scroll-padding-bottom: 72px; }
+/* Setas de prioridade aparecem com o foco na linha, não só no hover. */
+.rule-row:focus-visible .order-buttons { opacity: 1; }
+/* Popup: a linha da regra virou <button> (Tab + Enter abrem no painel) sem mudar o visual. */
+.popup-page button.rule-item-body {
+  background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; text-align: left; border-radius: 4px;
+}
+
+/* ───── Acessibilidade: Modo (cartões 2×2) e Body (chips) no editor ───── */
+/* Modo: 4 cartões compactos, título + 1 linha de descrição (data-description); 4 lado a lado se couber. */
+.editor .segmented.mode-cards {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 4px;
+}
+@container editor-column (min-width: 760px) {
+  .editor .segmented.mode-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+.editor .segmented.mode-cards button.mode-card {
+  display: block; min-width: 0; padding: 6px 10px; text-align: left; white-space: normal;
+  color: var(--text); font-weight: 600;
+}
+.editor .segmented.mode-cards button.mode-card::after {
+  content: attr(data-description); display: block; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: 11px; font-weight: 400; color: var(--text-muted);
+}
+.editor .segmented.mode-cards button.mode-card:hover { background: var(--control-hover); }
+.editor .segmented.mode-cards button.mode-card.active { background: var(--primary-button-bg); color: var(--accent-contrast); }
+.editor .segmented.mode-cards button.mode-card.active::after { color: var(--accent-contrast); }
+/* Body: chips que quebram linha com folga, no lugar do trilho que quebrava no meio. */
+.editor .segmented.body-type-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; background: none; border: 0; }
+.editor .segmented.body-type-chips button {
+  padding: 4px 12px; border: 1px solid var(--control-border); border-radius: 9999px; background: var(--chip-bg);
+  color: var(--text-muted); white-space: nowrap;
+}
+.editor .segmented.body-type-chips button:hover { color: var(--text); border-color: color-mix(in srgb, var(--accent) 50%, var(--control-border)); }
+.editor .segmented.body-type-chips button.active { background: var(--primary-button-bg); border-color: var(--primary-button-bg); color: var(--accent-contrast); }
+
+/* ───── Botão primário: fundo próprio com texto branco (contraste AA) ───── */
+/* Mesmas regras de antes, só o fundo/borda trocados; a sombra laranja do mockup (--accent) fica. */
+.btn-primary, .popup-page .btn-primary, .editor .btn-primary, .editor .pm-bar .btn-primary.pm-send,
+#listen-view .listen-action-button-primary, #listen-view .listen-chip.is-active,
+.segmented button.active, .editor .segmented button.active,
+.session-viewer .session-player-host.session-player-host .rr-controller__btns button.active {
+  background: var(--primary-button-bg); border-color: var(--primary-button-bg); color: var(--accent-contrast);
+}
+.btn-primary:hover, .btn-primary:active, .popup-page .btn-primary:hover:not(:disabled), .popup-page .btn-primary:active:not(:disabled),
+.editor .btn-primary:hover:not(:disabled), .editor .btn-primary:active:not(:disabled) {
+  background: var(--primary-button-bg-hover); border-color: var(--primary-button-bg-hover);
+}
+.btn-primary:disabled:hover { background: var(--primary-button-bg); }
+/* ───── desempenho da lista de regras ───── */
+/* Com centenas de regras, só as linhas visíveis passam por layout e pintura (as outras guardam a altura). */
+.rule-row { content-visibility: auto; contain-intrinsic-size: auto 66px; }

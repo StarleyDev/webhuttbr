@@ -14,6 +14,7 @@ import {
   startStreamMessagePlayback,
 } from '../shared/stream-mock';
 import type { BodyAction, PageEngineRule, StreamMock } from '../shared/types';
+import type { StreamConnectionRecorder } from './page-stream-capture';
 
 export interface StreamEngineContext {
   /** As regras da aba já chegaram? */
@@ -24,6 +25,13 @@ export interface StreamEngineContext {
   findStreamRuleAndRegisterHit: (url: string, protocol: StreamMock['protocol']) => PageEngineRule | undefined;
   reportStreamRuleHit: (rule: PageEngineRule, url: string, status: number) => void;
   warnStreamRuleFailure: (rule: PageEngineRule | undefined, url: string, error: unknown) => void;
+  /**
+   * Escuta ativa na aba: as conexões passam pelo objeto substituto (mesmo sem regra) para gravar as
+   * mensagens. Só vale depois que as regras chegaram.
+   */
+  isStreamCaptureActive: () => boolean;
+  /** Gravador da conexão (chamado só com a escuta ativa). */
+  createStreamRecorder: (url: string, protocol: StreamMock['protocol'], rule: PageEngineRule | undefined) => StreamConnectionRecorder;
 }
 
 interface OriginalStreamApis {
@@ -136,6 +144,30 @@ function constructOriginal(Original: AnyConstructor, Replacement: unknown, newTa
   return Reflect.construct(Original, args, newTarget === Replacement ? Original : newTarget) as object;
 }
 
+/** Escuta ativa? Erro na consulta = não grava (a conexão segue nativa). */
+function isCapturingSafely(context: StreamEngineContext): boolean {
+  try {
+    return context.isStreamCaptureActive();
+  } catch {
+    return false;
+  }
+}
+
+/** Gravador da conexão quando a escuta está ativa; falha ao criar = sem gravação. */
+function createRecorderIfCapturing(
+  context: StreamEngineContext,
+  url: string,
+  protocol: StreamMock['protocol'],
+  rule: PageEngineRule | undefined,
+): StreamConnectionRecorder | undefined {
+  if (!isCapturingSafely(context)) return undefined;
+  try {
+    return context.createStreamRecorder(url, protocol, rule);
+  } catch {
+    return undefined;
+  }
+}
+
 /** Texto da mensagem recebida com a ação da regra; se a ação falhar, segue o original. */
 function transformIncomingData(data: string, action: BodyAction | undefined, rule: PageEngineRule, url: string, context: StreamEngineContext): string {
   try {
@@ -165,6 +197,8 @@ interface SocketState {
   /** Mensagens que a página enviou num mock: guardadas (as últimas) e não enviadas a ninguém. */
   sentMessages: unknown[];
   isClosedWhilePending: boolean;
+  /** Escuta ativa: grava abertura, mensagens e fechamento. */
+  recorder?: StreamConnectionRecorder;
 }
 
 const SENT_MESSAGES_KEPT = 100;
@@ -181,6 +215,7 @@ function createWebSocketReplacement(Original: typeof WebSocket, context: StreamE
   /** Conexão simulada derrubada antes de abrir (como o nativo: error e close 1006). */
   function failBeforeOpen(target: EventTarget, state: SocketState): void {
     state.readyState = 3;
+    state.recorder?.recordClose(1006);
     dispatch(target, new Event('error'));
     dispatchCloseEvent(target, 1006, '', false);
   }
@@ -195,6 +230,7 @@ function createWebSocketReplacement(Original: typeof WebSocket, context: StreamE
     state.readyState = 2;
     setTimeout(() => {
       state.readyState = 3;
+      state.recorder?.recordClose(code);
       dispatchCloseEvent(target, code, reason, true);
     }, 0);
   }
@@ -206,11 +242,14 @@ function createWebSocketReplacement(Original: typeof WebSocket, context: StreamE
       state.readyState = 1;
       state.protocol = state.requestedProtocols[0] ?? '';
       context.reportStreamRuleHit(rule, state.url, 101);
+      state.recorder?.recordOpen();
       dispatch(target, new Event('open'));
       if (state.readyState !== 1) return;
       state.stopPlayback = startStreamMessagePlayback(stream, {
         onMessage: (message) => {
-          if (state.readyState === 1) dispatch(target, new MessageEvent('message', { data: message.data, origin: state.origin }));
+          if (state.readyState !== 1) return;
+          state.recorder?.recordMessage('in', message.data);
+          dispatch(target, new MessageEvent('message', { data: message.data, origin: state.origin }));
         },
         onFinished: () => {
           if (stream.closeAfter && !stream.loop) closeMockSocket(target, state, 1000, '');
@@ -228,12 +267,17 @@ function createWebSocketReplacement(Original: typeof WebSocket, context: StreamE
     const incoming = rule?.stream?.behavior === 'modify' ? rule.stream.incoming : undefined;
     real.addEventListener('open', () => {
       if (rule) context.reportStreamRuleHit(rule, state.url, 101);
+      state.recorder?.recordOpen();
       dispatch(target, new Event('open'));
     });
     real.addEventListener('error', () => dispatch(target, new Event('error')));
-    real.addEventListener('close', (event) => dispatchCloseEvent(target, event.code, event.reason, event.wasClean));
+    real.addEventListener('close', (event) => {
+      state.recorder?.recordClose(event.code);
+      dispatchCloseEvent(target, event.code, event.reason, event.wasClean);
+    });
     real.addEventListener('message', (event) => {
       const data = rule && typeof event.data === 'string' ? transformIncomingData(event.data, incoming, rule, state.url, context) : event.data;
+      state.recorder?.recordMessage('in', data);
       dispatch(target, new MessageEvent('message', { data, origin: event.origin, lastEventId: event.lastEventId }));
     });
   }
@@ -243,6 +287,7 @@ function createWebSocketReplacement(Original: typeof WebSocket, context: StreamE
       failBeforeOpen(target, state);
       return;
     }
+    state.recorder = createRecorderIfCapturing(context, state.url, 'websocket', rule);
     const stream = rule?.stream;
     if (rule && stream?.behavior === 'mock') startMockSocket(target, state, rule, stream);
     else startRealSocket(target, state, rule);
@@ -254,10 +299,11 @@ function createWebSocketReplacement(Original: typeof WebSocket, context: StreamE
     const url = resolveWebSocketUrl(String(rawUrl), location.href);
     if (!url) return constructOriginal(Original, Replacement, newTarget, args);
     let rule: PageEngineRule | undefined;
+    const isDecidedNow = context.isRulesLoaded();
     try {
-      if (context.isRulesLoaded()) {
+      if (isDecidedNow) {
         rule = context.findStreamRuleAndRegisterHit(url, 'websocket');
-        if (!rule) return constructOriginal(Original, Replacement, newTarget, args);
+        if (!rule && !isCapturingSafely(context)) return constructOriginal(Original, Replacement, newTarget, args);
       }
     } catch (error) {
       context.warnStreamRuleFailure(undefined, url, error);
@@ -278,7 +324,7 @@ function createWebSocketReplacement(Original: typeof WebSocket, context: StreamE
     };
     states.set(target, state);
     installEventHandlerListeners(target, state.handlers, ['open', 'message', 'error', 'close']);
-    if (rule) {
+    if (isDecidedNow) {
       connectSocket(target, state, rule);
     } else {
       // Regras ainda não chegaram: decide quando chegarem (sem regra = conexão normal).
@@ -315,11 +361,16 @@ function createWebSocketReplacement(Original: typeof WebSocket, context: StreamE
   }
 
   defineStateMethod(prototype, originalPrototype, states, 'send', (_target, state, args) => {
-    if (state.real) return state.real.send(args[0] as string);
+    if (state.real) {
+      const result = state.real.send(args[0] as string);
+      if (state.real.readyState === 1) state.recorder?.recordMessage('out', args[0]);
+      return result;
+    }
     if (state.readyState === 0) {
       throw new DOMException("Failed to execute 'send' on 'WebSocket': Still in CONNECTING state.", 'InvalidStateError');
     }
     if (state.readyState !== 1) return undefined;
+    state.recorder?.recordMessage('out', args[0]);
     state.sentMessages.push(args[0]);
     if (state.sentMessages.length > SENT_MESSAGES_KEPT) state.sentMessages.shift();
     return undefined;
@@ -361,6 +412,7 @@ interface EventSourceState {
   forwardedTypes: Set<string>;
   forwardEventType?: (type: string) => void;
   isClosedByPage: boolean;
+  recorder?: StreamConnectionRecorder;
 }
 
 function createEventSourceReplacement(Original: typeof EventSource, context: StreamEngineContext): typeof EventSource {
@@ -374,17 +426,21 @@ function createEventSourceReplacement(Original: typeof EventSource, context: Str
       if (state.readyState !== 0) return;
       state.readyState = 1;
       context.reportStreamRuleHit(rule, state.url, 200);
+      state.recorder?.recordOpen();
       dispatch(target, new Event('open'));
       if (state.readyState !== 1) return;
       state.stopPlayback = startStreamMessagePlayback(stream, {
         onMessage: (message) => {
           if (state.readyState !== 1) return;
-          dispatch(target, new MessageEvent(message.event?.trim() || 'message', { data: message.data, origin: state.origin, lastEventId: '' }));
+          const type = message.event?.trim() || 'message';
+          state.recorder?.recordMessage('in', message.data, type);
+          dispatch(target, new MessageEvent(type, { data: message.data, origin: state.origin, lastEventId: '' }));
         },
         onFinished: () => {
           // "Fechar no fim": o servidor encerra sem reconectar (o nativo avisa com error e CLOSED).
           if (!stream.closeAfter || stream.loop || state.readyState !== 1) return;
           state.readyState = 2;
+          state.recorder?.recordClose();
           dispatch(target, new Event('error'));
         },
       });
@@ -402,15 +458,21 @@ function createEventSourceReplacement(Original: typeof EventSource, context: Str
         isHitReported = true;
         context.reportStreamRuleHit(rule, state.url, 200);
       }
+      state.recorder?.recordOpen();
       dispatch(target, new Event('open'));
     });
-    real.addEventListener('error', () => dispatch(target, new Event('error')));
+    real.addEventListener('error', () => {
+      // CONNECTING = o navegador vai reconectar; CLOSED = acabou de vez.
+      if (real.readyState === 2) state.recorder?.recordClose();
+      dispatch(target, new Event('error'));
+    });
     state.forwardEventType = (type) => {
       if (state.forwardedTypes.has(type) || type === 'open' || type === 'error') return;
       state.forwardedTypes.add(type);
       real.addEventListener(type, (event) => {
         const message = event as MessageEvent;
         const data = rule && typeof message.data === 'string' ? transformIncomingData(message.data, incoming, rule, state.url, context) : message.data;
+        state.recorder?.recordMessage('in', data, type);
         dispatch(target, new MessageEvent(type, { data, origin: message.origin, lastEventId: message.lastEventId }));
       });
     };
@@ -420,6 +482,7 @@ function createEventSourceReplacement(Original: typeof EventSource, context: Str
 
   function connectEventSource(target: EventTarget, state: EventSourceState, rule: PageEngineRule | undefined): void {
     if (state.isClosedByPage) return;
+    state.recorder = createRecorderIfCapturing(context, state.url, 'sse', rule);
     const stream = rule?.stream;
     if (rule && stream?.behavior === 'mock') startMockEventSource(target, state, rule, stream);
     else startRealEventSource(target, state, rule);
@@ -435,10 +498,11 @@ function createEventSourceReplacement(Original: typeof EventSource, context: Str
       return constructOriginal(Original, Replacement, newTarget, args);
     }
     let rule: PageEngineRule | undefined;
+    const isDecidedNow = context.isRulesLoaded();
     try {
-      if (context.isRulesLoaded()) {
+      if (isDecidedNow) {
         rule = context.findStreamRuleAndRegisterHit(url, 'sse');
-        if (!rule) return constructOriginal(Original, Replacement, newTarget, args);
+        if (!rule && !isCapturingSafely(context)) return constructOriginal(Original, Replacement, newTarget, args);
       }
     } catch (error) {
       context.warnStreamRuleFailure(undefined, url, error);
@@ -458,7 +522,7 @@ function createEventSourceReplacement(Original: typeof EventSource, context: Str
     };
     states.set(target, state);
     installEventHandlerListeners(target, state.handlers, ['open', 'message', 'error']);
-    if (rule) {
+    if (isDecidedNow) {
       connectEventSource(target, state, rule);
     } else {
       void context.rulesReady.then(() => {
@@ -486,6 +550,7 @@ function createEventSourceReplacement(Original: typeof EventSource, context: Str
     });
   }
   defineStateMethod(prototype, originalPrototype, states, 'close', (_target, state) => {
+    state.recorder?.recordClose();
     state.isClosedByPage = true;
     state.readyState = 2;
     state.stopPlayback?.();

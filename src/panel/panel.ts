@@ -1,4 +1,7 @@
 import { createElement, downloadJsonFile, formatTime, getElementById, showToast, showToastWithAction, truncateText } from '../shared/dom';
+import {
+  focusElementByKey, getFocusedElementKey, makeElementKeyboardClickable, moveFocusBetweenItems, watchIconOnlyButtonLabels,
+} from '../shared/dom';
 import { applySavedPaletteAndWatchChanges } from '../shared/appearance';
 import { createMadeByCredit, redrawMadeByCredit } from '../shared/brand';
 import { createIcon, insertIconsFromDataAttributes } from '../shared/icons';
@@ -14,6 +17,7 @@ import {
   getEnvironments,
   getGroups,
   getInjections,
+  getTrafficAssertions,
   getHitLog,
   getListenState,
   getEditorDraft,
@@ -31,11 +35,14 @@ import {
   updateGroups,
   updateEnvironments,
   updateInjections,
+  updateTrafficAssertions,
+  updateGraphqlSchemas,
   updateRules,
   saveSettings,
   updateApiCollections,
 } from '../shared/storage';
 import { convertImportedDataToRule } from '../shared/rule-validation';
+import { convertImportedDataToTrafficAssertion } from '../shared/traffic-assertions';
 import { convertHarToRules, isHarFile } from '../shared/har-import';
 import { createRuleBehaviorBadges } from '../shared/rule-badges';
 import type { BodyAction, Environment, HitChange, HitLogEntry, ListenState, Rule, RuleGroup, RuntimeMessage } from '../shared/types';
@@ -43,6 +50,9 @@ import { diffLines, HIT_BODY_LIMIT } from '../shared/hit-change';
 import { stringifyWithSortedKeys } from '../shared/stable-json';
 import { buildHitLogExport } from '../shared/hit-log-export';
 import { applyGroupStateToRules } from '../shared/page-rules';
+import { convertImportedDataToGraphqlSchemas } from '../shared/graphql-mock';
+import { attachGraphqlSchemasToRules, getGraphqlSchemaIdsUsedByRule } from '../shared/graphql-schema-rules';
+import { getCachedGraphqlSchemas, startGraphqlSchemasSync } from './graphql-schema-editor';
 import { isRuleListFilter, isRuleMatchingListFilter, isRuleMatchingSearch } from '../shared/panel-lists';
 import { normalizeDomainPattern } from '../shared/domain-scope';
 import { getRuleHazards, type RuleHazard } from '../shared/rule-hazards';
@@ -65,15 +75,22 @@ import { initBreakpointView, redrawBreakpointView, setBreakpointViewVisible } fr
 import { flushCollectionsAutoSave, initCollectionsView, redrawCollectionsView } from './collections-view';
 import { openImportReportDialog } from './import-report-dialog';
 import { convertExternalImport, isXmlImportText, type ExternalImportFormat, type ExternalImportResult } from '../shared/importers';
+import { convertOpenApiOperations, getOpenApiDocumentInfo, getOpenApiGroupName, isOpenApiDocument, parseYaml } from '../shared/importers';
+import { openOpenApiImportDialog } from './openapi-import-dialog';
 import { convertImportedDataToApiCollections, isApiCollectionsExport } from '../shared/api-collections';
 import {
   closeInjectionEditor, initInjectionsView, isInjectionEditorOpen, redrawInjectionEditor, renderInjectionSection, saveInjectionDraftNow,
 } from './injections-view';
 import { convertImportedDataToInjection } from '../shared/injection-validation';
 import type { RuleVersion } from '../shared/rule-history';
-import type { RuleUsage } from '../shared/rule-usage';
+import { getLocalDayKey, type RuleUsage, type RuleUsageCount } from '../shared/rule-usage';
 import { openRuleHistoryDialog, openRuleTrashDialog } from './rule-history-dialog';
 import { createRuleUsageBadge } from './rule-usage-badge';
+import { getCachedOptionalPermission, getOptionalPermissionStates, isRuleUsingScript, requestOptionalPermission } from '../shared/optional-permissions';
+import { getScenarioUrlSuggestion } from '../shared/scenario-templates';
+import { isScenarioGalleryPending, openScenarioGallery } from './scenario-gallery';
+import { showWelcomeIfNotDismissed, type WelcomeActions } from './welcome-dialog';
+import { initReleaseNotesBanner, renderReleaseNotesBanner } from './release-notes-banner';
 
 /** Formato do arquivo exportado (o identificador antigo continua, para importar exportações anteriores). */
 const EXPORT_FORMAT = 'webhutt-rules';
@@ -393,11 +410,15 @@ function renderRuleRow(rule: Rule, group: RuleGroup | undefined): HTMLElement {
     group ? 'in-group' : '',
     group && !group.enabled ? 'group-off' : '',
   ].join(' ');
-  const row = createElement('div', { class: classes, onclick: () => void selectRule(rule.id) },
+  const row = createElement('div', {
+    class: classes, onclick: () => void selectRule(rule.id),
+    'data-focus-key': `rule:${rule.id}`, 'aria-current': rule.id === selectedRuleId ? 'true' : undefined,
+  },
     createElement('label', { class: 'switch switch-sm', onclick: (e: Event) => e.stopPropagation() },
       createElement('input', {
         type: 'checkbox', checked: rule.enabled && !isPausedByGroup, disabled: isPausedByGroup,
         title: isPausedByGroup ? t('panel.rulePausedByGroupTitle', { group: group.name }) : '',
+        'aria-label': t('panel.ruleToggleAria', { name: rule.name }), 'data-focus-key': `rule-switch:${rule.id}`,
         onchange: (e: Event) => void toggleRuleFromList(rule.id, (e.target as HTMLInputElement).checked),
       }),
       createElement('span'),
@@ -417,11 +438,34 @@ function renderRuleRow(rule: Rule, group: RuleGroup | undefined): HTMLElement {
     ),
     // Prioridade: aparece no hover da regra (ou no foco pelo teclado).
     createElement('div', { class: 'order-buttons', onclick: (e: Event) => e.stopPropagation() },
-      createElement('button', { title: t('panel.priorityUp'), 'aria-label': t('panel.priorityUp'), onclick: () => void moveRule(rule.id, -1) }, createIcon('chevron-up', { size: 11 })),
-      createElement('button', { title: t('panel.priorityDown'), 'aria-label': t('panel.priorityDown'), onclick: () => void moveRule(rule.id, 1) }, createIcon('chevron-down', { size: 11 })),
+      createElement('button', { title: t('panel.priorityUp'), 'aria-label': t('panel.priorityUp'), 'data-focus-key': `rule-up:${rule.id}`, onclick: () => void moveRule(rule.id, -1) }, createIcon('chevron-up', { size: 11 })),
+      createElement('button', { title: t('panel.priorityDown'), 'aria-label': t('panel.priorityDown'), 'data-focus-key': `rule-down:${rule.id}`, onclick: () => void moveRule(rule.id, 1) }, createIcon('chevron-down', { size: 11 })),
     ),
   );
   makeRuleRowDraggable(row, rule);
+  return makeElementKeyboardClickable(row);
+}
+
+/**
+ * Linha já desenhada de cada regra. A busca, o filtro e a seleção redesenham a lista inteira; com
+ * 500 regras, recriar todas as linhas a cada tecla pesava. A linha é refeita quando a regra muda
+ * (o storage devolve objetos novos), quando o grupo, a seleção ou as abas abertas mudam.
+ */
+const ruleRowCache = new WeakMap<Rule, {
+  row: HTMLElement; group: RuleGroup | undefined; isSelected: boolean; tabs: OpenTabOption[];
+  /** Contagem de uso (objeto novo a cada lote gravado) e o dia: na virada, "hoje" vira total. */
+  usage: RuleUsageCount | undefined; usageDay: string;
+}>();
+
+function getRuleRow(rule: Rule, group: RuleGroup | undefined): HTMLElement {
+  const isSelected = rule.id === selectedRuleId;
+  const usage = ruleUsage[rule.id];
+  const usageDay = getLocalDayKey(Date.now());
+  const cached = ruleRowCache.get(rule);
+  if (cached && cached.group === group && cached.isSelected === isSelected && cached.tabs === openTabs
+    && cached.usage === usage && cached.usageDay === usageDay) return cached.row;
+  const row = renderRuleRow(rule, group);
+  ruleRowCache.set(rule, { row, group, isSelected, tabs: openTabs, usage, usageDay });
   return row;
 }
 
@@ -430,9 +474,16 @@ function renderRuleRow(rule: Rule, group: RuleGroup | undefined): HTMLElement {
 /** Grupo com o menu "⋯" aberto (sobrevive ao redesenho da lista). */
 let openGroupMenuId: string | undefined;
 
-/** Fecha o menu "⋯" aberto (clique fora ou Esc). */
+/**
+ * Elemento da lista que recebe o foco no próximo redesenho (`data-focus-key`): o 1º item do menu
+ * ao abrir, o botão "⋯" ao fechar pelo teclado. Sem valor, o foco atual é mantido.
+ */
+let pendingRuleListFocusKey: string | undefined;
+
+/** Fecha o menu "⋯" aberto (clique fora ou Esc). Com o foco no menu, ele volta para o botão "⋯". */
 function closeGroupMenu(): void {
   if (openGroupMenuId === undefined) return;
+  if (document.activeElement?.closest('.group-menu')) pendingRuleListFocusKey = `group-menu:${openGroupMenuId}`;
   openGroupMenuId = undefined;
   renderRuleList();
 }
@@ -446,14 +497,20 @@ function renderGroupMenu(group: RuleGroup): HTMLElement {
   const runMenuAction = (action: () => void) => (e: Event) => {
     e.stopPropagation();
     openGroupMenuId = undefined;
+    pendingRuleListFocusKey = `group-menu:${group.id}`;
     renderRuleList();
-    // O item do menu sumiu no redesenho: o foco vai para o "⋯" do grupo (e volta para ele quando uma janela fechar).
-    document.querySelector<HTMLButtonElement>(`[data-group-menu-button="${CSS.escape(group.id)}"]`)?.focus();
     action();
   };
   const variablesCount = group.variables?.length ?? 0;
-  return createElement('div', { class: 'group-menu', role: 'menu', onclick: (e: Event) => e.stopPropagation() },
-    createElement('button', { role: 'menuitem', onclick: runMenuAction(() => void moveGroup(group.id, -1)) }, createIcon('chevron-up'), t('panel.groupMoveUp')),
+  return createElement('div', {
+    class: 'group-menu', role: 'menu', 'aria-label': t('panel.groupMoreActions'),
+    onclick: (e: Event) => e.stopPropagation(),
+    // Setas ↑/↓ andam pelos itens do menu; Esc fecha (listener do documento em initPanel).
+    onkeydown: (e: Event) => moveFocusBetweenItems(e.currentTarget as HTMLElement, '[role="menuitem"]', e as KeyboardEvent),
+  },
+    createElement('button', {
+      role: 'menuitem', 'data-focus-key': `group-menu-item:${group.id}`, onclick: runMenuAction(() => void moveGroup(group.id, -1)),
+    }, createIcon('chevron-up'), t('panel.groupMoveUp')),
     createElement('button', { role: 'menuitem', onclick: runMenuAction(() => void moveGroup(group.id, 1)) }, createIcon('chevron-down'), t('panel.groupMoveDown')),
     createElement('button', { role: 'menuitem', onclick: runMenuAction(() => void renameGroup(group)) }, createIcon('pencil'), t('panel.groupRename')),
     createElement('button', {
@@ -480,11 +537,15 @@ function renderGroupHeader(group: RuleGroup, groupRules: Rule[]): HTMLElement {
     onclick: () => void updateGroup(group.id, { collapsed: !group.collapsed }),
     title: t('panel.groupToggleCollapse'),
   },
-    createElement('button', { class: 'caret', 'aria-label': t('panel.groupToggleCollapse') },
+    createElement('button', {
+      class: 'caret', 'aria-label': t('panel.groupToggleCollapseNamed', { group: group.name }),
+      'aria-expanded': String(!group.collapsed), 'data-focus-key': `group-caret:${group.id}`,
+    },
       createIcon(group.collapsed ? 'chevron-right' : 'chevron-down', { size: 12 })),
     createElement('label', { class: 'switch', onclick: stop, title: t('panel.groupToggleEnabled') },
       createElement('input', {
         type: 'checkbox', checked: group.enabled,
+        'aria-label': t('panel.groupToggleEnabled'), 'data-focus-key': `group-switch:${group.id}`,
         onchange: (e: Event) => void updateGroup(group.id, { enabled: (e.target as HTMLInputElement).checked }),
       }),
       createElement('span'),
@@ -508,11 +569,12 @@ function renderGroupHeader(group: RuleGroup, groupRules: Rule[]): HTMLElement {
     }, '+'),
     createElement('button', {
       class: 'icon-button group-menu-button', title: t('panel.groupMoreActions'), 'aria-label': t('panel.groupMoreActions'),
-      'data-group-menu-button': group.id,
-      'aria-haspopup': 'menu', 'aria-expanded': String(isMenuOpen),
+      'aria-haspopup': 'menu', 'aria-expanded': String(isMenuOpen), 'data-focus-key': `group-menu:${group.id}`,
       onclick: (e: Event) => {
         stop(e);
         openGroupMenuId = isMenuOpen ? undefined : group.id;
+        // Aberto, o foco vai para o 1º item (setas andam pelo menu); fechado, fica no "⋯".
+        pendingRuleListFocusKey = isMenuOpen ? `group-menu:${group.id}` : `group-menu-item:${group.id}`;
         renderRuleList();
       },
     }, createIcon('ellipsis')),
@@ -533,9 +595,20 @@ function renderRuleList(): void {
     isRuleMatchingListFilter(effectiveRules[index], listFilter, ruleUsage) && isRuleMatchingSearch(rule, search),
   );
 
+  // O redesenho troca os elementos: o foco (teclado) volta para o equivalente na lista nova.
+  const focusKey = pendingRuleListFocusKey ?? getFocusedElementKey(list);
+  pendingRuleListFocusKey = undefined;
   list.replaceChildren();
   if (rules.length === 0 && groups.length === 0) {
-    list.append(createElement('div', { class: 'empty' }, t('panel.noRulesYet')), renderInjectionSection(), renderRuleTrashLink());
+    list.append(
+      createElement('div', { class: 'empty' }, t('panel.noRulesYet'),
+        createElement('div', { class: 'scenario-empty-cta' },
+          createElement('button', { class: 'btn btn-primary', type: 'button', id: 'empty-open-scenarios', onclick: () => void openScenarioGalleryForTab() },
+            createIcon('layout-template'), t('welcome.startWithScenario')))),
+      renderInjectionSection(),
+      renderRuleTrashLink(),
+    );
+    focusElementByKey(list, focusKey);
     return;
   }
 
@@ -551,7 +624,7 @@ function renderRuleList(): void {
     if (!isCollapsed) {
       card.append(createElement('div', { class: 'group-rules' },
         groupRules.length === 0 && createElement('div', { class: 'group-empty' }, t('panel.groupEmpty')),
-        ...groupRules.map((rule) => renderRuleRow(rule, group)),
+        ...groupRules.map((rule) => getRuleRow(rule, group)),
       ));
     }
     list.append(addRuleDropTarget(card, group.id));
@@ -573,7 +646,7 @@ function renderRuleList(): void {
         section.append(createElement('div', { class: 'group-empty drag-only-hint' }, t('panel.dropToUngroup')));
       }
     }
-    section.append(...ungrouped.map((rule) => renderRuleRow(rule, undefined)));
+    section.append(...ungrouped.map((rule) => getRuleRow(rule, undefined)));
     list.append(addRuleDropTarget(section, NO_GROUP_KEY));
   }
 
@@ -582,6 +655,7 @@ function renderRuleList(): void {
   }
   // Injeções de JS/CSS: seção própria no fim da lista (injections-view.ts).
   list.append(renderInjectionSection(), renderRuleTrashLink());
+  focusElementByKey(list, focusKey);
 }
 
 // ───────────────────────────── lixeira e histórico ─────────────────────────────
@@ -735,10 +809,25 @@ function setViewTabCount(view: PanelView, count: number, titleKey: TranslationKe
 }
 
 let listenExchangeCount = 0;
+let listenAssertionFailureCount = 0;
 
 function setListenTabCount(count: number): void {
   listenExchangeCount = count;
   setViewTabCount('listen', count, 'panel.tabCountListen');
+  setListenTabAssertionFailures(listenAssertionFailureCount);
+}
+
+/** ✕N vermelho junto do contador da aba Escuta: requisições com asserção falhando (o CSS desenha). */
+function setListenTabAssertionFailures(count: number): void {
+  listenAssertionFailureCount = count;
+  const button = document.querySelector<HTMLButtonElement>('.view-tabs .btn[data-view="listen"]');
+  if (!button) return;
+  if (count > 0 && listenExchangeCount > 0) {
+    button.dataset.failures = count > 999 ? '999+' : String(count);
+    button.title = t('panel.tabCountListenFailures', { count: listenExchangeCount, failures: count });
+  } else {
+    delete button.dataset.failures;
+  }
 }
 
 /** Ponto verde pulsando na aba Escuta enquanto a gravação está ligada (o CSS troca o ícone). */
@@ -782,7 +871,7 @@ function renderEditor(): void {
     onDelete: () => void deleteDraft(),
     onDuplicate: () => void duplicateDraft(),
     onShowHistory: () => void showDraftHistory(),
-    attachRuntimeVariables: (rule) => applyGroupStateToRules([rule], groups, activeEnvironment)[0],
+    attachRuntimeVariables: (rule) => attachGraphqlSchemasToRules(applyGroupStateToRules([rule], groups, activeEnvironment), getCachedGraphqlSchemas())[0],
     priority: isDraftNew ? undefined : rules.findIndex((rule) => rule.id === draft!.id) + 1 || undefined,
   });
 }
@@ -820,6 +909,13 @@ function removeBlankJsonOperations(body: BodyAction): void {
   if (body.type === 'jsonPatch') body.operations = body.operations.filter((op) => op.path.trim());
 }
 
+/** Mock de GraphQL: tira os valores fixos sem caminho (e a lista, se ficar vazia). */
+function removeBlankGraphqlOverrides(body: BodyAction): void {
+  if (body.type !== 'graphqlSchema' || !body.overrides) return;
+  body.overrides = body.overrides.filter((o) => o.path.trim()).map((o) => ({ path: o.path.trim(), value: o.value }));
+  if (!body.overrides.length) delete body.overrides;
+}
+
 /** Tira linhas em branco e campos que não valem no modo escolhido antes de salvar. */
 function trimEmptyEntries(rule: Rule): Rule {
   const cleaned = cloneRule(rule);
@@ -830,6 +926,7 @@ function trimEmptyEntries(rule: Rule): Rule {
     .map((h) => ({ name: h.name.trim(), value: h.value }))
     .filter((h) => h.name);
   removeBlankJsonOperations(cleaned.response.body);
+  removeBlankGraphqlOverrides(cleaned.response.body);
   for (const key of ['requestHeaders', 'queryParams'] as const) {
     const conditions = cleaned.match[key]?.map((c) => ({ name: c.name.trim(), value: c.value })).filter((c) => c.name);
     if (conditions?.length) cleaned.match[key] = conditions;
@@ -847,7 +944,12 @@ function trimEmptyEntries(rule: Rule): Rule {
   }
   if (cleaned.mode !== 'modify' || !cleaned.response.whenStatus?.trim()) delete cleaned.response.whenStatus;
   else cleaned.response.whenStatus = cleaned.response.whenStatus.trim();
-  if (cleaned.sequence?.steps.length) cleaned.sequence.steps.forEach((step) => removeBlankJsonOperations(step.body));
+  if (cleaned.sequence?.steps.length) {
+    cleaned.sequence.steps.forEach((step) => {
+      removeBlankJsonOperations(step.body);
+      removeBlankGraphqlOverrides(step.body);
+    });
+  }
   else delete cleaned.sequence;
   if ((cleaned.mode !== 'modify' && cleaned.mode !== 'mock') || !cleaned.response.throttleKbps) delete cleaned.response.throttleKbps;
   if (!cleaned.breakpoint?.onRequest && !cleaned.breakpoint?.onResponse) delete cleaned.breakpoint;
@@ -867,11 +969,15 @@ function trimEmptyEntries(rule: Rule): Rule {
   }
   delete cleaned.groupVariables;
   delete cleaned.environmentVariables;
+  delete cleaned.graphqlSchemas;
   return cleaned;
 }
 
 async function saveDraft(): Promise<void> {
   if (!draft) return;
+  // Código JS sem a permissão opcional: o clique em Salvar é o gesto para pedi-la (antes de qualquer
+  // await). A regra salva de qualquer jeito; sem a permissão, só o código não roda.
+  if (isRuleUsingScript(draft) && getCachedOptionalPermission('offscreen') === false) void requestOptionalPermission('offscreen');
   const rule = trimEmptyEntries(draft);
   const errors = getRuleValidationErrors(rule);
   if (errors.length > 0) {
@@ -1086,6 +1192,7 @@ async function exportHitLog(): Promise<void> {
 function switchView(view: PanelView): void {
   document.querySelectorAll<HTMLButtonElement>('.view-tabs .btn').forEach((b) => {
     b.classList.toggle('active', b.dataset.view === view);
+    b.setAttribute('aria-selected', String(b.dataset.view === view));
   });
   getElementById('rules-view').classList.toggle('hidden', view !== 'rules');
   getElementById('listen-view').classList.toggle('hidden', view !== 'listen');
@@ -1128,10 +1235,17 @@ async function exportRules(groupId?: string): Promise<void> {
   const environments = group ? undefined : await getEnvironments();
   const allInjections = await getInjections();
   const injections = group ? allInjections.filter((injection) => injection.groupId === group.id) : allInjections;
+  // Asserções da escuta não têm grupo: vão só na exportação geral (como os ambientes).
+  const assertions = group ? undefined : await getTrafficAssertions();
+  // Schemas do mock de GraphQL: só os que as regras exportadas usam.
+  const usedSchemaIds = new Set(groupRules.flatMap(getGraphqlSchemaIdsUsedByRule));
+  const graphqlSchemas = getCachedGraphqlSchemas().filter((schema) => usedSchemaIds.has(schema.id));
   const data = {
     format: EXPORT_FORMAT, version: EXPORT_VERSION, exportedAt: new Date().toISOString(), groups: exportedGroups, rules: exportedRules,
     ...(environments?.length ? { environments } : {}),
     ...(injections.length ? { injections } : {}),
+    ...(assertions?.length ? { assertions } : {}),
+    ...(graphqlSchemas.length ? { graphqlSchemas } : {}),
   };
   downloadJsonFile(data, group ? `webhuttbr-grupo-${toFileNamePart(group.name)}-${date}.json` : `webhuttbr-regras-${date}.json`);
   const maskedSuffix = isMaskEnabled && exportedRules.some((rule) => rule.curl) ? getMaskedToastSuffix() : '';
@@ -1153,13 +1267,20 @@ async function importRulesFromFile(file: File): Promise<void> {
       await importExternalResult(result);
       return;
     }
-    const data = JSON.parse(text) as { format?: string; rules?: unknown; groups?: RuleGroup[]; environments?: unknown; injections?: unknown };
+    const data = parseJsonOrYamlText(text, file.name) as {
+      format?: string; rules?: unknown; groups?: RuleGroup[]; environments?: unknown; injections?: unknown; graphqlSchemas?: unknown;
+      assertions?: unknown;
+    };
     if (isHarFile(data)) {
       await importHarFile(data, file.name);
       return;
     }
     if (isApiCollectionsExport(data)) {
       await importApiCollectionsExport(data);
+      return;
+    }
+    if (isOpenApiDocument(data)) {
+      await importOpenApiDocument(data);
       return;
     }
     if (data.format !== EXPORT_FORMAT) {
@@ -1203,23 +1324,74 @@ async function importRulesFromFile(file: File): Promise<void> {
       const { groupId: _originalGroupId, ...rest } = injection;
       return [groupId ? { ...rest, groupId } : rest];
     });
-    const skippedCount = dataRules.length - importedRules.length + dataInjections.length - importedInjections.length;
+    // Asserções da escuta: conferidas campo a campo, entram no fim com ids novos.
+    const dataAssertions: unknown[] = Array.isArray(data.assertions) ? data.assertions : [];
+    const importedAssertions = dataAssertions.flatMap((item) => convertImportedDataToTrafficAssertion(item) ?? []);
+    const skippedCount = dataRules.length - importedRules.length + dataInjections.length - importedInjections.length
+      + dataAssertions.length - importedAssertions.length;
     // Ambientes são ADICIONADOS (ids novos); o ativo de quem importa não muda.
     const importedEnvironments = convertImportedDataToEnvironments(data.environments);
     await updateGroups((current) => [...current, ...importedGroups]);
     await updateRules((current) => [...current, ...importedRules]);
     if (importedEnvironments.length) await updateEnvironments((current) => [...current, ...importedEnvironments]);
     if (importedInjections.length) await updateInjections((current) => [...current, ...importedInjections]);
+    if (importedAssertions.length) await updateTrafficAssertions((current) => [...current, ...importedAssertions]);
+    // Schemas do mock de GraphQL mantêm o id (as regras apontam para ele); o que já existe fica.
+    const importedGraphqlSchemas = convertImportedDataToGraphqlSchemas(data.graphqlSchemas);
+    if (importedGraphqlSchemas.length) {
+      await updateGraphqlSchemas((current) => {
+        const existingIds = new Set(current.map((schema) => schema.id));
+        const added = importedGraphqlSchemas.filter((schema) => !existingIds.has(schema.id));
+        return added.length ? [...current, ...added] : current;
+      });
+    }
     showToast(
       t('panel.importDone', { rules: importedRules.length, groups: importedGroups.length })
         + (importedEnvironments.length ? ` ${t('panel.importEnvironments', { count: importedEnvironments.length })}` : '')
         + (importedInjections.length ? ` ${t('injection.importDone', { count: importedInjections.length })}` : '')
+        + (importedAssertions.length ? ` ${t('assertions.importDone', { count: importedAssertions.length })}` : '')
         + (skippedCount > 0 ? ` ${t('panel.importSkipped', { count: skippedCount })}` : ''),
       skippedCount > 0 ? 'error' : 'ok',
     );
   } catch (error) {
     showToast(t('panel.importFailed', { error: (error as Error).message }), 'error');
   }
+}
+
+/**
+ * JSON; se não for, YAML (contrato OpenAPI/Swagger em .yaml/.yml). O erro mostrado é o do YAML
+ * só quando o arquivo é .yaml/.yml; nos outros, o do JSON (como antes).
+ */
+function parseJsonOrYamlText(text: string, fileName: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch (jsonError) {
+    const isYamlFile = /\.ya?ml$/i.test(fileName);
+    let data: unknown;
+    try {
+      data = parseYaml(text);
+    } catch (yamlError) {
+      throw isYamlFile ? yamlError : jsonError;
+    }
+    // Texto solto também é YAML válido (um texto); só serve se virou objeto.
+    if (typeof data !== 'object' || data === null) throw isYamlFile ? new Error(t('panel.importNotExport')) : jsonError;
+    return data;
+  }
+}
+
+/**
+ * Contrato OpenAPI/Swagger: o usuário escolhe as operações e o host numa janela; cada operação
+ * escolhida vira um mock num grupo novo DESLIGADO, como o HAR.
+ */
+async function importOpenApiDocument(data: unknown): Promise<void> {
+  const info = getOpenApiDocumentInfo(data);
+  if (info.operations.length === 0) {
+    showToast(t('openapi.noOperations'), 'error');
+    return;
+  }
+  const choice = await openOpenApiImportDialog(info);
+  if (!choice || choice.operationKeys.length === 0) return;
+  await importExternalResult(convertOpenApiOperations(data, { ...choice, groupName: getOpenApiGroupName(info) }));
 }
 
 /**
@@ -1240,7 +1412,7 @@ async function importHarFile(data: unknown, fileName: string): Promise<void> {
 
 /** Nome do app de origem no toast e no relatório (nome próprio: não traduz). */
 const EXTERNAL_APP_NAMES: Record<ExternalImportFormat, string> = {
-  requestly: 'Requestly', modheader: 'ModHeader', charles: 'Charles', postman: 'Postman',
+  requestly: 'Requestly', modheader: 'ModHeader', charles: 'Charles', postman: 'Postman', openapi: 'OpenAPI',
 };
 
 /**
@@ -1311,6 +1483,15 @@ async function showPanelTarget(params: URLSearchParams, options: { isInitialLoad
   const ruleId = params.get('rule');
   const newForTab = params.get('newForTab');
   const view = params.get('view');
+  // Boas-vindas (instalação) e galeria de cenários (popup) abrem por cima da aba Regras.
+  if (params.has('welcome') || params.has('scenarios')) {
+    switchView('rules');
+    history.replaceState(null, '', location.pathname);
+    if (options.isInitialLoad) renderEmptyEditor();
+    if (params.has('welcome')) void showWelcomeIfNotDismissed(WELCOME_ACTIONS);
+    else void openScenarioGalleryForTab(params.get('scenarioTab'));
+    return;
+  }
   if (view === 'listen' || view === 'log' || view === 'settings' || view === 'help' || view === 'collections' || view === 'sessions'
     || view === 'pauses') {
     switchView(view);
@@ -1332,6 +1513,36 @@ async function showPanelTarget(params: URLSearchParams, options: { isInitialLoad
   if (isShown) switchView('rules');
 }
 
+// ───────────────────────────── cenários prontos e boas-vindas ─────────────────────────────
+
+/** Página da aba para a sugestão de URL: a aba pedida (popup) ou a última aba http(s) usada. */
+async function getScenarioSuggestedUrl(tabId: string | null | undefined): Promise<string> {
+  const tabs = (await chrome.tabs.query({})).filter((tab) => /^https?:/i.test(tab.url ?? ''));
+  const requested = tabs.find((tab) => String(tab.id) === tabId);
+  const recent = [...tabs].sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0))[0];
+  return getScenarioUrlSuggestion((requested ?? recent)?.url);
+}
+
+/** Abre a galeria; o cenário criado abre a primeira regra no editor. */
+async function openScenarioGalleryForTab(tabId?: string | null): Promise<void> {
+  if (isScenarioGalleryPending()) return;
+  await openScenarioGallery({
+    suggestedUrl: await getScenarioSuggestedUrl(tabId),
+    onScenarioCreated: (firstRuleId) => void (async () => {
+      [rules, groups] = await Promise.all([getRules(), getGroups()]);
+      if (await selectRule(firstRuleId)) switchView('rules');
+      renderRuleList();
+      showToast(t('scenarios.created'));
+    })(),
+  });
+}
+
+const WELCOME_ACTIONS: WelcomeActions = {
+  onOpenScenarios: () => void openScenarioGalleryForTab(),
+  onRecordTraffic: () => switchView('listen'),
+  onOpenHelp: () => switchView('help'),
+};
+
 /**
  * Idioma trocado (aqui nas Configurações ou em outra aba): redesenha tudo no idioma novo.
  * O rascunho do editor é preservado (o editor desenha a partir de `draft`).
@@ -1341,6 +1552,7 @@ function redrawPanelInCurrentLanguage(): void {
   redrawMadeByCredit();
   void renderGlobalToggle();
   void renderEnvironmentSelector();
+  void renderReleaseNotesBanner();
   renderPrivacyToggle();
   renderRuleList();
   renderEditor();
@@ -1394,6 +1606,30 @@ function listenForPanelTargetMessages(ownTabId: number | undefined): void {
   });
 }
 
+/**
+ * Teclado: setas ←/→ nas abas do topo (padrão de tablist), ↑/↓ entre as regras e os grupos da
+ * lista, nome acessível nos botões só com ícone. Enter/Espaço nas linhas: `makeElementKeyboardClickable`.
+ */
+function initKeyboardNavigation(): void {
+  const tabList = document.querySelector<HTMLElement>('.view-tabs');
+  tabList?.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    const tabs = [...tabList.querySelectorAll<HTMLButtonElement>('[role="tab"]')].filter((tab) => !tab.classList.contains('hidden'));
+    const index = tabs.indexOf(e.target as HTMLButtonElement);
+    if (index === -1) return;
+    e.preventDefault();
+    const next = tabs[(index + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
+    next.focus();
+    next.click();
+  });
+  const ruleList = getElementById('rule-list');
+  ruleList.addEventListener('keydown', (e) => {
+    if ((e.target as HTMLElement).closest('.group-menu')) return; // o menu tem as setas dele
+    moveFocusBetweenItems(ruleList, '.rule-row, .group-header .caret', e);
+  });
+  watchIconOnlyButtonLabels();
+}
+
 async function initPanel(): Promise<void> {
   void applySavedPaletteAndWatchChanges();
   try {
@@ -1403,7 +1639,12 @@ async function initPanel(): Promise<void> {
   }
   insertIconsFromDataAttributes();
   getElementById('made-by').replaceWith(createMadeByCredit());
-  [rules, groups, openTabs, activeEnvironment] = await Promise.all([getRules(), getGroups(), getOpenTabs(), getActiveEnvironment()]);
+  // Junto, o cache das permissões opcionais: o editor desenha os avisos sem esperar.
+  [rules, groups, openTabs, activeEnvironment] = await Promise.all([
+    getRules(), getGroups(), getOpenTabs(), getActiveEnvironment(), getOptionalPermissionStates(),
+  ]);
+  // Schemas do mock de GraphQL: o editor escolhe entre eles; mudou no storage, redesenha.
+  await startGraphqlSchemasSync(() => renderEditor());
   await initPrivacyMask();
   renderPrivacyToggle();
   getElementById('privacy-toggle').addEventListener('click', () => void toggleSensitiveDataMaskFromPanel());
@@ -1411,6 +1652,8 @@ async function initPanel(): Promise<void> {
 
   getElementById('new-rule').addEventListener('click', () => void startNewRule());
   getElementById('new-group').addEventListener('click', () => void promptNewGroup());
+  getElementById('open-scenarios').addEventListener('click', () => void openScenarioGalleryForTab());
+  initReleaseNotesBanner();
   getElementById('rule-search').addEventListener('input', renderRuleList);
   getElementById('scope-filter').addEventListener('change', renderRuleList);
   getElementById('clear-log').addEventListener('click', async () => {
@@ -1431,6 +1674,7 @@ async function initPanel(): Promise<void> {
   document.querySelectorAll<HTMLButtonElement>('.view-tabs .btn').forEach((button) => {
     button.addEventListener('click', () => switchView(button.dataset.view as PanelView));
   });
+  initKeyboardNavigation();
   window.addEventListener('beforeunload', (e) => {
     if (isDraftDirty) e.preventDefault();
   });
@@ -1480,6 +1724,7 @@ async function initPanel(): Promise<void> {
     onCreateGroup: createGroupWithName,
     onCreateRule: (partial) => void openNewRuleFromPartial(partial, 'panel.ruleFromCapture'),
     onExchangeCountChanged: setListenTabCount,
+    onAssertionFailureCountChanged: setListenTabAssertionFailures,
   });
   // Sem await: a lista de pausas chega depois, sem atrasar a abertura do editor.
   void initBreakpointView({ showPausesView: () => switchView('pauses') });
@@ -1502,7 +1747,8 @@ async function initPanel(): Promise<void> {
   const isDraftRestored = await restoreEditorDraft({ keepCurrentView: params.has('view') });
   renderRuleList();
   // Com o rascunho de volta, só troca de regra se o destino pedir (e aí pergunta se descarta).
-  if (!isDraftRestored || params.has('rule') || params.has('new') || params.has('newForTab') || params.has('view')) {
+  if (!isDraftRestored || params.has('rule') || params.has('new') || params.has('newForTab') || params.has('view')
+    || params.has('welcome') || params.has('scenarios')) {
     void showPanelTarget(params, { isInitialLoad: !isDraftRestored });
   }
   initKeyboardShortcuts();

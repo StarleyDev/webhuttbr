@@ -10,9 +10,12 @@ import { showConfirmDialog } from '../shared/app-dialog';
 import { getCurrentLanguage, t } from '../shared/i18n';
 import { createIcon } from '../shared/icons';
 import { type ScriptArgumentsInput, SCRIPT_EXAMPLE, SCRIPT_TIMEOUT_MS } from '../shared/script-action';
+import { getCachedOptionalPermission, requestOptionalPermission } from '../shared/optional-permissions';
 import { isJsonTextIgnoringTemplates, TEMPLATE_VARIABLES } from '../shared/template';
 import type { BodyAction, ScriptResult } from '../shared/types';
+import { renderGraphqlSchemaEditor } from './graphql-schema-editor';
 import { renderJsonPathPicker } from './json-path-picker';
+import { renderPermissionNotice } from './permission-notice';
 import { type ListEditorCallbacks, renderJsonPatchEditor } from './list-editors';
 import { runScriptInPanelSandbox } from './script-sandbox';
 
@@ -46,6 +49,8 @@ export interface BodyActionEditorOptions extends ListEditorCallbacks {
   getScriptTestInput?: () => ScriptArgumentsInput | undefined;
   /** Mostra a opção "Arquivo" (arquivo local como body). Só no body da resposta; padrão: sim. */
   isFileAllowed?: boolean;
+  /** Mostra a opção "Mock GraphQL" (dados falsos a partir do schema). Só no mock. */
+  isGraphqlSchemaAllowed?: boolean;
 }
 
 function renderSegmentedBodyTypes(options: BodyActionEditorOptions): HTMLElement {
@@ -60,12 +65,17 @@ function renderSegmentedBodyTypes(options: BodyActionEditorOptions): HTMLElement
     ...(options.isFileAllowed !== false || options.action.type === 'file'
       ? [{ value: 'file' as const, label: t('editor.bodyFile') }]
       : []),
+    ...(options.isGraphqlSchemaAllowed || options.action.type === 'graphqlSchema'
+      ? [{ value: 'graphqlSchema' as const, label: t('editor.bodyGraphqlSchema') }]
+      : []),
   ];
-  return createElement('div', { class: 'segmented' },
+  // Chips que quebram linha (6 opções não cabem na coluna estreita); mantém `.segmented`/`button.active`.
+  return createElement('div', { class: 'segmented body-type-chips', role: 'group', 'aria-label': t('editor.bodyTypeGroup') },
     ...types.map((type) =>
       createElement('button', {
         type: 'button',
         class: type.value === options.action.type ? 'active' : '',
+        'aria-pressed': String(type.value === options.action.type),
         onclick: () => {
           if (type.value === options.action.type) return;
           options.setAction(switchBodyActionType(type.value, options.action));
@@ -326,6 +336,10 @@ function renderScriptEditor(action: Extract<BodyAction, { type: 'script' }>, opt
     action.code = textarea.value;
     onValueChanged();
   });
+  // Sem a permissão opcional "offscreen" a regra salva, mas o código não roda: explica e oferece "Permitir".
+  const permissionNotice = getCachedOptionalPermission('offscreen') === false
+    ? renderPermissionNotice({ permission: 'offscreen', titleKey: 'permissions.scriptNoticeTitle', textKey: 'permissions.scriptNoticeText' })
+    : null;
   const status = createElement('span', { class: 'small script-test-status' });
   const output = createElement('pre', { class: 'code script-test-output', style: 'max-height: 260px' });
   output.hidden = true;
@@ -334,6 +348,11 @@ function renderScriptEditor(action: Extract<BodyAction, { type: 'script' }>, opt
     type: 'button', class: 'btn btn-primary script-test-button', disabled: !testInput,
     title: testInput ? t('editor.scriptTestTitle') : t('editor.scriptTestNoSample'),
     onclick: async () => {
+      // O teste roda na sandbox do painel (não precisa da permissão), mas o clique é o gesto para
+      // pedi-la: com o aviso à vista, quem testa já sabe para que serve. Pede antes de qualquer await.
+      if (getCachedOptionalPermission('offscreen') === false) {
+        void requestOptionalPermission('offscreen'); // concedida: o aviso some sozinho
+      }
       const input = options.getScriptTestInput?.();
       if (!input) return;
       if (!action.code.trim()) {
@@ -369,6 +388,7 @@ function renderScriptEditor(action: Extract<BodyAction, { type: 'script' }>, opt
   }, t('editor.scriptInsertExample'));
   return createElement('div', { class: 'stack script-editor' },
     createElement('div', { class: 'help' }, t('editor.scriptIntro')),
+    permissionNotice,
     textarea,
     createElement('div', { class: 'row wrap' }, testButton, exampleButton, status),
     testInput ? null : createElement('div', { class: 'help muted small' }, t('editor.scriptTestNoSample')),
@@ -452,5 +472,6 @@ export function renderBodyActionEditor(options: BodyActionEditorOptions): HTMLEl
   else if (action.type === 'regex') content = renderRegexEditor(action, onValueChanged, options);
   else if (action.type === 'script') content = renderScriptEditor(action, options);
   else if (action.type === 'file') content = renderFileEditor(action, options);
+  else if (action.type === 'graphqlSchema') content = renderGraphqlSchemaEditor(action, options.scrollKey, options);
   return createElement('div', { class: 'stack' }, createElement('div', {}, renderSegmentedBodyTypes(options)), content);
 }

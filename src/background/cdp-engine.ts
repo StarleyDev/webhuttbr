@@ -24,9 +24,10 @@ import {
 import { convertHeaderObjectToEntries, isTextMimeType } from '../shared/capture-to-rule';
 import { buildSetCookieHeaders } from '../shared/cookies';
 import { describeFileBody, getBase64ByteLength, isFileBodyText } from '../shared/file-body';
+import { buildGraphqlSchemaMockBody } from '../shared/graphql-mock';
 import { buildHitChange } from '../shared/hit-change';
 import { RuleHitCounter } from '../shared/hit-counter';
-import { convertRuleToCdpUrlPattern, findMatchingRule, isRuleApplicableToTab } from '../shared/match';
+import { type RuleMatcher, convertRuleToCdpUrlPattern, createRuleMatcher, isRuleApplicableToTab } from '../shared/match';
 import { applyRequestChanges, hasRequestChanges, isRequestHeaderListChanged } from '../shared/request-transform';
 import { getCdpStatus, saveCdpStatus } from '../shared/storage';
 import { getRuleModes, isResponseStatusAccepted, resolveRuleForHit } from '../shared/response-sequence';
@@ -297,9 +298,13 @@ async function buildMockResponse(params: FetchRequestPausedParams, prepared: Pre
   const fileBody = rule.response.body.type === 'file' ? rule.response.body : undefined;
   const script = await runRuleScriptSafely(prepared, params);
   // Arquivo local: os bytes vão direto (vale para binário); o Log mostra o texto ou nome e tamanho.
+  const { url, method, postData } = params.request;
   const body = rule.response.body.type === 'script'
     ? script.result?.body ?? ''
-    : fileBody ? describeFileBody(fileBody) : buildMockBody(rule.response.body);
+    : rule.response.body.type === 'graphqlSchema'
+      // Mock de GraphQL: a resposta sai da query da requisição (postData ou ?query=).
+      ? buildGraphqlSchemaMockBody(rule.response.body, rule.graphqlSchemas, { url, method, bodyText: postData })
+      : fileBody ? describeFileBody(fileBody) : buildMockBody(rule.response.body);
   const status = script.result?.status ?? rule.response.status ?? 200;
   const headers = [
     ...mergeScriptHeaders(mergeResponseHeaders([], rule, {
@@ -468,6 +473,22 @@ function getPendingKey(tabId: number, requestId: string): string {
   return `${tabId}:${requestId}`;
 }
 
+/**
+ * Índice das regras HTTP do CDP, montado uma vez por versão do cache (getCachedRules devolve a
+ * mesma lista até as regras, grupos ou ambiente mudarem).
+ */
+const ruleMatcherByRules = new WeakMap<Rule[], RuleMatcher<Rule>>();
+
+function getCdpRuleMatcher(rules: Rule[]): RuleMatcher<Rule> {
+  let matcher = ruleMatcherByRules.get(rules);
+  if (!matcher) {
+    // WebSocket/SSE (`stream`) só existe no motor página.
+    matcher = createRuleMatcher(rules.filter((r) => r.mode !== 'stream'));
+    ruleMatcherByRules.set(rules, matcher);
+  }
+  return matcher;
+}
+
 /** Procura a regra, conta a aplicação e troca as variáveis {{…}}. */
 async function findAndPrepareRule(tabId: number, params: FetchRequestPausedParams): Promise<PreparedRule | undefined> {
   const [rules, settings] = await Promise.all([getCachedRules(), getCachedSettings()]);
@@ -476,7 +497,7 @@ async function findAndPrepareRule(tabId: number, params: FetchRequestPausedParam
   const { url, method, postData } = params.request;
   const headers = convertHeaderObjectToEntries(params.request.headers);
   const pageUrl = await getCachedTabPageUrl(tabId);
-  const rule = findMatchingRule(rules.filter((r) => r.mode !== 'stream'), {
+  const rule = getCdpRuleMatcher(rules).findMatchingRule({
     url, method, tabId, pageUrl, engine: 'cdp', bodyText: postData, headers,
     isWithinHitLimit: (r) => hitCounter.isWithinHitLimit(r, scope),
   });

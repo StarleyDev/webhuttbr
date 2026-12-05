@@ -15,6 +15,8 @@ export const CAPTURE_LIMIT = 2000;
 export const CAPTURE_CHANNEL_NAME = 'webhutt-capture';
 export type CaptureChannelMessage =
   | { type: 'exchangeAdded'; exchange: CapturedExchange }
+  /** Gravação que pode já existir (conexão WebSocket/SSE atualizada): substitui pelo id ou acrescenta. */
+  | { type: 'exchangeUpdated'; exchange: CapturedExchange }
   | { type: 'exchangesCleared' };
 
 let dbPromise: Promise<IDBDatabase> | undefined;
@@ -77,7 +79,7 @@ export async function saveCapturedExchange(exchange: CapturedExchange, bodies: C
   const db = await openCaptureDb();
   const transaction = db.transaction([EXCHANGES_STORE, BODIES_STORE], 'readwrite');
   transaction.objectStore(EXCHANGES_STORE).put(exchange);
-  if (bodies.requestBody !== undefined || bodies.responseBody !== undefined) {
+  if (bodies.requestBody !== undefined || bodies.responseBody !== undefined || bodies.streamMessages !== undefined) {
     transaction.objectStore(BODIES_STORE).put(bodies);
   }
   await waitForTransaction(transaction);

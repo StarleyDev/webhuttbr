@@ -90,14 +90,14 @@
       <a class="icon-button brand-share" id="share-app" href="https://web.huttbr.com/" target="_blank" rel="noopener" title="Compartilhar o WebHuttBr" data-i18n-title="brand.shareTitle" data-icon="share" data-tone="ref"></a>
     </div>
     <nav class="view-tabs" role="tablist">
-      <button class="btn active" data-view="rules" data-icon="clipboard" data-i18n="tab.rules">Regras</button>
-      <button class="btn" data-view="listen" data-icon="radio" data-i18n="tab.listen">Escuta</button>
-      <button class="btn" data-view="collections" data-icon="folder" data-i18n="tab.collections">Coleções</button>
-      <button class="btn" data-view="sessions" data-icon="video" data-i18n="tab.sessions">Sessões</button>
-      <button class="btn" data-view="log" data-icon="clock" data-i18n="tab.log">Log</button>
-      <button class="btn hidden" data-view="pauses" data-icon="pause" data-i18n="tab.pauses">Pausas</button>
-      <button class="btn" data-view="settings" data-icon="settings" data-i18n="tab.settings">Configurações</button>
-      <button class="btn" data-view="help" data-icon="help" data-i18n="tab.help">Ajuda</button>
+      <button class="btn active" data-view="rules" role="tab" aria-selected="true" data-icon="clipboard" data-i18n="tab.rules">Regras</button>
+      <button class="btn" data-view="listen" role="tab" aria-selected="false" data-icon="radio" data-i18n="tab.listen">Escuta</button>
+      <button class="btn" data-view="collections" role="tab" aria-selected="false" data-icon="folder" data-i18n="tab.collections">Coleções</button>
+      <button class="btn" data-view="sessions" role="tab" aria-selected="false" data-icon="video" data-i18n="tab.sessions">Sessões</button>
+      <button class="btn" data-view="log" role="tab" aria-selected="false" data-icon="clock" data-i18n="tab.log">Log</button>
+      <button class="btn hidden" data-view="pauses" role="tab" aria-selected="false" data-icon="pause" data-i18n="tab.pauses">Pausas</button>
+      <button class="btn" data-view="settings" role="tab" aria-selected="false" data-icon="settings" data-i18n="tab.settings">Configurações</button>
+      <button class="btn" data-view="help" role="tab" aria-selected="false" data-icon="help" data-i18n="tab.help">Ajuda</button>
     </nav>
     <div class="grow"></div>
     <div class="topbar-actions">
@@ -105,11 +105,11 @@
       <button class="btn privacy-toggle" id="privacy-toggle" type="button" data-icon="lock" data-i18n="privacy.toggleLabel">LGPD</button>
       <button class="btn" id="export-rules" data-icon="upload" data-tone="outgoing" data-i18n-title="panel.exportTitle" data-i18n="panel.export">Exportar</button>
       <button class="btn" id="import-rules" data-icon="download" data-tone="shelf" data-i18n-title="panel.importTitle" data-i18n="panel.import">Importar</button>
-      <input type="file" id="import-file" accept="application/json,.json,.har,.xml,.config,text/xml,application/xml" class="hidden" />
+      <input type="file" id="import-file" accept="application/json,.json,.har,.xml,.config,text/xml,application/xml,.yaml,.yml,application/yaml,application/x-yaml,text/yaml" class="hidden" />
       <div class="topbar-power">
         <span id="global-label"></span>
         <label class="switch switch-lg" title="Liga/desliga a extensão em todas as abas" data-i18n-title="common.globalToggleTitle">
-          <input type="checkbox" id="global-toggle" /><span></span>
+          <input type="checkbox" id="global-toggle" data-i18n-aria-label="common.globalToggleTitle" /><span></span>
         </label>
       </div>
     </div>
@@ -118,6 +118,8 @@
   <div id="hazard-banner" class="hazard-banner hidden" role="status"></div>
   <!-- Requisições pausadas por breakpoint (motor CDP): preenchido por breakpoint-view.ts. -->
   <div id="breakpoint-banner" class="breakpoint-banner hidden" role="status"></div>
+  <!-- Faixa "Novidades da vX" depois de uma atualização: release-notes-banner.ts. -->
+  <div id="release-notes-banner" class="release-notes-banner hidden" role="status"></div>
 
   <div class="layout" id="rules-view">
     <aside>
@@ -130,7 +132,8 @@
           <button class="btn btn-primary" id="new-rule" data-icon="plus" data-i18n="panel.newRule">Regra</button>
           <button class="btn" id="new-group" title="Novo grupo de regras" data-i18n-title="panel.newGroupTitle" data-icon="plus" data-i18n="panel.newGroup">Grupo</button>
         </div>
-        <select id="scope-filter">
+        <div class="row scenario-filter-row">
+        <select id="scope-filter" class="grow">
           <option value="all" data-i18n="panel.filterAll">Todas as regras</option>
           <option value="global" data-i18n="panel.filterGlobal">Só globais</option>
           <option value="tab" data-i18n="panel.filterTab">Só de aba</option>
@@ -140,6 +143,9 @@
           <option value="delayed" data-i18n="panel.filterDelayed">Com atraso</option>
           <option value="neverHit" data-i18n="panel.filterNeverHit">Nunca agiram</option>
         </select>
+        <!-- Galeria de cenários prontos: scenario-gallery.ts -->
+        <button class="btn" id="open-scenarios" type="button" data-icon="layout-template" data-tone="outgoing" title="Cenários prontos: API fora do ar, erro 500, API lenta…" data-i18n-title="scenarios.openTitle" data-i18n="scenarios.open">Cenários</button>
+        </div>
         <div class="help sidebar-help" data-i18n="panel.priorityHelp">A ordem é a prioridade: vale a primeira regra ativa que casar. Grupo desligado desliga todas as regras dele.</div>
       </div>
       <div id="rule-list"></div>
@@ -159,9 +165,12 @@
         <select id="listen-type-filter"></select>
         <select id="listen-status-filter"></select>
         <span class="listen-count" id="listen-count"></span>
+        <button type="button" class="listen-action-button" id="listen-assertions-toggle" aria-controls="listen-assertions" aria-expanded="false">Asserções</button>
         <button type="button" class="listen-action-button" id="listen-export-har" data-i18n-title="listen.exportHarTitle">Exportar HAR</button>
       </div>
     </div>
+    <!-- Asserções (lista e editor, recolhível): assertions-panel.ts -->
+    <div id="listen-assertions" class="listen-assertions hidden"></div>
     <div class="listen-split">
       <div id="listen-list"></div>
       <div id="listen-detail"></div>

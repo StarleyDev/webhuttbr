@@ -26,16 +26,24 @@ export const HELP_SECTIONS: HelpSection[] = [
     itemKeys: ['help.quickStart1', 'help.quickStart2', 'help.quickStart3', 'help.quickStart4'],
   },
   {
+    id: 'scenarios', icon: 'layout-template', tone: 'outgoing', titleKey: 'help.scenariosTitle', paragraphKeys: ['help.scenariosText'],
+    itemKeys: ['help.scenariosOpen', 'help.scenariosList'],
+  },
+  {
     id: 'rules', icon: 'pencil', titleKey: 'help.rulesTitle', paragraphKeys: ['help.rulesText'],
     itemKeys: ['help.rulesMatch', 'help.rulesConditions', 'help.rulesMode', 'help.rulesBody', 'help.rulesRequest', 'help.rulesSequence', 'help.rulesStream', 'help.rulesWhenStatus', 'help.rulesTemplates', 'help.rulesExtras', 'help.rulesFile', 'help.rulesCookies', 'help.rulesUserAgent'],
   },
   {
     id: 'script', icon: 'braces', tone: 'incoming', titleKey: 'help.scriptTitle', paragraphKeys: ['help.scriptText'],
-    itemKeys: ['help.scriptContract', 'help.scriptTest', 'help.scriptIsolation'],
+    itemKeys: ['help.scriptContract', 'help.scriptTest', 'help.scriptIsolation', 'help.scriptPermission'],
+  },
+  {
+    id: 'graphql-mock', icon: 'code', tone: 'incoming', titleKey: 'help.graphqlMockTitle', paragraphKeys: ['help.graphqlMockText'],
+    itemKeys: ['help.graphqlMockSchema', 'help.graphqlMockData', 'help.graphqlMockOverrides'],
   },
   {
     id: 'editor', icon: 'circle-check', tone: 'outgoing', titleKey: 'help.editorTitle', paragraphKeys: ['help.editorText'],
-    itemKeys: ['help.editorAutoSave', 'help.editorSave', 'help.editorSend', 'help.editorSearch', 'help.editorEscape', 'help.editorDialogs', 'help.editorHistory', 'help.editorTrash'],
+    itemKeys: ['help.editorAutoSave', 'help.editorSave', 'help.editorSend', 'help.editorSearch', 'help.editorEscape', 'help.editorDialogs', 'help.editorKeyboard', 'help.editorHistory', 'help.editorTrash'],
   },
   {
     id: 'engines', icon: 'circle-dot', tone: 'ref', titleKey: 'help.enginesTitle', paragraphKeys: ['help.enginesText'],
@@ -59,11 +67,11 @@ export const HELP_SECTIONS: HelpSection[] = [
   },
   {
     id: 'injections', icon: 'code', tone: 'incoming', titleKey: 'help.injectionsTitle', paragraphKeys: ['help.injectionsText'],
-    itemKeys: ['help.injectionsCss', 'help.injectionsJs', 'help.injectionsUserScripts', 'help.injectionsData'],
+    itemKeys: ['help.injectionsCss', 'help.injectionsJs', 'help.injectionsPermission', 'help.injectionsUserScripts', 'help.injectionsData'],
   },
   {
     id: 'listen', icon: 'radio', tone: 'incoming', titleKey: 'help.listenTitle', paragraphKeys: ['help.listenText'],
-    itemKeys: ['help.listenStart', 'help.listenCreate', 'help.listenLimits'],
+    itemKeys: ['help.listenStart', 'help.listenCreate', 'help.listenLimits', 'help.listenAssertions', 'help.listenStreams'],
   },
   {
     id: 'sessions', icon: 'video', tone: 'incoming', titleKey: 'help.sessionsTitle', paragraphKeys: ['help.sessionsText'],
@@ -87,7 +95,7 @@ export const HELP_SECTIONS: HelpSection[] = [
   },
   {
     id: 'data', icon: 'file-json', tone: 'outgoing', titleKey: 'help.dataTitle', paragraphKeys: [],
-    itemKeys: ['help.dataExport', 'help.dataImport', 'help.dataImportApps', 'help.dataLog', 'help.dataLogExport', 'help.dataSettings', 'help.dataPrivacy'],
+    itemKeys: ['help.dataExport', 'help.dataImport', 'help.dataImportApps', 'help.dataImportOpenApi', 'help.dataLog', 'help.dataLogExport', 'help.dataSettings', 'help.dataPrivacy'],
   },
   {
     id: 'limits', icon: 'warning', tone: 'shelf', titleKey: 'help.limitsTitle', paragraphKeys: ['help.limitsText'],

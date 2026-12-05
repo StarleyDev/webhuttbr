@@ -9,10 +9,41 @@ let pendingWrite: Promise<void> = Promise.resolve();
 /** Abas com requisição pausada por breakpoint e o painel fechado: o badge mostra ⏸ no lugar da contagem. */
 const pausedBadgeTabIds = new Set<number>();
 
+/** Trocas gravadas pela escuta com asserção falhando, por aba (o badge mostra ✕N em vermelho). */
+const assertionFailureCountByTab = new Map<number, number>();
+/** Abas cujo badge ficou vermelho (para voltar à cor padrão quando as falhas somem). */
+const redBadgeTabIds = new Set<number>();
+const BADGE_COLOR_DEFAULT = '#7c3aed';
+const BADGE_COLOR_FAILURE = '#dc2626';
+
 export async function setBadgeForTab(tabId: number): Promise<void> {
   const count = hitCountByTab.get(tabId) ?? 0;
-  const text = pausedBadgeTabIds.has(tabId) ? '⏸' : count > 0 ? String(count) : '';
+  const failures = assertionFailureCountByTab.get(tabId) ?? 0;
+  const text = pausedBadgeTabIds.has(tabId) ? '⏸' : failures > 0 ? `✕${failures}` : count > 0 ? String(count) : '';
+  const isRed = failures > 0 && !pausedBadgeTabIds.has(tabId);
+  if (isRed !== redBadgeTabIds.has(tabId)) {
+    if (isRed) redBadgeTabIds.add(tabId);
+    else redBadgeTabIds.delete(tabId);
+    await chrome.action.setBadgeBackgroundColor({ tabId, color: isRed ? BADGE_COLOR_FAILURE : BADGE_COLOR_DEFAULT }).catch(() => undefined);
+  }
   await chrome.action.setBadgeText({ tabId, text }).catch(() => undefined);
+}
+
+/** Uma troca gravada na aba falhou em alguma asserção. */
+export function addAssertionFailureForTab(tabId: number): void {
+  assertionFailureCountByTab.set(tabId, (assertionFailureCountByTab.get(tabId) ?? 0) + 1);
+  void setBadgeForTab(tabId);
+}
+
+/** Navegação ou aba fechada: zera as falhas de asserção da aba. */
+export function clearAssertionFailuresForTab(tabId: number): void {
+  if (!assertionFailureCountByTab.delete(tabId)) return;
+  void setBadgeForTab(tabId);
+}
+
+/** Escuta limpa no painel: zera as falhas de todas as abas. */
+export function clearAssertionFailuresForAllTabs(): void {
+  for (const tabId of [...assertionFailureCountByTab.keys()]) clearAssertionFailuresForTab(tabId);
 }
 
 /** Liga/desliga o ⏸ do badge da aba (breakpoint esperando o usuário). */
@@ -32,12 +63,48 @@ export function resetHitCountForTab(tabId: number): void {
   void setBadgeForTab(tabId);
 }
 
-/** Registra no log da sessão (fila serial para não perder entradas concorrentes). */
+/** Acertos ainda não gravados: vão juntos na próxima gravação. */
+let queuedHits: HitLogEntry[] = [];
+let isHitWriteQueued = false;
+/** Momento das últimas gravações (no máximo HIT_LOG_WRITES_PER_SECOND). */
+const recentHitWriteTimes: number[] = [];
+/**
+ * Gravações do log por segundo antes de começar a juntar acertos. Cada gravação regrava o log
+ * inteiro (até 300 entradas, 50 com bodies) e custava cerca de 1 ms do service worker por acerto,
+ * o que atrasava a próxima requisição pausada do CDP numa rajada. Uso normal (poucos acertos)
+ * continua gravando na hora; numa rajada, os acertos vão juntos, cerca de 10 gravações por segundo.
+ */
+const HIT_LOG_WRITES_PER_SECOND = 10;
+
+/** Quanto esperar para gravar sem passar do limite de gravações por segundo (0 = já). */
+function getHitWriteWaitMs(now: number): number {
+  if (recentHitWriteTimes.length < HIT_LOG_WRITES_PER_SECOND) return 0;
+  return Math.max(0, recentHitWriteTimes[0] + 1000 - now);
+}
+
+/**
+ * Registra no log da sessão (fila serial para não perder entradas concorrentes). Os acertos que
+ * chegam enquanto uma gravação espera vão juntos, numa só leitura e gravação (mesmo conteúdo e
+ * ordem de antes).
+ */
 export function saveRuleHit(entry: HitLogEntry): void {
   hitCountByTab.set(entry.tabId, (hitCountByTab.get(entry.tabId) ?? 0) + 1);
   void setBadgeForTab(entry.tabId);
   addRuleUsageHit(entry.ruleId, entry.at);
+  queuedHits.push(entry);
+  if (isHitWriteQueued) return;
+  isHitWriteQueued = true;
   pendingWrite = pendingWrite
-    .then(async () => saveHitLog(dropOldHitBodies([...(await getHitLog()), entry])))
+    .then(async () => {
+      const waitMs = getHitWriteWaitMs(Date.now());
+      if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
+      recentHitWriteTimes.push(Date.now());
+      if (recentHitWriteTimes.length > HIT_LOG_WRITES_PER_SECOND) recentHitWriteTimes.shift();
+      // Os que chegarem a partir daqui entram na gravação seguinte.
+      const batch = queuedHits;
+      queuedHits = [];
+      isHitWriteQueued = false;
+      await saveHitLog(dropOldHitBodies([...(await getHitLog()), ...batch]));
+    })
     .catch(() => undefined);
 }

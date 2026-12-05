@@ -11,7 +11,9 @@
     "storage",
     "debugger",
     "declarativeNetRequestWithHostAccess",
-    "scripting",
+    "scripting"
+  ],
+  "optional_permissions": [
     "offscreen",
     "userScripts"
   ],

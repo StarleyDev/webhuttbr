@@ -43,6 +43,7 @@ function getBodyActionTexts(body: BodyAction): string[] {
     case 'file': return [body.name];
     case 'jsonPatch': return body.operations.flatMap((op) => [op.path, op.value ?? '']);
     case 'script': return [body.code];
+    case 'graphqlSchema': return (body.overrides ?? []).flatMap((override) => [override.path, override.value]);
     default: return [];
   }
 }

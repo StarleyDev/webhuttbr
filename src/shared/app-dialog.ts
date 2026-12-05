@@ -62,6 +62,14 @@ export function getPromptValueError(value: string, validate?: (value: string) =>
 
 const enqueueDialog = createDialogQueue();
 
+/**
+ * Outra janela própria (galeria de cenários, boas-vindas) na mesma fila: só abre quando a anterior
+ * fechar, e as seguintes esperam `task` resolver (ela deve resolver quando a janela fechar).
+ */
+export function runInDialogQueue<T>(task: () => Promise<T>): Promise<T> {
+  return enqueueDialog(task);
+}
+
 interface DialogParts {
   title: string;
   body: Node[];
