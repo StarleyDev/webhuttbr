@@ -44,7 +44,13 @@ export type BodyAction =
   | { type: 'none' }
   | { type: 'replace'; content: string }
   | { type: 'jsonPatch'; operations: JsonPatchOperation[] }
-  | { type: 'regex'; pattern: string; flags: string; replacement: string };
+  | { type: 'regex'; pattern: string; flags: string; replacement: string }
+  /**
+   * Arquivo do disco servido como body (troca o .js/.json de produção por um local). Guardado em
+   * base64 na regra; o Content-Type da resposta vira `mimeType` (a menos que a regra defina outro).
+   * Só no body da resposta (e nos passos da sequência), não no da requisição.
+   */
+  | { type: 'file'; name: string; mimeType: string; dataBase64: string };
 
 /** Operação sobre uma lista nome/valor (headers ou query da requisição). */
 export interface NameValueOperation {
@@ -64,6 +70,26 @@ export interface RequestChanges {
   headers: NameValueOperation[];
   queryParams: NameValueOperation[];
   body: BodyAction;
+  /**
+   * Cookies enviados (set/remove no header Cookie). No CDP muda o header; no motor página o
+   * navegador proíbe o header, então grava/apaga com `document.cookie` (só do mesmo host, sem HttpOnly).
+   */
+  cookies?: NameValueOperation[];
+  /** Troca o User-Agent (vazio/ausente = o do navegador). Só no motor CDP. */
+  userAgent?: string;
+}
+
+export type CookieSameSite = 'Strict' | 'Lax' | 'None';
+
+/** Cookie gravado pela resposta (header Set-Cookie no CDP; `document.cookie` no motor página). */
+export interface ResponseCookie {
+  name: string;
+  value: string;
+  /** Ausente = `/`. */
+  path?: string;
+  /** Segundos de vida (0 apaga). Ausente = cookie de sessão. */
+  maxAge?: number;
+  sameSite?: CookieSameSite;
 }
 
 /** Requisição importada de um comando cURL (guardada na regra para reexecutar). */
@@ -169,6 +195,8 @@ export interface Rule {
      * (`500`, `502-504`, `5xx`, separados por vírgula). Ausente = qualquer status.
      */
     whenStatus?: string;
+    /** Cookies gravados pela resposta. Ausente = nenhum. */
+    setCookies?: ResponseCookie[];
   };
   delayMs: number;
   /** Respostas diferentes a cada chamada (2ª, 3ª…). Ausente = sempre a mesma. */

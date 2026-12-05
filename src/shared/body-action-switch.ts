@@ -23,6 +23,8 @@ export function createDefaultBodyAction(type: BodyAction['type']): BodyAction {
       return { type: 'jsonPatch', operations: [{ op: 'set', path: '', value: '' }] };
     case 'regex':
       return { type: 'regex', pattern: '', flags: 'g', replacement: '' };
+    case 'file':
+      return { type: 'file', name: '', mimeType: '', dataBase64: '' };
   }
 }
 

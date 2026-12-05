@@ -2,9 +2,12 @@
  * Seletor de ação de body (manter / substituir / alterar campos JSON / regex) e o campo de cada
  * uma. Serve ao body da resposta e ao body da requisição.
  */
+import { encodeBytesToBase64 } from '../shared/base64';
 import { switchBodyActionType } from '../shared/body-action-switch';
 import { createElement } from '../shared/dom';
-import { t } from '../shared/i18n';
+import { FILE_BODY_MAX_BYTES, type FileBodyAction, formatByteSize, getBase64ByteLength, getFileBodyContentType } from '../shared/file-body';
+import { getCurrentLanguage, t } from '../shared/i18n';
+import { createIcon } from '../shared/icons';
 import { isJsonTextIgnoringTemplates, TEMPLATE_VARIABLES } from '../shared/template';
 import type { BodyAction } from '../shared/types';
 import { renderJsonPathPicker } from './json-path-picker';
@@ -31,6 +34,8 @@ export interface BodyActionEditorOptions extends ListEditorCallbacks {
   sampleLabel?: string;
   /** A regra tem "Usar variáveis" ligado? Desligado = os atalhos de variável mostram uma dica. */
   areTemplatesEnabled?: boolean;
+  /** Mostra a opção "Arquivo" (arquivo local como body). Só no body da resposta; padrão: sim. */
+  isFileAllowed?: boolean;
 }
 
 function renderSegmentedBodyTypes(options: BodyActionEditorOptions): HTMLElement {
@@ -39,6 +44,9 @@ function renderSegmentedBodyTypes(options: BodyActionEditorOptions): HTMLElement
     { value: 'replace', label: t('editor.bodyReplace') },
     { value: 'jsonPatch', label: t('editor.bodyJsonPatch') },
     { value: 'regex', label: 'Regex' },
+    ...(options.isFileAllowed !== false || options.action.type === 'file'
+      ? [{ value: 'file' as const, label: t('editor.bodyFile') }]
+      : []),
   ];
   return createElement('div', { class: 'segmented' },
     ...types.map((type) =>
@@ -253,11 +261,79 @@ function renderJsonPatchWithPicker(action: Extract<BodyAction, { type: 'jsonPatc
   return createElement('div', { class: 'stack' }, editor, details);
 }
 
+/** Lê o arquivo escolhido e guarda na ação (base64). Arquivo acima do limite é recusado com aviso. */
+async function readFileIntoAction(file: File, action: FileBodyAction): Promise<string | undefined> {
+  if (file.size > FILE_BODY_MAX_BYTES) {
+    return t('editor.fileTooLarge', {
+      size: formatByteSize(file.size, getCurrentLanguage()),
+      max: formatByteSize(FILE_BODY_MAX_BYTES, getCurrentLanguage()),
+    });
+  }
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  action.name = file.name;
+  action.mimeType = file.type;
+  action.dataBase64 = encodeBytesToBase64(bytes);
+  return undefined;
+}
+
+/** Arquivo local: escolher no disco, ver nome/tamanho/tipo e trocar. */
+function renderFileEditor(action: FileBodyAction, options: BodyActionEditorOptions): HTMLElement {
+  const error = createElement('div', { class: 'small status-error', role: 'alert' });
+  error.hidden = true;
+  const input = createElement('input', {
+    type: 'file', class: 'file-body-input',
+    onchange: async () => {
+      const file = input.files?.[0];
+      input.value = '';
+      if (!file) return;
+      try {
+        const problem = await readFileIntoAction(file, action);
+        if (problem) {
+          error.textContent = problem;
+          error.hidden = false;
+          return;
+        }
+      } catch (readError) {
+        error.textContent = t('editor.fileReadError', { error: (readError as Error).message });
+        error.hidden = false;
+        return;
+      }
+      options.onStructureChanged();
+    },
+  });
+  input.hidden = true;
+  const hasFile = action.dataBase64 !== '' || action.name !== '';
+  const chooseButton = createElement('button', {
+    type: 'button', class: hasFile ? 'btn' : 'btn btn-primary',
+    onclick: () => input.click(),
+  }, createIcon('upload'), ` ${hasFile ? t('editor.fileChange') : t('editor.fileChoose')}`);
+
+  const info = hasFile
+    ? createElement('div', { class: 'file-body-info' },
+        createIcon('file-json', { tone: 'incoming' }),
+        createElement('div', { class: 'file-body-meta' },
+          createElement('span', { class: 'mono file-body-name' }, action.name || t('editor.fileUnnamed')),
+          createElement('span', { class: 'muted small' },
+            `${formatByteSize(getBase64ByteLength(action.dataBase64), getCurrentLanguage())} · ${getFileBodyContentType(action)}`),
+        ),
+      )
+    : createElement('div', { class: 'muted small' }, t('editor.fileEmpty'));
+
+  return createElement('div', { class: 'stack file-body-editor' },
+    createElement('div', { class: 'row wrap file-body-row' }, info, chooseButton, input),
+    error,
+    createElement('div', { class: 'help' }, t('editor.fileHelp', {
+      max: formatByteSize(FILE_BODY_MAX_BYTES, getCurrentLanguage()),
+    })),
+  );
+}
+
 export function renderBodyActionEditor(options: BodyActionEditorOptions): HTMLElement {
   const { action, onValueChanged } = options;
   let content: HTMLElement | null = null;
   if (action.type === 'replace') content = renderReplaceEditor(action, options);
   else if (action.type === 'jsonPatch') content = renderJsonPatchWithPicker(action, options);
   else if (action.type === 'regex') content = renderRegexEditor(action, onValueChanged, options);
+  else if (action.type === 'file') content = renderFileEditor(action, options);
   return createElement('div', { class: 'stack' }, createElement('div', {}, renderSegmentedBodyTypes(options)), content);
 }

@@ -34,6 +34,7 @@ function getBodyActionTexts(body: BodyAction): string[] {
   switch (body.type) {
     case 'replace': return [body.content];
     case 'regex': return [body.pattern, body.replacement];
+    case 'file': return [body.name];
     case 'jsonPatch': return body.operations.flatMap((op) => [op.path, op.value ?? '']);
     default: return [];
   }

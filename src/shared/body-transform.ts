@@ -1,3 +1,4 @@
+import { getFileBodyBytes, getFileBodyContentType } from './file-body';
 import type { BodyAction, HeaderEntry, JsonPatchOperation, Rule } from './types';
 
 /** `data.items[0].price`, `$.data.items.0.price` → ['data', 'items', '0', 'price'] */
@@ -85,6 +86,9 @@ export function applyBodyAction(body: string, action: BodyAction): string {
       return applyJsonPatch(body, action.operations);
     case 'regex':
       return body.replace(new RegExp(action.pattern, action.flags), action.replacement);
+    case 'file':
+      // Texto do arquivo. Os motores servem os bytes direto (getFileBodyBytes), o que vale para binário.
+      return new TextDecoder().decode(getFileBodyBytes(action));
   }
 }
 
@@ -114,12 +118,17 @@ export function mergeResponseHeaders(
   options: { bodyChanged: boolean; finalBody?: string; requestOrigin?: string },
 ): HeaderEntry[] {
   const overrideNames = new Set(rule.response.headers.map((h) => h.name.toLowerCase()));
+  const body = rule.response.body;
+  // Arquivo local: o Content-Type é o do arquivo, a menos que a regra defina outro.
+  const fileContentType = body.type === 'file' && !overrideNames.has('content-type') ? getFileBodyContentType(body) : undefined;
   const result = original.filter((h) => {
     const name = h.name.toLowerCase();
     if (overrideNames.has(name)) return false;
+    if (fileContentType && name === 'content-type') return false;
     return !(options.bodyChanged && HEADERS_INVALIDATED_BY_NEW_BODY.has(name));
   });
   result.push(...rule.response.headers.filter((h) => h.name.trim()));
+  if (fileContentType) result.push({ name: 'Content-Type', value: fileContentType });
 
   const hasContentType = result.some((h) => h.name.toLowerCase() === 'content-type');
   if (!hasContentType && rule.mode === 'mock' && options.finalBody !== undefined) {

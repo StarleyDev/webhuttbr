@@ -6,6 +6,7 @@
  */
 import { applyBodyAction, buildMockBody } from '../shared/body-transform';
 import { getUrlWithoutQuery } from '../shared/capture-to-rule';
+import { describeFileBody } from '../shared/file-body';
 import { CurlParseError, buildCurlCommand, parseCurlCommand } from '../shared/curl-parser';
 import { createElement, showToast } from '../shared/dom';
 import { maskCurlRequest } from '../shared/sensitive-data';
@@ -573,7 +574,9 @@ function renderRulePreview(draft: Rule, result: CurlExecutionResult, attachRunti
         t('request.previewStatusNotAccepted', { status: result.status, filter: rule.response.whenStatus ?? '' })));
       return createElement('div', { class: 'stack rule-preview' }, ...parts);
     }
-    const body = rule.mode === 'mock' ? buildMockBody(rule.response.body) : applyBodyAction(result.body, rule.response.body);
+    // Arquivo local binário não vira texto: a prévia mostra nome, tamanho e tipo.
+    const body = rule.response.body.type === 'file' ? describeFileBody(rule.response.body)
+      : rule.mode === 'mock' ? buildMockBody(rule.response.body) : applyBodyAction(result.body, rule.response.body);
     const status = rule.response.status ?? (rule.mode === 'mock' ? 200 : result.status);
     parts.push(createElement('div', { class: 'row wrap small rule-preview-summary' },
       createElement('span', {}, status === result.status

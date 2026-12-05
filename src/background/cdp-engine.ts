@@ -13,10 +13,12 @@ import {
   mergeResponseHeaders,
 } from '../shared/body-transform';
 import { convertHeaderObjectToEntries, isTextMimeType } from '../shared/capture-to-rule';
+import { buildSetCookieHeaders } from '../shared/cookies';
+import { describeFileBody } from '../shared/file-body';
 import { buildHitChange } from '../shared/hit-change';
 import { RuleHitCounter } from '../shared/hit-counter';
 import { convertRuleToCdpUrlPattern, findMatchingRule, isRuleApplicableToTab } from '../shared/match';
-import { applyRequestChanges, hasRequestChanges } from '../shared/request-transform';
+import { applyRequestChanges, hasRequestChanges, isRequestHeaderListChanged } from '../shared/request-transform';
 import { getCdpStatus, saveCdpStatus } from '../shared/storage';
 import { getRuleModes, isResponseStatusAccepted, resolveRuleForHit } from '../shared/response-sequence';
 import { renderRuleTemplates } from '../shared/template';
@@ -215,20 +217,25 @@ interface FulfillResult {
 }
 
 async function fulfillWithMock(tabId: number, params: FetchRequestPausedParams, rule: Rule): Promise<FulfillResult> {
-  const body = buildMockBody(rule.response.body);
+  const fileBody = rule.response.body.type === 'file' ? rule.response.body : undefined;
+  // Arquivo local: os bytes vão direto (vale para binário); o Log mostra o texto ou nome e tamanho.
+  const body = fileBody ? describeFileBody(fileBody) : buildMockBody(rule.response.body);
   const status = rule.response.status ?? 200;
-  const headers = mergeResponseHeaders([], rule, {
-    bodyChanged: true,
-    finalBody: body,
-    requestOrigin: getHeaderValue(params.request.headers, 'Origin'),
-  });
+  const headers = [
+    ...mergeResponseHeaders([], rule, {
+      bodyChanged: true,
+      finalBody: body,
+      requestOrigin: getHeaderValue(params.request.headers, 'Origin'),
+    }),
+    ...buildSetCookieHeaders(rule),
+  ];
   await waitForDelay(rule.delayMs);
   await sendCdpCommand(tabId, 'Fetch.fulfillRequest', {
     requestId: params.requestId,
     responseCode: status,
     responsePhrase: getStatusText(status) || undefined,
     responseHeaders: headers,
-    body: NULL_BODY_STATUSES.has(status) ? undefined : encodeTextToBase64(body),
+    body: NULL_BODY_STATUSES.has(status) ? undefined : (fileBody ? fileBody.dataBase64 : encodeTextToBase64(body)),
   });
   return { status, change: buildHitChange({ finalBody: body }) };
 }
@@ -250,8 +257,26 @@ async function fulfillWithModifiedResponse(
 
   // Ação de texto em resposta binária (imagem, PDF, fonte) corromperia o conteúdo: só aplica em texto.
   const contentType = params.responseHeaders?.find((h) => h.name.toLowerCase() === 'content-type')?.value ?? '';
+  const setCookieHeaders = buildSetCookieHeaders(rule);
+  const changesMeta = rule.response.status !== undefined || rule.response.headers.length > 0 || setCookieHeaders.length > 0;
+  const status = rule.response.status ?? originalStatus;
+  const responsePhrase = rule.response.status !== undefined ? getStatusText(status) || undefined : params.responseStatusText || undefined;
+
+  // Arquivo local: troca o body inteiro, texto ou binário, sem ler o original.
+  if (rule.response.body.type === 'file') {
+    const fileBody = rule.response.body;
+    await waitForDelay(rule.delayMs);
+    await sendCdpCommand(tabId, 'Fetch.fulfillRequest', {
+      requestId: params.requestId,
+      responseCode: status,
+      responsePhrase,
+      responseHeaders: [...mergeResponseHeaders(params.responseHeaders ?? [], rule, { bodyChanged: true }), ...setCookieHeaders],
+      body: NULL_BODY_STATUSES.has(status) ? undefined : fileBody.dataBase64,
+    });
+    return { status, change: buildHitChange({ originalStatus, finalBody: describeFileBody(fileBody) }) };
+  }
+
   const changesBody = isTextBodyAction(rule.response.body) && (contentType === '' || isTextMimeType(contentType));
-  const changesMeta = rule.response.status !== undefined || rule.response.headers.length > 0;
   if (!changesBody && !changesMeta && rule.delayMs === 0) return undefined;
 
   const { body: rawBody, base64Encoded } = await sendCdpCommand<{ body: string; base64Encoded: boolean }>(
@@ -272,13 +297,12 @@ async function fulfillWithModifiedResponse(
     }
   }
 
-  const status = rule.response.status ?? originalStatus;
-  const headers = mergeResponseHeaders(params.responseHeaders ?? [], rule, { bodyChanged: true });
+  const headers = [...mergeResponseHeaders(params.responseHeaders ?? [], rule, { bodyChanged: true }), ...setCookieHeaders];
   await waitForDelay(rule.delayMs);
   await sendCdpCommand(tabId, 'Fetch.fulfillRequest', {
     requestId: params.requestId,
     responseCode: status,
-    responsePhrase: rule.response.status !== undefined ? getStatusText(status) || undefined : params.responseStatusText || undefined,
+    responsePhrase,
     responseHeaders: headers,
     body: NULL_BODY_STATUSES.has(status) ? undefined : bodyBase64,
   });
@@ -367,7 +391,7 @@ async function processPausedRequestStage(tabId: number, params: FetchRequestPaus
 
   const request = { url: params.request.url, headers: convertHeaderObjectToEntries(params.request.headers), bodyText: params.request.postData };
   const changed = hasRequestChanges(rule.request) ? applyRequestChanges(rule, rule.request, request) : undefined;
-  const isHeaderListChanged = !!changed && (rule.request!.headers.some((op) => op.name.trim()) || changed.bodyText !== undefined);
+  const isHeaderListChanged = !!changed && isRequestHeaderListChanged(rule.request!);
   pendingResponseRules.set(getPendingKey(tabId, params.requestId), {
     rule,
     isRequestChanged: !!changed,

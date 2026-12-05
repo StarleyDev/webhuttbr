@@ -5,6 +5,7 @@ import { NETWORK_FAILURE_REASONS } from '../shared/rule-validation';
 import { TEMPLATE_VARIABLES } from '../shared/template';
 import type { NetworkFailureReason, Rule, RuleEngine, RuleGroup, RuleMode } from '../shared/types';
 import { renderBodyActionEditor } from './body-action-editor';
+import { renderResponseCookiesEditor } from './cookie-ua-editors';
 import { limitKvScrollAreas, restoreKvScrollPositions, saveKvScrollPositions } from './kv-scroll';
 import { renderHeadersEditor } from './list-editors';
 import { getTestResponseBody, openRulePreview, renderRequestCard } from './request-card';
@@ -162,6 +163,7 @@ function renderResponseEditor(draft: Rule, commitDraftChange: () => void, onValu
         areTemplatesEnabled: !!draft.templatesEnabled,
       }),
     ),
+    renderResponseCookiesEditor(draft, { onStructureChanged: commitDraftChange, onValueChanged }),
     renderTemplatesToggle(draft, commitDraftChange),
   );
 }
