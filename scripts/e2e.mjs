@@ -1298,6 +1298,8 @@ try {
     const scriptOption = await scriptPanel.evaluate(() => [...document.querySelectorAll('.segmented button.active')].some((b) => b.textContent === 'Código JS'));
     await scriptPanel.click('.pm-send');
     await delay(800);
+    // Centraliza antes: perto do fim da tela o botão fica embaixo da barra fixa de Salvar.
+    await scriptPanel.$eval('.script-test-button', (el) => el.scrollIntoView({ block: 'center' }));
     await scriptPanel.click('.script-test-button');
     await delay(800);
     const scriptTest = await scriptPanel.evaluate(() => ({
@@ -1323,6 +1325,8 @@ try {
       textarea.value = 'return response.json.naoExiste.campo';
       textarea.dispatchEvent(new Event('input'));
     });
+    // Centraliza antes: perto do fim da tela o botão fica embaixo da barra fixa de Salvar.
+    await scriptPanel.$eval('.script-test-button', (el) => el.scrollIntoView({ block: 'center' }));
     await scriptPanel.click('.script-test-button');
     await delay(800);
     const scriptTestError = await scriptPanel.$eval('.script-test-status', (el) => ({ text: el.textContent, isError: el.classList.contains('status-error') }));
@@ -1333,6 +1337,8 @@ try {
       textarea.dispatchEvent(new Event('input'));
       document.querySelector('details.script-help').open = true;
     });
+    // Centraliza antes: perto do fim da tela o botão fica embaixo da barra fixa de Salvar.
+    await scriptPanel.$eval('.script-test-button', (el) => el.scrollIntoView({ block: 'center' }));
     await scriptPanel.click('.script-test-button');
     await delay(800);
     const scriptEditorSection = await scriptPanel.evaluateHandle(() => document.querySelector('.script-editor').closest('.editor-subsection'));
@@ -1450,6 +1456,109 @@ try {
     await setInjections([]);
     await injPage.close();
     await injPanel.close();
+  }
+
+  // Importar de outros apps (Requestly, ModHeader) e Coleções de API: enviar, criar regra, salvar na coleção.
+  {
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.remove(['webhutt.groups', 'webhutt.apiCollections']));
+    const requestlyPath = path.join(userDataDir, 'requestly-rules.json');
+    await writeFile(requestlyPath, JSON.stringify([
+      { id: 'Group_1', name: 'Checkout', objectType: 'group', status: 'Active' },
+      { id: 'Redirect_1', name: 'Para v2', objectType: 'rule', ruleType: 'Redirect', status: 'Active', groupId: 'Group_1',
+        pairs: [{ destinationType: 'url', destination: `${origin}/api/v2/inspect`, source: { key: 'Url', operator: 'Contains', value: '/api/inspect' } }] },
+      { id: 'Cancel_1', name: 'Bloquear', objectType: 'rule', ruleType: 'Cancel', status: 'Active', groupId: '',
+        pairs: [{ source: { key: 'host', operator: 'Contains', value: 'analytics' } }] },
+      { id: 'Script_1', name: 'Script', objectType: 'rule', ruleType: 'Script', status: 'Active', pairs: [] },
+    ]));
+    const modHeaderPath = path.join(userDataDir, 'modheader.json');
+    await writeFile(modHeaderPath, JSON.stringify([{
+      title: 'Perfil QA', shortTitle: '1', version: 2,
+      headers: [{ enabled: true, name: 'X-Custom', value: 'modheader' }], respHeaders: [],
+      urlFilters: [{ enabled: true, urlRegex: '.*/api/inspect.*' }],
+    }]));
+    const importPanel = await browser.newPage();
+    await importPanel.setViewport({ width: 1400, height: 900 });
+    const importErrors = [];
+    importPanel.on('pageerror', (e) => importErrors.push(e.message));
+    importPanel.on('dialog', (dialog) => void dialog.accept(dialog.type() === 'prompt' ? 'Minha API' : undefined));
+    await importPanel.goto(`chrome-extension://${extensionId}/panel.html`);
+    await delay(300);
+    await (await importPanel.$('#import-file')).uploadFile(requestlyPath);
+    await importPanel.waitForSelector('dialog.import-report-dialog', { timeout: 3000 }).catch(() => null);
+    const reportText = await importPanel.$eval('dialog.import-report-dialog', (d) => d.textContent).catch(() => '');
+    await importPanel.screenshot({ path: path.join(screenshotDir, 'importar-requestly.png') });
+    await importPanel.click('[data-action="close-import-report"]').catch(() => {});
+    await (await importPanel.$('#import-file')).uploadFile(modHeaderPath);
+    await delay(600);
+    const imported = await worker.evaluate(async () => chrome.storage.local.get(['webhutt.rules', 'webhutt.groups']));
+    const importedGroups = imported['webhutt.groups'] ?? [];
+    const importedRules = imported['webhutt.rules'] ?? [];
+    const checkoutGroup = importedGroups.find((g) => g.name === 'Checkout');
+    const redirectRule = importedRules.find((r) => r.name === 'Para v2');
+    check('importar Requestly: grupos desligados, Redirect e Cancel convertidos, Script no relatório',
+      checkoutGroup?.enabled === false && redirectRule?.groupId === checkoutGroup.id
+        && redirectRule.request?.redirectUrl === `${origin}/api/v2/inspect`
+        && importedRules.some((r) => r.name === 'Bloquear' && r.mode === 'fail' && r.failureReason === 'blocked')
+        && reportText.includes('Script'),
+      JSON.stringify({ groups: importedGroups.map((g) => [g.name, g.enabled]), rules: importedRules.map((r) => r.name), reportText }));
+    const profileGroup = importedGroups.find((g) => g.name === 'Perfil QA');
+    const profileRule = importedRules.find((r) => r.groupId === profileGroup?.id);
+    check('importar ModHeader: perfil vira grupo desligado com os headers da requisição',
+      profileGroup?.enabled === false && profileRule?.request?.headers?.[0]?.name === 'X-Custom' && profileRule.match.matchType === 'regex',
+      JSON.stringify(profileRule ?? null));
+
+    // Liga o grupo do perfil e confere no motor página que o header importado chega ao servidor.
+    await worker.evaluate((id) => chrome.storage.local.get('webhutt.groups').then((data) => chrome.storage.local.set({
+      'webhutt.groups': data['webhutt.groups'].map((g) => (g.id === id ? { ...g, enabled: true } : g)),
+    })), profileGroup?.id);
+    await delay(400);
+    const headerApplied = await fetchJson(pageB, '/api/inspect');
+    check('ModHeader importado: header aplicado pelo motor página depois de ligar o grupo', headerApplied.custom === 'modheader', JSON.stringify(headerApplied));
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.groups'));
+
+    // Coleções: cria coleção, requisição, Enviar e confere a resposta.
+    await importPanel.click('.view-tabs .btn[data-view="collections"]');
+    await importPanel.click('#new-collection');
+    await importPanel.waitForSelector('.collection-card [data-action="add-request"]', { timeout: 3000 });
+    await importPanel.click('.collection-card [data-action="add-request"]');
+    await importPanel.waitForSelector('#collection-editor .pm-url', { timeout: 3000 });
+    await importPanel.type('#collection-editor .pm-url', `${origin}/api/data`);
+    await importPanel.click('[data-shortcut="send-saved-request"]');
+    await importPanel.waitForSelector('.collection-response', { timeout: 5000 }).catch(() => null);
+    const responseText = await importPanel.$eval('#collection-editor', (el) => el.textContent).catch(() => '');
+    await delay(700); // salvamento automático
+    const storedCollections = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.apiCollections'))['webhutt.apiCollections']);
+    check('coleções: cria coleção com requisição, Enviar mostra a resposta e salva sozinho',
+      responseText.includes('200') && responseText.includes('Ana')
+        && storedCollections?.[0]?.name === 'Minha API' && storedCollections[0].requests[0]?.request.url === `${origin}/api/data`,
+      JSON.stringify({ storedCollections, responseText: responseText.slice(0, 200) }));
+    await importPanel.screenshot({ path: path.join(screenshotDir, 'colecoes.png') });
+
+    // "Criar regra a partir desta requisição" abre o editor de regra com URL e body da resposta.
+    await importPanel.click('[data-action="create-rule-from-request"]');
+    await delay(300);
+    const ruleEditorState = await importPanel.evaluate(() => ({
+      rulesVisible: !document.getElementById('rules-view').classList.contains('hidden'),
+      url: document.querySelector('#editor-container .pm-url')?.value ?? '',
+      text: [...document.querySelectorAll('#editor-container textarea')].map((area) => area.value).join(' '),
+    }));
+    check('coleções: "Criar regra" abre o editor com a URL e o body da última resposta',
+      ruleEditorState.rulesVisible && ruleEditorState.url === `${origin}/api/data` && ruleEditorState.text.includes('Ana'),
+      JSON.stringify(ruleEditorState));
+
+    // "Salvar na coleção…" pelo card da regra.
+    await importPanel.click('#editor-container [data-action="save-to-collection"]');
+    await importPanel.waitForSelector('dialog.save-to-collection-dialog', { timeout: 3000 });
+    await importPanel.click('[data-action="confirm-save-to-collection"]');
+    await delay(400);
+    const afterSave = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.apiCollections'))['webhutt.apiCollections']);
+    check('regra: "Salvar na coleção…" guarda a requisição na coleção escolhida', afterSave?.[0]?.requests.length === 2, JSON.stringify(afterSave?.[0]?.requests.map((r) => r.name)));
+    check('importar/coleções: sem erros de JavaScript', importErrors.length === 0, importErrors.join(' | '));
+    await importPanel.close();
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.apiCollections'));
+    await worker.evaluate(() => chrome.storage.session.remove('webhutt.editorDraft'));
   }
 
   // ── Breakpoint (pausar e editar, motor CDP) e limite de banda (os dois motores) ──
@@ -1996,7 +2105,7 @@ try {
     saved: (await chrome.storage.local.get('webhutt.language'))['webhutt.language'],
   }));
   check('idioma: painel troca para inglês na hora e salva a escolha', panelInEnglish.lang === 'en' && panelInEnglish.saved === 'en'
-    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Log|Settings|Help' && panelInEnglish.search === 'Search (Ctrl+K)'
+    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Collections|Log|Settings|Help' && panelInEnglish.search === 'Search (Ctrl+K)'
     && panelInEnglish.credit?.includes('with ♥ from Starley - Mestre Jedi') && panelInEnglish.settingsTitle === 'Settings',
     JSON.stringify(panelInEnglish));
   const popupInEnglish = await popupForLanguage.evaluate(() => ({

@@ -14,7 +14,7 @@ import { t } from '../shared/i18n';
 import { createIcon } from '../shared/icons';
 import type { BreakpointDecision, BreakpointPause, RuntimeMessage } from '../shared/types';
 import { renderNameValueListEditor } from './list-editors';
-import { HTTP_METHODS } from './request-card';
+import { HTTP_METHODS } from './http-request-editor';
 
 type BreakpointEditDraft = ReturnType<typeof createBreakpointEditDraft>;
 

@@ -23,6 +23,7 @@ import { NETWORK_FAILURE_ERROR } from '../shared/types';
 import type { CapturedExchange, CapturedExchangeBodies, ListenState, Rule, RuleGroup, RuleMode, RuleScope } from '../shared/types';
 import { createMaskedDataNotice, getMaskedToastSuffix, isSensitiveDataMaskEnabled } from './privacy-mask';
 import type { OpenTabOption } from './rule-editor';
+import { openSaveToCollectionDialog } from './save-to-collection-dialog';
 
 export interface ListenViewOptions {
   getOpenTabs: () => OpenTabOption[];
@@ -482,6 +483,10 @@ async function renderExchangeDetail(): Promise<void> {
           showToast(t('request.curlCopied') + (isMaskEnabled ? getMaskedToastSuffix() : ''));
         },
       }, createIcon('copy'), ` ${t('listen.copyCurl')}`),
+      createElement('button', {
+        class: 'listen-action-button', title: t('collections.saveToCollectionTitle'), 'data-action': 'save-to-collection',
+        onclick: () => void openSaveToCollectionDialog(convertExchangeToCurlRequest(exchange, bodies)),
+      }, createIcon('folder-plus', { tone: 'ref' }), ` ${t('collections.saveToCollection')}`),
       bodies?.responseBody !== undefined && createElement('button', {
         class: 'listen-action-button',
         onclick: async () => {

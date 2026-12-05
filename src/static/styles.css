@@ -1484,6 +1484,24 @@ a.popup-icon-btn { display: inline-flex; align-items: center; justify-content: c
 .editor label.field.breakpoint-timeout-field { flex-direction: row; align-items: center; gap: 8px; }
 .help.breakpoint-rule-note { color: var(--warn); }
 
+
+/* ───── Coleções de API e importadores ───── */
+#collection-list { flex: 1; overflow: auto; padding: 12px 10px 12px 12px; display: flex; flex-direction: column; gap: 8px; }
+.collection-request-row .rule-body { gap: 2px; }
+.collection-editor .editor-title-bar { gap: 10px; }
+.collection-move-field { flex-direction: row; align-items: center; margin: 0; }
+.collection-move-field select { width: auto; max-width: 220px; }
+.collection-response .btn-primary { white-space: nowrap; }
+dialog.save-to-collection-dialog, dialog.import-report-dialog {
+  width: min(560px, calc(100vw - 32px)); border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--bg-elevated); color: var(--text); padding: 16px;
+}
+dialog.save-to-collection-dialog::backdrop, dialog.import-report-dialog::backdrop { background: rgb(0 0 0 / 50%); }
+.save-to-collection-url { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.import-report-list {
+  margin: 0; padding: 8px 8px 8px 26px; max-height: 320px; overflow: auto; display: flex; flex-direction: column; gap: 4px;
+  font-size: 12px; line-height: 1.45; background: var(--bg-input); border: 1px solid var(--border); border-radius: 8px;
+}
 /* ───── escopo por domínio ───── */
 .badge-domain { text-transform: none; letter-spacing: 0; background: rgb(20 184 166 / .15); color: #5eead4; border-color: rgb(20 184 166 / .3); max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :root[data-palette='light'] .badge-domain { background: #ccfbf1; color: #115e59; }
