@@ -19,6 +19,8 @@ const VIEW_ID = 'time-travel-view';
 let form: TimeTravelForm | undefined;
 let selectedTabId: number | undefined;
 let isWatching = false;
+/** Avisa o painel (barra de status) quantas abas estão com a viagem ligada. */
+let onActiveTabCountChanged: ((count: number) => void) | undefined;
 
 function getContainer(): HTMLElement | null {
   return document.getElementById(VIEW_ID);
@@ -171,6 +173,7 @@ export async function renderTimeTravelView(): Promise<void> {
     }, t('timeTravel.presetSave')));
 
   const activeEntries = Object.entries(byTab as TimeTravelByTab);
+  onActiveTabCountChanged?.(activeEntries.length);
   // Redesenho com o foco num campo do formulário (que é reaproveitado): devolve o foco depois.
   const focused = document.activeElement instanceof HTMLElement && container.contains(document.activeElement) ? document.activeElement : undefined;
   container.replaceChildren(createElement('div', { class: 'time-travel-view stack' },
@@ -200,7 +203,8 @@ export async function renderTimeTravelView(): Promise<void> {
 }
 
 /** Monta a aba e segue as mudanças (viagens, presets, abas abertas/fechadas). */
-export function initTimeTravelView(): void {
+export function initTimeTravelView(options: { onActiveTabCountChanged?: (count: number) => void } = {}): void {
+  onActiveTabCountChanged = options.onActiveTabCountChanged;
   void renderTimeTravelView();
   if (isWatching) return;
   isWatching = true;
