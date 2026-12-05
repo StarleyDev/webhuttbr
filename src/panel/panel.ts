@@ -61,6 +61,8 @@ import { openGroupVariablesDialog } from './group-variables-dialog';
 import { showConfirmDialog, showPromptDialog } from '../shared/app-dialog';
 import { initListenView, redrawListenView, refreshListenControls } from './listen-view';
 import { initSessionsView, redrawSessionsView, setSessionsViewVisible } from './sessions-view';
+import { initTrafficSearchView, redrawTrafficSearchView } from './traffic-search-view';
+import { initListenBugReportButton } from './bug-report-button';
 import {
   createMaskedDataNotice, getMaskedToastSuffix, initPrivacyMask, isSensitiveDataMaskEnabled, toggleSensitiveDataMask, watchSensitiveDataMaskChanges,
 } from './privacy-mask';
@@ -1560,6 +1562,7 @@ function redrawPanelInCurrentLanguage(): void {
   void refreshLogTabCount();
   if (!getElementById('log-view').classList.contains('hidden')) void renderLog();
   redrawListenView();
+  redrawTrafficSearchView();
   redrawSessionsView();
   redrawCollectionsView();
   void renderSettingsView();
@@ -1726,6 +1729,8 @@ async function initPanel(): Promise<void> {
     onExchangeCountChanged: setListenTabCount,
     onAssertionFailureCountChanged: setListenTabAssertionFailures,
   });
+  initTrafficSearchView({ showListenView: () => switchView('listen') });
+  initListenBugReportButton();
   // Sem await: a lista de pausas chega depois, sem atrasar a abertura do editor.
   void initBreakpointView({ showPausesView: () => switchView('pauses') });
   // Sem await: o layout da aba é montado na hora; só o estado da gravação chega depois.

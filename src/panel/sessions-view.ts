@@ -19,6 +19,7 @@ import type { RuntimeMessage } from '../shared/types';
 import { getLoadedSessionPlayer, type SessionPlayerGlobal } from '../session-player/session-player-api';
 import type { SessionViewer, SessionViewerLabels } from '../session-player/session-viewer';
 import { isSensitiveDataMaskEnabled } from './privacy-mask';
+import { createSessionBugReportButton } from './bug-report-button';
 
 let metas: SessionMeta[] = [];
 let selectedSessionId: string | undefined;
@@ -226,6 +227,7 @@ function createDetailHeader(meta: SessionMeta, data?: SessionData): HTMLElement 
       ? createElement('button', { type: 'button', class: 'btn btn-danger', id: 'session-stop', onclick: () => void stopRecordingFromPanel() },
         createIcon('square', { size: 13 }), ` ${t('sessions.stop')}`)
       : createElement('div', { class: 'session-export-actions' },
+        createSessionBugReportButton(meta),
         createElement('button', {
           type: 'button', class: 'btn', id: 'session-export-json', disabled: !data,
           onclick: () => data && exportSessionJson(data),

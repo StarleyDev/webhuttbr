@@ -78,6 +78,13 @@ export const HELP_SECTIONS: HelpSection[] = [
     itemKeys: ['help.sessionsStart', 'help.sessionsPlayer', 'help.sessionsExport', 'help.sessionsPrivacy', 'help.sessionsLimits'],
   },
   {
+    id: 'bug-report', icon: 'bug', tone: 'guard', titleKey: 'help.bugReportTitle', paragraphKeys: ['help.bugReportText'],
+    itemKeys: ['help.bugReportContents', 'help.bugReportOutputs', 'help.bugReportPrivacy'],
+  },
+  {
+    id: 'traffic-search', icon: 'text-search', tone: 'incoming', titleKey: 'help.trafficSearchTitle', paragraphKeys: ['help.trafficSearchText'],
+  },
+  {
     id: 'request', icon: 'clipboard-paste', tone: 'incoming', titleKey: 'help.requestTitle', paragraphKeys: ['help.requestText'],
     itemKeys: ['help.requestCurl', 'help.requestSend', 'help.requestTest'],
   },

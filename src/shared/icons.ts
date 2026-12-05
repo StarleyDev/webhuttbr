@@ -17,6 +17,8 @@ import {
   CodeXml, History, Keyboard, Undo2, type IconNode,
   // Cenários prontos (scenario-templates.ts)
   Ban, CloudOff, Dices, Gauge, Hourglass, Inbox, KeyRound, LayoutTemplate, Repeat, ServerCrash, SignalMedium,
+  // Relatório de bug e busca no conteúdo da Escuta
+  Bug, TextSearch,
 } from 'lucide';
 
 const ICONS = {
@@ -79,6 +81,8 @@ const ICONS = {
   repeat: Repeat,
   'server-crash': ServerCrash,
   'signal-medium': SignalMedium,
+  bug: Bug,
+  'text-search': TextSearch,
 } satisfies Record<string, IconNode>;
 
 export type IconName = keyof typeof ICONS;

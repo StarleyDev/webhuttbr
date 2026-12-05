@@ -21,6 +21,10 @@ const entryPoints = {
   // Código JS das regras: documento offscreen (embute a sandbox) e a página sandbox.
   offscreen: 'src/offscreen/offscreen.ts',
   sandbox: 'src/sandbox/sandbox.ts',
+  // Relatório de bug (janela própria, aberta pelo popup e pelo painel) e o worker da busca no
+  // conteúdo da Escuta (lê o IndexedDB fora da tela do painel).
+  'bug-report': 'src/bug-report/bug-report.ts',
+  'traffic-search-worker': 'src/traffic-search/traffic-search-worker.ts',
 };
 
 /** @type {esbuild.BuildOptions} */
