@@ -19,6 +19,8 @@ import {
 import { renderRequestChangesCard } from './request-changes-editor';
 import { renderSequenceCard } from './sequence-editor';
 import { renderStreamEditor } from './stream-editor';
+import { renderCrudCard } from './crud-editor';
+import { renderRateLimitCard } from './rate-limit-editor';
 
 export interface OpenTabOption {
   id: number;
@@ -371,7 +373,7 @@ function getConfiguredSteps(draft: Rule): Set<EditorStep> {
   if (draft.mode !== 'modify' || response.status !== undefined || draft.delayMs > 0 || response.body.type !== 'none'
     || response.headers.some((h) => h.name.trim()) || response.whenStatus || response.throttleKbps) configured.add('response');
   if ((draft.sequence?.steps.length ?? 0) > 0 && draft.mode !== 'stream') configured.add('sequence');
-  if (draft.breakpoint || response.setCookies?.length || request?.cookies?.some((op) => op.name.trim()) || request?.userAgent?.trim()) {
+  if (draft.breakpoint || draft.rateLimit || response.setCookies?.length || request?.cookies?.some((op) => op.name.trim()) || request?.userAgent?.trim()) {
     configured.add('advanced');
   }
   return configured;
@@ -565,9 +567,14 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
         ? renderRequestChangesCard(draft, { commitDraftChange, onValueChanged: onDraftChanged })
         : createElement('div', { class: 'card help' }, t('editor.requestChangesModifyOnly')),
     ],
-    response: [modeCard, ...responseParts],
+    response: [
+      modeCard,
+      draft.mode === 'mock' ? renderCrudCard(draft, { commitDraftChange, onValueChanged: onDraftChanged }) : null,
+      ...responseParts,
+    ],
     sequence: [sequenceCard ?? createElement('div', { class: 'card help' }, t('editor.sequenceStreamNote'))],
     advanced: [
+      draft.mode === 'stream' ? null : renderRateLimitCard(draft, { commitDraftChange, onValueChanged: onDraftChanged }),
       renderBreakpointCard(draft, { commitDraftChange, onValueChanged: onDraftChanged }),
       renderCookiesAndUserAgentCard(draft, { commitDraftChange, onValueChanged: onDraftChanged }),
     ],

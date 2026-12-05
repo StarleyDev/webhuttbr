@@ -4,6 +4,7 @@
  * um body com {{algo}} de outro sistema (Handlebars, Vue) não é estragado.
  */
 import { parseJsonPath } from './body-transform';
+import { type BrazilianNamedValues, resolveBrazilianVariable } from './br-data';
 import type { BodyAction, HeaderEntry, NameValueOperation, Rule } from './types';
 
 /** O que a regra sabe da requisição na hora de montar a resposta. */
@@ -19,6 +20,11 @@ export interface TemplateContext {
   variables?: HeaderEntry[];
   /** Variáveis do ambiente ativo (`{{env.nome}}`). Ausente = as da própria regra (`environmentVariables`). */
   environmentVariables?: HeaderEntry[];
+  /**
+   * Dados brasileiros com rótulo já sorteados nesta resposta (`{{cpf#cliente}}` repete o mesmo CPF).
+   * `renderRuleTemplates` cria um por resposta; ausente = cada `renderTemplate` sorteia de novo.
+   */
+  brazilianNamedValues?: BrazilianNamedValues;
 }
 
 /** Variáveis aceitas, para a ajuda do editor (o texto de cada uma fica no i18n). */
@@ -147,6 +153,10 @@ function resolveTemplateExpression(expression: string, context: TemplateContext)
     }
   }
 
+  // Dados brasileiros ({{cpf}}, {{cnpj.formatado}}, {{nome#cliente}}…): ver br-data.ts.
+  const brazilianValue = resolveBrazilianVariable(expression, context.brazilianNamedValues);
+  if (brazilianValue !== undefined) return brazilianValue;
+
   const dotIndex = name.indexOf('.');
   if (dotIndex < 0) return name === 'body' ? (context.bodyText ?? '') : undefined;
   const source = name.slice(0, dotIndex);
@@ -186,8 +196,9 @@ function resolveTemplateExpression(expression: string, context: TemplateContext)
 
 export function renderTemplate(text: string, context: TemplateContext): string {
   if (!text.includes('{{')) return text;
+  const fullContext = context.brazilianNamedValues ? context : { ...context, brazilianNamedValues: new Map() };
   return text.replace(TEMPLATE_PATTERN, (whole, expression: string) =>
-    resolveTemplateExpression(expression, context) ?? whole);
+    resolveTemplateExpression(expression, fullContext) ?? whole);
 }
 
 function renderBodyAction(action: BodyAction, context: TemplateContext): BodyAction {
@@ -226,6 +237,8 @@ export function renderRuleTemplates<T extends Pick<Rule, 'response' | 'request' 
     ...templateContext,
     variables: templateContext.variables ?? rule.groupVariables,
     environmentVariables: templateContext.environmentVariables ?? rule.environmentVariables,
+    // Um por resposta: {{cpf#cliente}} no header e no body é o mesmo CPF.
+    brazilianNamedValues: templateContext.brazilianNamedValues ?? new Map(),
   };
   return {
     ...rule,

@@ -43,6 +43,7 @@ const NAVIGATION_TARGETS: Array<{ view: string; labelKey: TranslationKey; icon: 
   { view: 'listen', labelKey: 'tab.listen', icon: 'radio', keywords: ['listen', 'network', 'rede', 'captura'] },
   { view: 'collections', labelKey: 'tab.collections', icon: 'folder', keywords: ['collections', 'postman'] },
   { view: 'sessions', labelKey: 'tab.sessions', icon: 'video', keywords: ['sessions', 'gravação', 'rrweb'] },
+  { view: 'personas', labelKey: 'tab.personas', icon: 'users', keywords: ['personas', 'login', 'usuários', 'cookies'] },
   { view: 'log', labelKey: 'tab.log', icon: 'clock', keywords: ['log', 'histórico'] },
   { view: 'settings', labelKey: 'tab.settings', icon: 'settings', keywords: ['settings', 'preferências'] },
   { view: 'help', labelKey: 'tab.help', icon: 'help', keywords: ['help', 'ajuda', 'manual'] },

@@ -1,4 +1,5 @@
 import { isDomainPatternValid, normalizeDomainPattern } from './domain-scope';
+import { convertToCrudResource, convertToRuleRateLimit, getCrudErrors, getRateLimitErrors } from './crud-rate-limit-validation';
 import { isCookieNameValid, isCookieValueValid } from './cookies';
 import { FILE_BODY_MAX_BYTES, getBase64ByteLength, isBase64Text } from './file-body';
 import { GRAPHQL_OVERRIDE_PATH_PATTERN } from './graphql-mock';
@@ -190,6 +191,7 @@ export function getRuleValidationErrors(rule: Rule): string[] {
   if (rule.scope.type === 'domain' && !isDomainPatternValid(rule.scope.pattern)) {
     errors.push(t(rule.scope.pattern.trim() ? 'validation.domainPatternInvalid' : 'validation.domainPatternEmpty'));
   }
+  errors.push(...getCrudErrors(rule), ...getRateLimitErrors(rule));
   return errors;
 }
 
@@ -448,6 +450,9 @@ export function convertImportedDataToRule(data: unknown): Rule | undefined {
   const setCookies = convertToResponseCookies(response.setCookies);
   if (requestHeaders === null || queryParams === null || sequence === null || stream === null || setCookies === null
     || breakpoint === null) return undefined;
+  const crud = convertToCrudResource(data.crud);
+  const rateLimit = convertToRuleRateLimit(data.rateLimit);
+  if (crud === null || rateLimit === null) return undefined;
   if (response.throttleKbps !== undefined && typeof response.throttleKbps !== 'number') return undefined;
   if ((match.probability !== undefined && typeof match.probability !== 'number')
     || (response.whenStatus !== undefined && !isString(response.whenStatus))) return undefined;
@@ -492,6 +497,8 @@ export function convertImportedDataToRule(data: unknown): Rule | undefined {
     ...(sequence && mode !== 'stream' ? { sequence } : {}),
     ...(stream && mode === 'stream' ? { stream } : {}),
     ...(breakpoint ? { breakpoint } : {}),
+    ...(crud && mode === 'mock' ? { crud } : {}),
+    ...(rateLimit && mode !== 'stream' ? { rateLimit } : {}),
     ...(convertToCurlRequest(data.curl) ? { curl: convertToCurlRequest(data.curl) } : {}),
     createdAt: typeof data.createdAt === 'number' ? data.createdAt : now,
     updatedAt: now,

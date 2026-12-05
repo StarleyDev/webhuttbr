@@ -45,7 +45,7 @@ describe('permissões opcionais', () => {
     expect(await hasOptionalPermission('offscreen')).toBe(true);
     expect(fake.permissions.contains).toHaveBeenCalledTimes(1);
     expect(getCachedOptionalPermission('offscreen')).toBe(true);
-    expect(await getOptionalPermissionStates()).toEqual({ offscreen: true, userScripts: false });
+    expect(await getOptionalPermissionStates()).toEqual({ offscreen: true, userScripts: false, cookies: false });
   });
 
   it('a leitura inicial não conta como mudança para os ouvintes', async () => {

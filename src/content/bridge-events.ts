@@ -21,6 +21,14 @@ export const BRIDGE_EVENTS = {
   scriptRunRequested: `${prefix}:script-run-requested`,
   /** ISOLATED → MAIN: resultado do código JS (body/status/headers ou o erro). */
   scriptRunCompleted: `${prefix}:script-run-completed`,
+  /** MAIN → ISOLATED: chamada a um mock com memória (CRUD); quem responde é o service worker. */
+  crudRequested: `${prefix}:crud-requested`,
+  /** ISOLATED → MAIN: resposta do mock com memória. */
+  crudCompleted: `${prefix}:crud-completed`,
+  /** MAIN → ISOLATED: contar a chamada no limite da regra (429). */
+  rateLimitRequested: `${prefix}:rate-limit-requested`,
+  /** ISOLATED → MAIN: decisão do limite (segue ou 429). */
+  rateLimitCompleted: `${prefix}:rate-limit-completed`,
 } as const;
 
 interface OriginalBridgeApis {

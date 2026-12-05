@@ -4,6 +4,7 @@
  * cada campo. A mesma query com as mesmas variáveis dá sempre a mesma resposta (sorteio com
  * semente). Puro: roda no motor página (mundo MAIN), no service worker (CDP) e no painel.
  */
+import { getBrazilianVariableForFieldName, resolveBrazilianVariable } from './br-data';
 import { parsePatchValue } from './body-transform';
 import {
   type GraphqlDirectiveNode,
@@ -145,6 +146,9 @@ function generateFloatValue(fieldName: string, random: RandomSource): number {
 function generateStringValue(fieldName: string, random: RandomSource): string {
   const name = fieldName.toLowerCase();
   if (name === 'id' || /Id$/.test(fieldName) || name.endsWith('_id') || name === 'uuid') return createUuid(random);
+  // cpf, cnpj, cep, telefone, nome, cidade…: dado brasileiro coerente (CPF/CNPJ com dígito válido).
+  const brazilianVariable = getBrazilianVariableForFieldName(fieldName);
+  if (brazilianVariable) return resolveBrazilianVariable(brazilianVariable, undefined, random) ?? '';
   if (name.includes('email')) return createRandomEmail(random);
   if (/^(first_?name|given_?name|nome)$/.test(name)) return createRandomFirstName(random);
   if (/^(last_?name|surname|family_?name|sobrenome)$/.test(name)) return createRandomLastName(random);

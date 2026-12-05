@@ -28,33 +28,156 @@ function isContainer(value: unknown): value is Container {
   return typeof value === 'object' && value !== null;
 }
 
-function setJsonValue(root: unknown, segments: string[], value: unknown): unknown {
+/**
+ * Trecho do caminho do JSON Patch: chave (ou índice) ou filtro de item de lista `[campo="valor"]`
+ * (o item da lista cujo `campo` vale `valor`; num objeto, o próprio objeto se o campo bater).
+ */
+export type JsonPatchPathSegment = string | { field: string; equals: string };
+
+/** Lê um texto entre aspas a partir de `start` (na aspa). Devolve o texto e o índice depois da aspa final. */
+function readQuotedText(text: string, start: number): { value: string; end: number } | undefined {
+  const quote = text[start];
+  let value = '';
+  for (let i = start + 1; i < text.length; i++) {
+    const char = text[i];
+    if (char === '\\' && i + 1 < text.length) {
+      const next = text[++i];
+      value += next === 'n' ? '\n' : next === 't' ? '\t' : next;
+    } else if (char === quote) {
+      return { value, end: i + 1 };
+    } else {
+      value += char;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Caminho do JSON Patch em trechos. Além do `data.items[0].price` de sempre, aceita chave entre
+ * aspas com ponto ou hífen (`["minha.flag"].value`) e filtro de item de lista
+ * (`toggles[name="nova-home"].enabled`).
+ */
+export function parseJsonPatchPath(path: string): JsonPatchPathSegment[] {
+  const text = path.trim().replace(/^\$\.?/, '');
+  const segments: JsonPatchPathSegment[] = [];
+  let i = 0;
+  while (i < text.length) {
+    const char = text[i];
+    if (char === '.') {
+      i++;
+    } else if (char === '[') {
+      if (text[i + 1] === '"' || text[i + 1] === "'") {
+        const quoted = readQuotedText(text, i + 1);
+        if (quoted && text[quoted.end] === ']') {
+          segments.push(quoted.value);
+          i = quoted.end + 1;
+          continue;
+        }
+      }
+      const close = text.indexOf(']', i);
+      const equalsAt = text.indexOf('=', i);
+      if (equalsAt > i + 1 && (close < 0 || equalsAt < close)) {
+        const field = text.slice(i + 1, equalsAt).trim();
+        const valueStart = equalsAt + 1;
+        if (text[valueStart] === '"' || text[valueStart] === "'") {
+          const quoted = readQuotedText(text, valueStart);
+          if (quoted && text[quoted.end] === ']') {
+            segments.push({ field, equals: quoted.value });
+            i = quoted.end + 1;
+            continue;
+          }
+        }
+        if (close > 0) {
+          segments.push({ field, equals: text.slice(valueStart, close).trim() });
+          i = close + 1;
+          continue;
+        }
+      }
+      if (close < 0) {
+        segments.push(text.slice(i + 1));
+        break;
+      }
+      const inner = text.slice(i + 1, close).trim();
+      if (inner) segments.push(inner);
+      i = close + 1;
+    } else {
+      let end = i;
+      while (end < text.length && text[end] !== '.' && text[end] !== '[') end++;
+      segments.push(text.slice(i, end));
+      i = end;
+    }
+  }
+  return segments;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return isContainer(value) && !Array.isArray(value);
+}
+
+function isItemMatchingFilter(item: unknown, filter: { field: string; equals: string }): boolean {
+  return isPlainObject(item) && filter.field in item && String(item[filter.field]) === filter.equals;
+}
+
+function setJsonValue(root: unknown, segments: JsonPatchPathSegment[], value: unknown): unknown {
   if (segments.length === 0) return value;
   let current: unknown = root;
-  for (let i = 0; i < segments.length - 1; i++) {
-    const key = segments[i];
-    const container = current as Record<string, unknown>;
-    if (!isContainer(container[key])) {
-      container[key] = /^\d+$/.test(segments[i + 1]) ? [] : {};
+  for (let i = 0; i < segments.length; i++) {
+    const segment = segments[i];
+    const isLast = i === segments.length - 1;
+    if (typeof segment !== 'string') {
+      if (Array.isArray(current)) {
+        let index = current.findIndex((item) => isItemMatchingFilter(item, segment));
+        // Item ainda não existe na lista: entra no fim (ex.: flag que o servidor não mandou).
+        if (index < 0) index = current.push({ [segment.field]: segment.equals }) - 1;
+        if (isLast) {
+          current[index] = value;
+          return root;
+        }
+        current = current[index];
+      } else if (!isItemMatchingFilter(current, segment) || isLast) {
+        // Objeto de outro item (ou sem o campo): a operação não vale aqui.
+        return root;
+      }
+      continue;
     }
-    current = container[key];
+    const container = current as Record<string, unknown>;
+    if (isLast) {
+      container[segment] = value;
+      return root;
+    }
+    if (!isContainer(container[segment])) {
+      const next = segments[i + 1];
+      container[segment] = typeof next !== 'string' || /^\d+$/.test(next) ? [] : {};
+    }
+    current = container[segment];
   }
-  (current as Record<string, unknown>)[segments[segments.length - 1]] = value;
   return root;
 }
 
-function removeJsonValue(root: unknown, segments: string[]): unknown {
+function removeJsonValue(root: unknown, segments: JsonPatchPathSegment[]): unknown {
   if (segments.length === 0) return null;
   let current: unknown = root;
   for (let i = 0; i < segments.length - 1; i++) {
+    const segment = segments[i];
     if (!isContainer(current)) return root;
-    current = (current as Record<string, unknown>)[segments[i]];
+    if (typeof segment === 'string') {
+      current = (current as Record<string, unknown>)[segment];
+    } else if (Array.isArray(current)) {
+      current = current.find((item) => isItemMatchingFilter(item, segment));
+    } else if (!isItemMatchingFilter(current, segment)) {
+      return root;
+    }
   }
-  const lastKey = segments[segments.length - 1];
-  if (Array.isArray(current) && /^\d+$/.test(lastKey)) {
-    current.splice(Number(lastKey), 1);
+  const last = segments[segments.length - 1];
+  if (typeof last !== 'string') {
+    if (Array.isArray(current)) {
+      const index = current.findIndex((item) => isItemMatchingFilter(item, last));
+      if (index >= 0) current.splice(index, 1);
+    }
+  } else if (Array.isArray(current) && /^\d+$/.test(last)) {
+    current.splice(Number(last), 1);
   } else if (isContainer(current)) {
-    delete (current as Record<string, unknown>)[lastKey];
+    delete (current as Record<string, unknown>)[last];
   }
   return root;
 }
@@ -64,7 +187,7 @@ export function applyJsonPatch(body: string, operations: JsonPatchOperation[]): 
   for (const operation of operations) {
     // Linha em branco no editor não é "trocar a raiz": para isso o caminho precisa ser "$".
     if (!operation.path.trim()) continue;
-    const segments = parseJsonPath(operation.path);
+    const segments = parseJsonPatchPath(operation.path);
     if (operation.op === 'remove') {
       json = removeJsonValue(json, segments);
     } else {

@@ -46,5 +46,12 @@ export function createRuleBehaviorBadges(rule: Rule): HTMLElement[] {
   if ((rule.mode === 'modify' || rule.mode === 'mock') && rule.response.throttleKbps) {
     badges.push(createElement('span', { class: 'badge', title: t('badge.throttleTitle', { kbps: rule.response.throttleKbps }) }, `${rule.response.throttleKbps} kbps`));
   }
+  if (rule.mode === 'mock' && rule.crud) {
+    badges.push(createElement('span', { class: 'badge badge-mock', title: t('badge.crudTitle', { path: rule.crud.basePath }) }, 'crud'));
+  }
+  if (rule.mode !== 'stream' && rule.rateLimit) {
+    badges.push(createElement('span', { class: 'badge', title: t('badge.rateLimitTitle', { max: rule.rateLimit.maxRequests, seconds: rule.rateLimit.windowSeconds }) },
+      `429 ${rule.rateLimit.maxRequests}/${rule.rateLimit.windowSeconds}s`));
+  }
   return badges;
 }

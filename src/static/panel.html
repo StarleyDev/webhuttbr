@@ -106,6 +106,7 @@
     <button type="button" class="rail-item" data-view="listen" tabindex="-1" data-icon="radio" data-i18n="tab.listen" data-i18n-title="tab.listen">Escuta</button>
     <button type="button" class="rail-item" data-view="collections" tabindex="-1" data-icon="folder" data-i18n="tab.collections" data-i18n-title="tab.collections">Coleções</button>
     <button type="button" class="rail-item" data-view="sessions" tabindex="-1" data-icon="video" data-i18n="tab.sessions" data-i18n-title="tab.sessions">Sessões</button>
+    <button type="button" class="rail-item" data-view="personas" tabindex="-1" data-icon="users" data-i18n="tab.personas" data-i18n-title="tab.personas">Personas</button>
     <button type="button" class="rail-item" data-view="log" tabindex="-1" data-icon="clock" data-i18n="tab.log" data-i18n-title="tab.log">Log</button>
     <button type="button" class="rail-item hidden" data-view="pauses" tabindex="-1" data-icon="pause" data-i18n="tab.pauses" data-i18n-title="tab.pauses">Pausas</button>
     <div class="rail-spacer"></div>
@@ -153,11 +154,18 @@
         <select id="listen-status-filter"></select>
         <span class="listen-count" id="listen-count"></span>
         <button type="button" class="listen-action-button" id="listen-assertions-toggle" aria-controls="listen-assertions" aria-expanded="false">Asserções</button>
+        <button type="button" class="listen-action-button" id="listen-feature-flags-toggle" aria-controls="listen-feature-flags" aria-expanded="false">Feature flags</button>
         <button type="button" class="listen-action-button" id="listen-export-har" data-i18n-title="listen.exportHarTitle">Exportar HAR</button>
+        <!-- Busca no conteúdo de todo o tráfego e relatório de bug: traffic-search-view.ts, bug-report-button.ts -->
+        <button type="button" class="listen-action-button" id="listen-content-search-toggle" aria-controls="listen-content-search" aria-expanded="false" data-icon="text-search" data-tone="incoming" data-i18n="trafficSearch.toggle" data-i18n-title="trafficSearch.toggleTitle">Buscar no conteúdo</button>
+        <button type="button" class="listen-action-button" id="listen-bug-report" data-icon="bug" data-tone="guard" data-i18n="bugReport.button" data-i18n-title="bugReport.buttonTitle">Relatório de bug</button>
       </div>
     </div>
     <!-- Asserções (lista e editor, recolhível): assertions-panel.ts -->
     <div id="listen-assertions" class="listen-assertions hidden"></div>
+    <div id="listen-content-search" class="listen-assertions traffic-search hidden" role="search" aria-labelledby="traffic-search-title"></div>
+    <!-- Feature flags vistas no tráfego (forçar valores): feature-flags-panel.ts -->
+    <div id="listen-feature-flags" class="listen-feature-flags hidden"></div>
     <div class="listen-split">
       <div id="listen-list"></div>
       <div id="listen-detail"></div>
@@ -166,6 +174,9 @@
 
   <!-- Sessões gravadas (lista, player, exportar): sessions-view.ts -->
   <div id="sessions-view" class="hidden"></div>
+
+  <!-- Personas (estado salvo de um site: cookies, localStorage, sessionStorage): personas-view.ts -->
+  <div id="personas-view" class="hidden"></div>
 
   <!-- Coleções de API: lista e editor em collections-view.ts -->
   <div class="layout hidden" id="collections-view">

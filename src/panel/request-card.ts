@@ -5,6 +5,7 @@
  * - etapa "Requisição": barra método + URL + Importar cURL e as abas Params / Headers / Body;
  * - "Prévia ao vivo" (fixa à direita do editor): Enviar, resposta real e o antes × depois.
  */
+import { renderCrudPreviewNote } from './crud-editor';
 import { applyBodyAction, buildMockBody } from '../shared/body-transform';
 import { getUrlWithoutQuery } from '../shared/capture-to-rule';
 import { describeFileBody } from '../shared/file-body';
@@ -670,6 +671,7 @@ export function renderLivePreview(draft: Rule, callbacks: RequestCardCallbacks):
       ' ',
       request.url || createElement('span', { class: 'muted' }, t('preview.noUrl')),
     ),
+    renderCrudPreviewNote(draft),
     responsePanel,
     createElement('p', { class: 'help live-preview-help' }, t('preview.liveHelp')),
   );

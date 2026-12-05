@@ -17,6 +17,8 @@ import './page-injections';
 import './commands';
 import './first-run';
 import { startServiceWorkerLanguageSync } from './service-worker-language';
+import { getCrudResourceItems, resetCrudResource, runCrudRequestForTab, saveCrudResourceItems } from './crud-store';
+import { checkRuleRateLimitForTab } from './rate-limiter';
 
 // storage.session (log com URLs de todas as abas, estado do debugger) fica só para as páginas da
 // extensão. Os content scripts recebem o estado da escuta por mensagem (listenStateChanged).
@@ -127,6 +129,25 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       const tabId = sender.tab?.id;
       if (tabId !== undefined && sender.frameId === 0) void saveSessionBatchFromTab(tabId, message.sessionId, message.batch);
       return false;
+    }
+    case 'runCrudRequest': {
+      const tabId = sender.tab?.id;
+      if (tabId === undefined) return false;
+      return respondWith(runCrudRequestForTab(tabId, message.run));
+    }
+    case 'checkRuleRateLimit': {
+      const tabId = sender.tab?.id;
+      if (tabId === undefined) return false;
+      return respondWith(checkRuleRateLimitForTab(tabId, message.ruleId));
+    }
+    // Dados do mock com memória: só as páginas da extensão (painel) leem e alteram.
+    case 'getCrudResourceItems':
+    case 'saveCrudResourceItems':
+    case 'resetCrudResource': {
+      if (!sender.url?.startsWith(chrome.runtime.getURL(''))) return false;
+      if (message.type === 'getCrudResourceItems') return respondWith(getCrudResourceItems(message.ruleId, message.crud));
+      if (message.type === 'resetCrudResource') return respondWith(resetCrudResource(message.ruleId, message.crud));
+      return respondWith(saveCrudResourceItems(message.ruleId, message.crud, message.items));
     }
   }
 });

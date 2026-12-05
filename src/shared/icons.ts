@@ -19,6 +19,10 @@ import {
   Ban, CloudOff, Dices, Gauge, Hourglass, Inbox, KeyRound, LayoutTemplate, Repeat, ServerCrash, SignalMedium,
   // Paleta de comandos e cURL
   Command, SquareTerminal,
+  // Relatório de bug e busca no conteúdo da Escuta
+  Bug, TextSearch,
+  // Personas e feature flags
+  Users, Flag,
 } from 'lucide';
 
 const ICONS = {
@@ -84,6 +88,10 @@ const ICONS = {
   // Paleta de comandos e cURL (command-palette.ts, curl-import-dialog.ts)
   command: Command,
   terminal: SquareTerminal,
+  bug: Bug,
+  'text-search': TextSearch,
+  users: Users,
+  flag: Flag,
 } satisfies Record<string, IconNode>;
 
 export type IconName = keyof typeof ICONS;

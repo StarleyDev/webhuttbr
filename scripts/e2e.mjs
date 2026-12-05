@@ -1,5 +1,6 @@
 // Teste ponta a ponta: carrega dist/ num Chromium (Brave/Chrome) real e confere os motores.
 // Uso: npm run build && node scripts/e2e.mjs [caminho-do-navegador]
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -17,6 +18,28 @@ function check(name, condition, detail = '') {
   console.log(`${condition ? '✅' : '❌'} ${name}${detail ? ` — ${detail}` : ''}`);
 }
 
+// Protobuf escrito à mão (sem dependência) para o servidor de gRPC-web.
+const pbVarint = (value) => {
+  const out = [];
+  let rest = BigInt(value);
+  while (rest >= 0x80n) { out.push(Number(rest & 0x7fn) | 0x80); rest >>= 7n; }
+  out.push(Number(rest));
+  return Buffer.from(out);
+};
+const pbField = (number, wireType, payload) =>
+  Buffer.concat([pbVarint(number * 8 + wireType), wireType === 2 ? Buffer.concat([pbVarint(payload.length), payload]) : payload]);
+const pbString = (number, text) => pbField(number, 2, Buffer.from(text));
+const pbInt = (number, value) => pbField(number, 0, pbVarint(value));
+const grpcFrame = (flag, payload) => {
+  const header = Buffer.alloc(5);
+  header[0] = flag;
+  header.writeUInt32BE(payload.length, 1);
+  return Buffer.concat([header, payload]);
+};
+// shop.v1.Product { id = 1; name = 2; price = 3 (Money { cents = 1; currency = 2 }); status = 7 }
+const pbProduct = (id, name, cents, currency, status) =>
+  Buffer.concat([pbString(1, id), pbString(2, name), pbField(3, 2, Buffer.concat([pbInt(1, cents), pbInt(2, currency)])), pbInt(7, status)]);
+let grpcServerHits = 0;
 /** Abre uma etapa do editor de regra (Quando, Requisição, Resposta, Sequência, Avançado): só a aberta aparece. */
 async function openEditorStep(page, step) {
   await page.click(`.editor-steps [data-step="${step}"]`);
@@ -45,6 +68,41 @@ const server = http.createServer((req, res) => {
       + '<script>document.getElementById("acao").onclick = async () => { const r = await fetch("/api/data?origem=sessao");'
       + ' document.getElementById("saida").textContent = (await r.json()).user.name; console.error("erro de teste da sessão", { codigo: 42 }); };'
       + ' document.getElementById("quebra").onclick = () => setTimeout(() => { throw new Error("erro nao tratado de teste"); });</script>');
+  } else if (url.pathname === '/persona-page') {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end('<!doctype html><title>persona</title><h1>Loja</h1>');
+  } else if (url.pathname === '/persona/login') {
+    // Login de teste: cookie de sessão HttpOnly (o JS da página não vê) e um cookie comum.
+    const user = url.searchParams.get('user') ?? 'anonimo';
+    res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': [`sid=${user}; Path=/; HttpOnly`, 'theme=dark; Path=/'] });
+    res.end(JSON.stringify({ user }));
+  } else if (url.pathname === '/ff-page') {
+    // Página com "SDKs" de flags: busca do LaunchDarkly (evalx), streaming SSE (put) e Unleash Frontend API.
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end('<!doctype html><title>carregando</title><pre id="ld"></pre><pre id="un"></pre><pre id="ld-stream"></pre><script>'
+      + 'Promise.all([fetch("/sdk/evalx/env-e2e/contexts/eyJrZXkiOiJhbmEifQ").then((r) => r.json()), fetch("/api/frontend?appName=e2e").then((r) => r.json())])'
+      + '.then(([ld, un]) => { const find = (name) => un.toggles.find((t) => t.name === name);'
+      + ' document.getElementById("ld").textContent = JSON.stringify({ checkout: ld["new-checkout"].value, banner: ld["banner.text"].value });'
+      + ' document.getElementById("un").textContent = JSON.stringify({ newUi: find("new-ui") ? find("new-ui").enabled : false, dark: find("dark-mode") ? find("dark-mode").enabled : false });'
+      + ' document.title = "pronto"; });'
+      + 'const es = new EventSource("/eval/env-e2e/eyJrZXkiOiJhbmEifQ"); es.addEventListener("put", (e) => { document.getElementById("ld-stream").textContent = String(JSON.parse(e.data)["new-checkout"].value); es.close(); });'
+      + '</script>');
+  } else if (url.pathname.startsWith('/sdk/evalx/env-e2e/')) {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({
+      'new-checkout': { value: false, variation: 1, version: 42, flagVersion: 7, trackEvents: false, reason: { kind: 'FALLTHROUGH' } },
+      'banner.text': { value: 'Bem-vindo', variation: 0, version: 42, flagVersion: 3 },
+    }));
+  } else if (url.pathname.startsWith('/eval/env-e2e/')) {
+    // Streaming do LaunchDarkly: o `put` traz o mapa inteiro de flags.
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+    res.write(`event: put\ndata: ${JSON.stringify({ 'new-checkout': { value: false, variation: 1, version: 42 } })}\n\n`);
+    setTimeout(() => res.end(), 3000);
+  } else if (url.pathname === '/api/frontend') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ toggles: [
+      { name: 'new-ui', enabled: true, impressionData: false, impression_data: false, variant: { name: 'blue', enabled: true, feature_enabled: true } },
+    ] }));
   } else if (url.pathname === '/page') {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
     res.end('<!doctype html><title>teste</title><h1 id="t">ORIGINAL</h1>');
@@ -75,6 +133,14 @@ const server = http.createServer((req, res) => {
     res.write('event: preco\ndata: {"price":1}\n\n');
     setTimeout(() => res.end(), 5000);
 
+  } else if (url.pathname.startsWith('/api/contrato/')) {
+    // Contrato de JSON: ?v=2 muda o formato (campo some, tipo troca, null e campo novo).
+    const id = Number(url.pathname.split('/').pop());
+    const body = url.searchParams.get('v') === '2'
+      ? { id: String(id), email: null, createdAt: '2024-05-02T11:00:00Z', tags: ['b'], address: { city: 'Natal' }, 'x-trace': 'def', novo: true }
+      : { id, name: 'Ana', email: 'ana@exemplo.com', createdAt: '2024-05-01T10:00:00Z', tags: ['a'], address: { city: 'Recife' }, 'x-trace': 'abc' };
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(body));
   } else if (url.pathname === '/api/products') {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ items: [{ id: 1, stock: 0, price: 10 }, { id: 2, stock: 3, price: 5 }, { id: 3, stock: 1, price: 7 }] }));
@@ -82,6 +148,10 @@ const server = http.createServer((req, res) => {
     // ~20 KB para o limite de banda (a 50 kbps leva ~3,2 s).
     res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
     res.end('x'.repeat(20000));
+  } else if (url.pathname === '/api/order') {
+    // Relatório de bug e busca no conteúdo: o id do pedido só aparece no body da resposta.
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ orderId: `pedido-e2e-${url.searchParams.get('kind')}-7731`, cliente: { cpf: '123.456.789-09' } }));
   } else if (url.pathname === '/api/echo') {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ cookie: req.headers.cookie ?? null, ua: req.headers['user-agent'], method: req.method }));
@@ -92,6 +162,27 @@ const server = http.createServer((req, res) => {
   } else if (url.pathname === '/static/app.js') {
     res.writeHead(200, { 'content-type': 'application/javascript' });
     res.end('window.__appVersion = "producao";');
+  } else if (url.pathname === '/grpc/shop.v1.ProductService/ListProducts') {
+    // gRPC-web binário: duas mensagens (ListProductsResponse com um produto cada) e os trailers.
+    grpcServerHits++;
+    req.resume();
+    req.on('end', () => {
+      res.writeHead(200, { 'content-type': 'application/grpc-web+proto' });
+      res.end(Buffer.concat([
+        grpcFrame(0, pbField(1, 2, pbProduct('p1', 'Café', 1990, 1, 2))),
+        grpcFrame(0, pbField(1, 2, pbProduct('p2', 'Chá', 500, 2, 1))),
+        grpcFrame(0x80, Buffer.from('grpc-status: 0\r\ngrpc-message: ok\r\n')),
+      ]));
+    });
+  } else if (url.pathname === '/grpc/shop.v1.ProductService/GetProduct') {
+    // gRPC-web texto: base64 em dois blocos (mensagem e trailers), grpc-status 5.
+    grpcServerHits++;
+    req.resume();
+    req.on('end', () => {
+      res.writeHead(200, { 'content-type': 'application/grpc-web-text+proto' });
+      res.end(grpcFrame(0, pbProduct('p1', 'Café', 1990, 1, 2)).toString('base64')
+        + grpcFrame(0x80, Buffer.from('grpc-status: 5\r\ngrpc-message: n%C3%A3o achou\r\n')).toString('base64'));
+    });
   } else {
     res.writeHead(404);
     res.end('not found');
@@ -2028,8 +2119,8 @@ try {
       permission: row.dataset.permission, status: row.querySelector('.permission-status')?.textContent, button: row.querySelector('.permission-toggle')?.textContent,
     })));
     const grantedRows = await readPermissionRows();
-    check('permissões/Configurações: lista offscreen e userScripts como concedidas',
-      grantedRows.map((row) => `${row.permission}:${row.status}:${row.button}`).join() === 'offscreen:Concedida:Revogar,userScripts:Concedida:Revogar',
+    check('permissões/Configurações: lista offscreen e userScripts como concedidas (cookies ainda não)',
+      grantedRows.map((row) => `${row.permission}:${row.status}:${row.button}`).join() === 'offscreen:Concedida:Revogar,userScripts:Concedida:Revogar,cookies:Não concedida:Conceder',
       JSON.stringify(grantedRows));
     await (await settingsPanel.$('#permissions-settings')).screenshot({ path: path.join(screenshotDir, 'configuracoes-permissoes.png') });
     // Uma injeção JS registrada, para ver o service worker desfazer e refazer o registro com a permissão.
@@ -3288,6 +3379,27 @@ try {
     check('paleta: "Buscar regras" abre a tela Regras com o foco na busca (atalho Ctrl+K ao lado)',
       afterSearchCommand.focusId === 'rule-search' && await palettePanel.$eval('#rules-view', (el) => !el.classList.contains('hidden')),
       JSON.stringify(afterSearchCommand.focusId));
+    // Ferramentas novas da Escuta e Personas também estão na paleta.
+    await openPalette();
+    await palettePanel.type('dialog.command-palette input', 'buscar conteudo');
+    await delay(150);
+    const contentSearchCommand = await readPalette();
+    await palettePanel.keyboard.press('Enter');
+    await delay(400);
+    const contentSearchState = await palettePanel.evaluate(() => ({
+      listenVisible: !document.getElementById('listen-view')?.classList.contains('hidden'),
+      expanded: document.getElementById('listen-content-search-toggle')?.getAttribute('aria-expanded'),
+    }));
+    await openPalette();
+    await palettePanel.type('dialog.command-palette input', 'personas');
+    await delay(150);
+    const personasCommand = await readPalette();
+    await palettePanel.keyboard.press('Escape');
+    await delay(200);
+    check('paleta: "buscar conteudo" (Ctrl+Shift+F ao lado) abre a busca no conteúdo da Escuta; "Ir para Personas" existe',
+      contentSearchCommand.activeTitle === 'Buscar no conteúdo' && contentSearchCommand.activeShortcut === 'Ctrl+Shift+F'
+        && contentSearchState.listenVisible && contentSearchState.expanded === 'true' && personasCommand.options.includes('Ir para Personas'),
+      JSON.stringify({ active: contentSearchCommand.activeTitle, shortcut: contentSearchCommand.activeShortcut, contentSearchState, personas: personasCommand.options }));
 
     // ── cURL colado → mock (motor página e CDP) ──
     const curlPage = await browser.newPage();
@@ -3400,6 +3512,1289 @@ try {
     await setRules([]);
   }
 
+  // ── gRPC-web e Protobuf na Escuta: cru, com .proto importado, nos dois motores, filtro e "Criar mock" ──
+  {
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.remove(['webhutt.protoFiles', 'webhutt.protoTypeBindings']));
+    const shopProtoPath = path.join(userDataDir, 'shop.proto');
+    const commonProtoPath = path.join(userDataDir, 'common.proto');
+    await writeFile(commonProtoPath, 'syntax = "proto3";\npackage shop.common;\nenum Currency { CURRENCY_UNSPECIFIED = 0; BRL = 1; USD = 2; }\nmessage Money { int64 cents = 1; Currency currency = 2; }\n');
+    await writeFile(shopProtoPath, 'syntax = "proto3";\npackage shop.v1;\nimport "common.proto";\n'
+      + 'message Product { string id = 1; string name = 2; shop.common.Money price = 3; Status status = 7;\n'
+      + '  enum Status { STATUS_UNSPECIFIED = 0; AVAILABLE = 1; SOLD_OUT = 2; } }\n'
+      + 'message GetProductRequest { string id = 1; }\nmessage ListProductsResponse { repeated Product products = 1; }\n'
+      + 'service ProductService {\n  rpc GetProduct (GetProductRequest) returns (Product);\n  rpc ListProducts (GetProductRequest) returns (stream ListProductsResponse);\n}\n');
+
+    const grpcPage = await browser.newPage();
+    const grpcPageErrors = [];
+    grpcPage.on('pageerror', (e) => grpcPageErrors.push(e.message));
+    await grpcPage.goto(`${origin}/page?aba=grpc`);
+    const grpcTabId = await getTabId('aba=grpc');
+    // Chamadas como um cliente gRPC-web: fetch binário (ListProducts) e XHR em texto/base64 (GetProduct).
+    const callGrpc = (motor) => grpcPage.evaluate(async (m) => {
+      const request = new Uint8Array([0, 0, 0, 0, 4, 0x0a, 0x02, 0x70, 0x31]); // frame de GetProductRequest { id: "p1" }
+      const list = await fetch(`/grpc/shop.v1.ProductService/ListProducts?motor=${m}`, {
+        method: 'POST', body: request, headers: { 'content-type': 'application/grpc-web+proto', 'x-grpc-web': '1' },
+      }).then((r) => r.arrayBuffer());
+      const text = await new Promise((resolve) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', `/grpc/shop.v1.ProductService/GetProduct?motor=${m}`);
+        xhr.setRequestHeader('content-type', 'application/grpc-web-text');
+        xhr.onloadend = () => resolve(xhr.responseText);
+        xhr.send('AAAAAAQKAnAx');
+      });
+      await fetch(`/api/data?motor=${m}`).then((r) => r.text());
+      return { listBytes: list.byteLength, text };
+    }, motor);
+    const clearCaptureDb = (target) => target.evaluate(() => new Promise((resolve) => {
+      const open = indexedDB.open('webhutt-capture');
+      open.onupgradeneeded = () => open.transaction.abort();
+      open.onerror = () => resolve();
+      open.onsuccess = () => {
+        const tx = open.result.transaction(['exchanges', 'bodies'], 'readwrite');
+        tx.objectStore('exchanges').clear();
+        tx.objectStore('bodies').clear();
+        tx.oncomplete = () => { open.result.close(); resolve(); };
+      };
+    }));
+    const readCaptureDb = (target) => target.evaluate(() => new Promise((resolve) => {
+      const open = indexedDB.open('webhutt-capture');
+      open.onsuccess = () => {
+        const tx = open.result.transaction(['exchanges', 'bodies']);
+        const all = tx.objectStore('exchanges').getAll();
+        const bodies = tx.objectStore('bodies').getAll();
+        tx.oncomplete = () => { open.result.close(); resolve({ exchanges: all.result, bodies: bodies.result }); };
+      };
+    }));
+
+    const grpcPanel = await browser.newPage();
+    await grpcPanel.setViewport({ width: 1400, height: 1100 });
+    const grpcPanelErrors = [];
+    grpcPanel.on('pageerror', (e) => grpcPanelErrors.push(e.message));
+    await grpcPanel.goto(`chrome-extension://${extensionId}/panel.html?view=listen`);
+    await clearCaptureDb(grpcPanel);
+
+    // Motor página
+    await worker.evaluate((tabId) => chrome.storage.session.set({
+      'webhutt.listenState': { active: true, engine: 'page', scope: { type: 'tab', tabId }, startedAt: Date.now() },
+    }), grpcTabId);
+    await delay(400);
+    const pageCalls = await callGrpc('pagina');
+    check('gRPC/página: a página recebe as respostas gRPC-web normalmente com a escuta ligada',
+      pageCalls.listBytes > 40 && pageCalls.text.startsWith('AAAA'), JSON.stringify(pageCalls));
+    await delay(700);
+    const pageGrpcDb = await readCaptureDb(grpcPanel);
+    const pageListCapture = pageGrpcDb.exchanges.find((e) => e.source === 'page' && e.request.url.includes('ListProducts'));
+    const pageListBodies = pageGrpcDb.bodies.find((b) => b.id === pageListCapture?.id);
+    const pageTextCapture = pageGrpcDb.exchanges.find((e) => e.source === 'page' && e.request.url.includes('GetProduct'));
+    const pageTextBodies = pageGrpcDb.bodies.find((b) => b.id === pageTextCapture?.id);
+    check('gRPC/página: bytes da requisição e da resposta guardados em base64 (fetch binário e XHR texto)',
+      pageListBodies?.requestBodyBase64 === 'AAAAAAQKAnAx' && pageListBodies?.responseBodyBase64?.length > 50
+        && pageTextBodies?.requestBodyBase64 === btoa('AAAAAAQKAnAx') && pageTextBodies?.responseBodyBase64?.length > 20,
+      JSON.stringify({ list: pageListBodies && Object.keys(pageListBodies), text: pageTextBodies && Object.keys(pageTextBodies) }));
+
+    const clickGrpcItem = (part) => grpcPanel.evaluate((p) => {
+      [...document.querySelectorAll('#listen-list .listen-item')].find((item) => item.querySelector('.listen-item-url')?.textContent.includes(p))?.click();
+    }, part);
+    const readProtobufCard = () => grpcPanel.evaluate(() => {
+      const card = document.querySelector('[data-protobuf-card]');
+      return {
+        exists: !!card,
+        response: [...(card?.querySelectorAll('[data-protobuf-json="response"]') ?? [])].map((pre) => pre.textContent),
+        request: [...(card?.querySelectorAll('[data-protobuf-json="request"]') ?? [])].map((pre) => pre.textContent),
+        modes: [...(card?.querySelectorAll('[data-protobuf-mode]') ?? [])].map((badge) => badge.textContent),
+        status: card?.querySelector('[data-grpc-status]')?.dataset.grpcStatus,
+        message: card?.querySelector('.protobuf-grpc-message')?.textContent ?? '',
+      };
+    });
+    await grpcPanel.reload();
+    await delay(700);
+    await clickGrpcItem('ListProducts?motor=pagina');
+    await delay(500);
+    const rawCard = await readProtobufCard();
+    check('gRPC/inspetor cru: duas mensagens por frame, campos pelo número/wire type e grpc-status dos trailers',
+      rawCard.response.length === 2 && rawCard.response[0].includes('"1:message"') && rawCard.response[0].includes('"2:string": "Café"')
+        && rawCard.response[1].includes('"2:string": "Chá"') && rawCard.request[0]?.includes('"1:string": "p1"') && rawCard.status === '0'
+        && rawCard.modes.every((mode) => mode === 'cru'),
+      JSON.stringify(rawCard));
+
+    // Importa os dois .proto (um importa o outro) pelo botão do cartão.
+    const protoInput = await grpcPanel.$('[data-protobuf-import-input]');
+    await protoInput.uploadFile(shopProtoPath, commonProtoPath);
+    await delay(700);
+    const typedCard = await readProtobufCard();
+    const storedProtos = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.protoFiles'))['webhutt.protoFiles']);
+    check('gRPC/.proto: importados na chave própria; tipos deduzidos pelo caminho /pacote.Servico/Metodo',
+      storedProtos?.map((file) => file.name).sort().join(',') === 'common.proto,shop.proto'
+        && typedCard.modes.includes('shop.v1.ListProductsResponse') && typedCard.modes.includes('shop.v1.GetProductRequest'),
+      JSON.stringify(typedCard.modes));
+    check('gRPC/.proto: JSON com nomes dos campos, enums (de outro arquivo) e int64 como string',
+      typedCard.response[0]?.includes('"name": "Café"') && typedCard.response[0].includes('"status": "SOLD_OUT"')
+        && typedCard.response[0].includes('"currency": "BRL"') && typedCard.response[0].includes('"cents": "1990"')
+        && typedCard.response[1]?.includes('"status": "AVAILABLE"') && typedCard.request[0]?.includes('"id": "p1"'),
+      JSON.stringify(typedCard.response));
+    await grpcPanel.screenshot({ path: path.join(screenshotDir, 'escuta-grpc.png') });
+    if (process.env.GRPC_SHOT_DIR) await grpcPanel.screenshot({ path: path.join(process.env.GRPC_SHOT_DIR, 'grpc-protobuf-layout-novo.png') });
+
+    await clickGrpcItem('GetProduct?motor=pagina');
+    await delay(500);
+    const textCard = await readProtobufCard();
+    check('gRPC/texto: grpc-web-text (base64 em blocos) decodificado; grpc-status 5 com a mensagem',
+      textCard.response[0]?.includes('"name": "Café"') && textCard.status === '5' && textCard.message.includes('não achou'),
+      JSON.stringify(textCard));
+
+    // Escolha manual de tipo: "Cru" volta à forma crua e fica salva por caminho.
+    await grpcPanel.select('[data-protobuf-type="response"]', '__raw__');
+    await delay(500);
+    const forcedRaw = await readProtobufCard();
+    const bindings = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.protoTypeBindings'))['webhutt.protoTypeBindings']);
+    check('gRPC/tipos: seletor "Cru" força a forma crua e grava na chave própria',
+      forcedRaw.response[0]?.includes('"2:string": "Café"') && bindings?.['/grpc/shop.v1.ProductService/GetProduct']?.responseType === '__raw__',
+      JSON.stringify({ response: forcedRaw.response[0]?.slice(0, 80), bindings }));
+    await grpcPanel.select('[data-protobuf-type="response"]', '');
+    await delay(300);
+
+    // Filtro "gRPC / Protobuf": só as duas chamadas gRPC (o /api/data fica de fora).
+    await grpcPanel.select('#listen-type-filter', 'grpc');
+    await delay(300);
+    const grpcFiltered = await grpcPanel.evaluate(() => [...document.querySelectorAll('#listen-list .listen-item .listen-item-url')].map((el) => el.textContent));
+    check('gRPC/filtro: o tipo "gRPC / Protobuf" mostra só as chamadas gRPC-web',
+      grpcFiltered.length === 2 && grpcFiltered.every((url) => url.includes('/grpc/')), JSON.stringify(grpcFiltered));
+    await grpcPanel.select('#listen-type-filter', 'all');
+
+    // Motor CDP (escuta completa)
+    await worker.evaluate((tabId) => chrome.storage.session.set({
+      'webhutt.listenState': { active: true, engine: 'cdp', scope: { type: 'tab', tabId }, startedAt: Date.now() },
+    }), grpcTabId);
+    await delay(900);
+    await callGrpc('cdp');
+    await delay(900);
+    const cdpGrpcDb = await readCaptureDb(grpcPanel);
+    const cdpListCapture = cdpGrpcDb.exchanges.find((e) => e.source === 'cdp' && e.request.url.includes('ListProducts?motor=cdp'));
+    const cdpListBodies = cdpGrpcDb.bodies.find((b) => b.id === cdpListCapture?.id);
+    const cdpTextCapture = cdpGrpcDb.exchanges.find((e) => e.source === 'cdp' && e.request.url.includes('GetProduct?motor=cdp'));
+    const cdpTextBodies = cdpGrpcDb.bodies.find((b) => b.id === cdpTextCapture?.id);
+    check('gRPC/CDP: bytes da requisição e da resposta guardados em base64',
+      cdpListBodies?.requestBodyBase64 === 'AAAAAAQKAnAx' && cdpListBodies?.responseBodyBase64 === pageListBodies?.responseBodyBase64
+        && cdpTextBodies?.responseBodyBase64 === pageTextBodies?.responseBodyBase64,
+      JSON.stringify({ list: cdpListBodies && { req: cdpListBodies.requestBodyBase64, res: cdpListBodies.responseBodyBase64?.slice(0, 20) }, text: !!cdpTextBodies?.responseBodyBase64 }));
+    await worker.evaluate(() => chrome.storage.session.set({ 'webhutt.listenState': { active: false, engine: 'page', scope: { type: 'global' } } }));
+    await grpcPanel.reload();
+    await delay(700);
+    await clickGrpcItem('ListProducts?motor=cdp');
+    await delay(500);
+    const cdpCard = await readProtobufCard();
+    check('gRPC/CDP: inspetor mostra as mensagens com o .proto importado',
+      cdpCard.response.length === 2 && cdpCard.response[0].includes('"name": "Café"') && cdpCard.request[0]?.includes('"id": "p1"') && cdpCard.status === '0',
+      JSON.stringify(cdpCard));
+
+    // "Criar mock desta chamada": edita o JSON, reencoda com frames e trailers e o mock responde sem o servidor.
+    await clickGrpcItem('ListProducts?motor=pagina');
+    await delay(500);
+    await grpcPanel.click('[data-action="create-grpc-mock"]');
+    await grpcPanel.waitForSelector('dialog.protobuf-mock-dialog[open]', { timeout: 3000 });
+    await delay(300);
+    if (process.env.GRPC_SHOT_DIR) await grpcPanel.screenshot({ path: path.join(process.env.GRPC_SHOT_DIR, 'grpc-protobuf-mock.png') });
+    const mockDialog = await grpcPanel.evaluate(() => {
+      const textarea = document.querySelector('[data-protobuf-mock="json"]');
+      const original = textarea.value;
+      textarea.value = original.replace('"Café"', '"Mocado"');
+      textarea.dispatchEvent(new Event('input'));
+      return { focused: document.activeElement === textarea, hasCafe: original.includes('"Café"'), status: document.querySelector('[data-protobuf-mock="status"]').value };
+    });
+    await grpcPanel.click('.protobuf-mock-dialog [data-dialog-action="confirm"]');
+    await delay(500);
+    const [saveGrpcMock] = await grpcPanel.$$('xpath/.//div[contains(@class,"editor-actions")]//button[contains(., "Criar regra")]');
+    await saveGrpcMock?.click();
+    await delay(600);
+    const grpcRules = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'] ?? []);
+    const grpcMockRule = grpcRules.find((rule) => rule.match.url.includes('ListProducts'));
+    check('gRPC/mock: janela abre com o JSON das mensagens (foco no campo) e cria mock com arquivo binário',
+      mockDialog.focused && mockDialog.hasCafe && mockDialog.status === '0' && grpcMockRule?.mode === 'mock'
+        && grpcMockRule.response.body.type === 'file' && grpcMockRule.response.body.mimeType === 'application/grpc-web+proto',
+      JSON.stringify({ mockDialog, rule: grpcMockRule && { mode: grpcMockRule.mode, body: { ...grpcMockRule.response.body, dataBase64: undefined } } }));
+    const hitsBeforeMock = grpcServerHits;
+    await grpcPage.reload();
+    await delay(500);
+    const mocked = await grpcPage.evaluate(async () => {
+      const buffer = await fetch('/grpc/shop.v1.ProductService/ListProducts?motor=mock', {
+        method: 'POST', body: new Uint8Array([0, 0, 0, 0, 0]), headers: { 'content-type': 'application/grpc-web+proto' },
+      }).then((r) => r.arrayBuffer());
+      const bytes = new Uint8Array(buffer);
+      const view = new DataView(buffer);
+      const frames = [];
+      for (let offset = 0; offset + 5 <= bytes.length;) {
+        const length = view.getUint32(offset + 1);
+        frames.push({ flag: bytes[offset], text: new TextDecoder().decode(bytes.subarray(offset + 5, offset + 5 + length)) });
+        offset += 5 + length;
+      }
+      return frames;
+    });
+    check('gRPC/mock: a página recebe os frames reencodados (JSON editado) e os trailers, sem ir ao servidor',
+      mocked.length === 3 && mocked[0].text.includes('Mocado') && mocked[1].text.includes('Chá') && mocked[2].flag === 0x80
+        && mocked[2].text.includes('grpc-status: 0') && grpcServerHits === hitsBeforeMock,
+      JSON.stringify({ mocked, hits: grpcServerHits, hitsBeforeMock }));
+
+    check('gRPC/painel e página: sem erros de JavaScript', grpcPanelErrors.length === 0 && grpcPageErrors.length === 0,
+      [...grpcPanelErrors, ...grpcPageErrors].join(' | '));
+    await grpcPanel.close();
+    await grpcPage.close();
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.remove(['webhutt.protoFiles', 'webhutt.protoTypeBindings']));
+  }
+
+  // ── Relatório de bug (.zip + Markdown) e busca no conteúdo de todo o tráfego (motores página e CDP) ──
+  {
+    const bugPage = await browser.newPage();
+    const bugPageErrors = [];
+    bugPage.on('pageerror', (e) => bugPageErrors.push(e.message));
+    await bugPage.goto(`${origin}/page?bug=1`);
+    const bugTabId = await getTabId('bug=1');
+    await setRules([makeRule({
+      name: 'regra do bug', scope: { type: 'tab', tabId: bugTabId },
+      match: { url: '/api/status', matchType: 'contains', methods: [] },
+      response: { headers: [{ name: 'X-Bug', value: '1' }], body: { type: 'none' } },
+    })]);
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.trafficAssertions': [{
+      id: 'assert-bug', name: 'status do bug', enabled: true, match: { url: '/api/status', matchType: 'contains', methods: [] },
+      checks: [{ type: 'status', statuses: '2xx' }], createdAt: 1, updatedAt: 1,
+    }] }));
+    // Motor página: um 500, o pedido (id só no body) e um Bearer + CPF na URL (para a máscara).
+    await worker.evaluate((tabId) => chrome.storage.session.set({
+      'webhutt.listenState': { active: true, engine: 'page', scope: { type: 'tab', tabId }, startedAt: Date.now() },
+    }), bugTabId);
+    await delay(400);
+    await bugPage.evaluate(async () => {
+      await fetch('/api/status?code=500').then((r) => r.text());
+      await fetch('/api/order?kind=pagina').then((r) => r.text());
+      await fetch('/api/echo?cpf=12345678909', { headers: { Authorization: 'Bearer segredo-do-bug' } }).then((r) => r.text());
+    });
+    await delay(600);
+    // Motor CDP (Escuta completa): outro pedido, gravado pelo domínio Network.
+    await worker.evaluate((tabId) => chrome.storage.session.set({
+      'webhutt.listenState': { active: true, engine: 'cdp', scope: { type: 'tab', tabId }, startedAt: Date.now() },
+    }), bugTabId);
+    await delay(800);
+    await bugPage.evaluate(() => fetch('/api/order?kind=cdp').then((r) => r.text()));
+    await delay(900);
+    await worker.evaluate(() => chrome.storage.session.set({ 'webhutt.listenState': { active: false, engine: 'page', scope: { type: 'global' } } }));
+    await delay(300);
+
+    // Janela do relatório (aberta como aba): prévia, caixas, print, .zip e Markdown.
+    const report = await browser.newPage();
+    const reportErrors = [];
+    report.on('pageerror', (e) => reportErrors.push(e.message));
+    await report.setViewport({ width: 1240, height: 980 });
+    await report.goto(`chrome-extension://${extensionId}/bug-report.html?tabId=${bugTabId}`);
+    await report.waitForSelector('#bug-report-markdown', { timeout: 5000 });
+    await report.waitForFunction(() => !document.querySelector('#bug-report-screenshot [role="status"]')
+      && !!document.querySelector('#bug-report-screenshot img, #bug-report-screenshot .status-warn'), { timeout: 8000 }).catch(() => undefined);
+    await report.evaluate(() => {
+      Object.defineProperty(navigator.clipboard, 'writeText', { value: async (text) => { window.__copiedText = text; } });
+      const createObjectUrl = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = (blob) => { window.__downloadedBlob = blob; return createObjectUrl(blob); };
+      HTMLAnchorElement.prototype.click = function preventDownload() {};
+    });
+    await report.type('#bug-report-summary', 'Total zera para o CPF 123.456.789-09');
+    await report.type('#bug-report-steps', 'Abrir o carrinho\nAplicar o cupom');
+    await report.type('#bug-report-expected', 'Total com desconto');
+    await delay(300);
+    const reportUi = await report.evaluate(() => ({
+      includes: Object.fromEntries([...document.querySelectorAll('[data-include]')].map((input) => [input.dataset.include, { checked: input.checked, disabled: input.disabled }])),
+      consoleHelp: document.getElementById('bug-report-include-console-help')?.textContent ?? '',
+      screenshot: !!document.querySelector('.bug-report-screenshot-image'),
+      screenshotText: document.getElementById('bug-report-screenshot')?.textContent ?? '',
+      files: [...document.querySelectorAll('#bug-report-files [data-file]')].map((item) => item.dataset.file),
+      preview: document.getElementById('bug-report-markdown')?.textContent ?? '',
+      labelled: [...document.querySelectorAll('#bug-report-root input, #bug-report-root textarea, #bug-report-root select')]
+        .every((control) => control.labels?.length || control.getAttribute('aria-label') || control.getAttribute('aria-labelledby')),
+    }));
+    check('relatório de bug: janela junta HAR, print, regras, asserção e explica o console sem sessão',
+      reportUi.includes.har?.checked && reportUi.includes.screenshot?.checked && reportUi.screenshot && reportUi.includes.rules?.checked
+      && reportUi.consoleHelp.includes('Gravar sessão') && reportUi.labelled
+      && JSON.stringify(reportUi.files) === JSON.stringify(['RELATORIO.md', 'trafego.har', 'print.png', 'regras-ativas.json']),
+      JSON.stringify({ ...reportUi, preview: reportUi.preview.slice(0, 200) }));
+    await report.screenshot({ path: path.join(screenshotDir, 'relatorio-bug.png'), fullPage: true });
+
+    await report.click('#bug-report-download');
+    await report.waitForFunction(() => !!window.__downloadedBlob, { timeout: 5000 }).catch(() => undefined);
+    const zipBase64 = await report.evaluate(async () => {
+      if (!window.__downloadedBlob) return '';
+      const bytes = new Uint8Array(await window.__downloadedBlob.arrayBuffer());
+      let binary = '';
+      bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
+      return btoa(binary);
+    });
+    const zipDir = await mkdtemp(path.join(tmpdir(), 'webhutt-bug-zip-'));
+    const zipPath = path.join(zipDir, 'pacote.zip');
+    await writeFile(zipPath, Buffer.from(zipBase64, 'base64'));
+    const unzipTest = spawnSync('unzip', ['-t', zipPath], { encoding: 'utf8' });
+    const zipNames = (spawnSync('unzip', ['-Z1', zipPath], { encoding: 'utf8' }).stdout ?? '').trim().split('\n');
+    const readZipBytes = (name) => spawnSync('unzip', ['-p', zipPath, name]).stdout ?? Buffer.alloc(0);
+    const zipMarkdown = readZipBytes('RELATORIO.md').toString('utf8');
+    let zipHar = { log: { entries: [] } };
+    try { zipHar = JSON.parse(readZipBytes('trafego.har').toString('utf8')); } catch { /* checagem abaixo falha */ }
+    const zipPng = readZipBytes('print.png');
+    const harUrls = zipHar.log.entries.map((entry) => entry.request.url);
+    check('relatório de bug: .zip válido (unzip -t) com RELATORIO.md, HAR dos dois motores, print PNG e regras',
+      unzipTest.status === 0 && zipNames.includes('RELATORIO.md') && zipNames.includes('regras-ativas.json')
+      && harUrls.some((url) => url.includes('kind=pagina')) && harUrls.some((url) => url.includes('kind=cdp'))
+      && zipPng.subarray(1, 4).toString() === 'PNG',
+      JSON.stringify({ test: (unzipTest.stdout ?? '').slice(-80) + (unzipTest.stderr ?? ''), zipNames, harUrls }));
+    check('relatório de bug: Markdown com Resumo, Passos, Esperado, Obtido, Ambiente, 500 e a regra ativa',
+      ['## Resumo', '## Passos para reproduzir', '## Resultado esperado', '## Resultado obtido', '## Ambiente', '## Requisições com erro', '## Regras ativas']
+        .every((heading) => zipMarkdown.includes(heading))
+      && zipMarkdown.includes('1. Abrir o carrinho\n2. Aplicar o cupom') && /\| GET \| 500 [^|]*\| [^|]*\/api\/status\?code=500/.test(zipMarkdown)
+      && zipMarkdown.includes('**regra do bug**') && zipMarkdown.includes('status do bug') && zipMarkdown.includes('Console não gravado'),
+      zipMarkdown.slice(0, 1500));
+    const harText = JSON.stringify(zipHar);
+    check('relatório de bug: Máscara LGPD no Markdown e no HAR (CPF e Bearer)',
+      !zipMarkdown.includes('123.456.789-09') && zipMarkdown.includes('123.***.***-09') && !harText.includes('segredo-do-bug')
+      && !harText.includes('12345678909') && !harText.includes('123.456.789-09') && harText.includes('kind=pagina'),
+      JSON.stringify({ md: zipMarkdown.slice(0, 200) }));
+    // Pelo DOM: o toast do download pode estar sobre o botão.
+    await report.evaluate(() => document.getElementById('bug-report-copy').click());
+    await delay(200);
+    const copied = await report.evaluate(() => ({ text: window.__copiedText ?? '', preview: document.getElementById('bug-report-markdown')?.textContent ?? '' }));
+    check('relatório de bug: "Copiar Markdown" leva o texto para colar no Jira/Azure DevOps (sem a lista de anexos)',
+      copied.text.startsWith('# Bug: Total zera para o CPF 123.***.***-09') && copied.text.includes('## Regras ativas')
+      && !copied.text.includes('## Anexos') && copied.preview.includes('## Anexos'), copied.text.slice(0, 300));
+    // Desmarcar o HAR tira o arquivo da lista.
+    await report.click('#bug-report-include-har');
+    await delay(200);
+    const filesWithoutHar = await report.$$eval('#bug-report-files [data-file]', (items) => items.map((item) => item.dataset.file));
+    check('relatório de bug: desmarcar o HAR tira o arquivo do .zip', !filesWithoutHar.includes('trafego.har') && filesWithoutHar.includes('RELATORIO.md'),
+      JSON.stringify(filesWithoutHar));
+    check('relatório de bug: sem erros de JavaScript', reportErrors.length === 0 && bugPageErrors.length === 0, [...reportErrors, ...bugPageErrors].join(' | '));
+    await rm(zipDir, { recursive: true, force: true });
+    await report.close();
+
+    // Sessão gravada (seção "Gravar sessão"): passos e console vêm dela.
+    const sessionMeta = await worker.evaluate(() => new Promise((resolve) => {
+      const open = indexedDB.open('webhutt-sessions');
+      open.onsuccess = () => {
+        const request = open.result.transaction('sessions').objectStore('sessions').getAll();
+        request.onsuccess = () => resolve(request.result.find((meta) => meta.url.includes('/session-page')) ?? null);
+      };
+      open.onerror = () => resolve(null);
+    }));
+    if (sessionMeta) {
+      const sessionReport = await browser.newPage();
+      await sessionReport.goto(`chrome-extension://${extensionId}/bug-report.html?tabId=${sessionMeta.tabId}&sessionId=${sessionMeta.id}`);
+      await sessionReport.waitForFunction(() => document.getElementById('bug-report-steps')?.value, { timeout: 5000 }).catch(() => undefined);
+      const fromSession = await sessionReport.evaluate(() => ({
+        steps: document.getElementById('bug-report-steps')?.value ?? '',
+        preview: document.getElementById('bug-report-markdown')?.textContent ?? '',
+      }));
+      check('relatório de bug: com sessão gravada, os passos e os erros do console vêm dela', fromSession.steps.includes('Clicar em botão "Salvar"')
+        && fromSession.preview.includes('erro de teste da sessão') && fromSession.preview.includes('erro nao tratado de teste'),
+        JSON.stringify(fromSession).slice(0, 600));
+      await sessionReport.close();
+    } else {
+      check('relatório de bug: sessão gravada da seção anterior disponível', false, 'sessão não encontrada');
+    }
+
+    // Popup: o botão abre a janela do relatório da aba atual.
+    const bugPopup = await browser.newPage();
+    await bugPopup.goto(`chrome-extension://${extensionId}/popup.html`);
+    await bugPage.bringToFront();
+    await bugPopup.reload();
+    await bugPopup.waitForSelector('#bug-report', { timeout: 3000 });
+    const reportTargetPromise = browser.waitForTarget((target) => target.url().includes(`bug-report.html?tabId=${bugTabId}`), { timeout: 5000 }).catch(() => undefined);
+    await bugPopup.evaluate(() => document.getElementById('bug-report').click());
+    const popupReportTarget = await reportTargetPromise;
+    check('relatório de bug: botão do popup abre a janela da aba atual', !!popupReportTarget, popupReportTarget?.url() ?? 'não abriu');
+    const popupReportPage = await popupReportTarget?.page().catch(() => undefined);
+    await popupReportPage?.close().catch(() => undefined);
+    if (!bugPopup.isClosed()) await bugPopup.close().catch(() => undefined);
+
+    // Painel → Escuta → Buscar no conteúdo (Ctrl+Shift+F): acha o id que só está no body da resposta.
+    const searchPanel = await browser.newPage();
+    const searchErrors = [];
+    searchPanel.on('pageerror', (e) => searchErrors.push(e.message));
+    await searchPanel.setViewport({ width: 1400, height: 1000 });
+    await searchPanel.goto(`chrome-extension://${extensionId}/panel.html?view=rules`);
+    await searchPanel.waitForSelector('#listen-content-search-toggle', { timeout: 5000 });
+    await delay(400);
+    await searchPanel.keyboard.down('Control');
+    await searchPanel.keyboard.down('Shift');
+    await searchPanel.keyboard.press('KeyF');
+    await searchPanel.keyboard.up('Shift');
+    await searchPanel.keyboard.up('Control');
+    await delay(200);
+    const shortcutState = await searchPanel.evaluate(() => ({
+      focused: document.activeElement?.id,
+      listenVisible: !document.getElementById('listen-view').classList.contains('hidden'),
+      expanded: document.getElementById('listen-content-search-toggle').getAttribute('aria-expanded'),
+    }));
+    check('busca no conteúdo: Ctrl+Shift+F vai para a Escuta e foca a busca', shortcutState.focused === 'traffic-search-input'
+      && shortcutState.listenVisible && shortcutState.expanded === 'true', JSON.stringify(shortcutState));
+    const runContentSearch = async (text, { regex = false } = {}) => {
+      await searchPanel.evaluate((isRegex) => {
+        const box = document.getElementById('traffic-search-regex');
+        if (box.checked !== isRegex) box.click();
+      }, regex);
+      await searchPanel.evaluate(() => { document.getElementById('traffic-search-input').value = ''; });
+      await searchPanel.type('#traffic-search-input', text);
+      await delay(450); // a digitação reinicia a busca: espera a pausa e a última começar
+      await searchPanel.waitForFunction(() => document.getElementById('traffic-search-results')?.getAttribute('aria-busy') === 'false', { timeout: 8000 })
+        .catch(() => undefined);
+      return searchPanel.evaluate(() => ({
+        status: document.getElementById('traffic-search-status')?.textContent ?? '',
+        isError: document.getElementById('traffic-search-status')?.classList.contains('status-error'),
+        results: [...document.querySelectorAll('.traffic-search-result')].map((item) => ({
+          url: item.querySelector('.traffic-search-result-url')?.textContent ?? '',
+          locations: [...item.querySelectorAll('.traffic-search-hit')].map((hit) => hit.dataset.location),
+          mark: item.querySelector('mark')?.textContent ?? '',
+        })),
+      }));
+    };
+    const pageSearch = await runContentSearch('pedido-e2e-pagina-7731');
+    check('busca no conteúdo (motor página): acha o id que só está no body da resposta', pageSearch.results.length === 1
+      && pageSearch.results[0].url.includes('kind=pagina') && JSON.stringify(pageSearch.results[0].locations) === '["responseBody"]'
+      && pageSearch.results[0].mark === 'pedido-e2e-pagina-7731', JSON.stringify(pageSearch));
+    await searchPanel.screenshot({ path: path.join(screenshotDir, 'busca-conteudo.png') });
+    await searchPanel.click('.traffic-search-result');
+    await delay(500);
+    const inspector = await searchPanel.evaluate(() => ({
+      url: document.querySelector('#listen-detail .listen-detail-url')?.textContent ?? '',
+      highlights: CSS.highlights.get('webhuttbr-traffic-search')?.size ?? 0,
+      highlighted: [...(CSS.highlights.get('webhuttbr-traffic-search') ?? [])].map((range) => range.toString()),
+    }));
+    check('busca no conteúdo: clicar abre no inspetor com o trecho marcado', inspector.url.includes('kind=pagina') && inspector.highlights >= 1
+      && inspector.highlighted.every((text) => text === 'pedido-e2e-pagina-7731'), JSON.stringify(inspector));
+    await searchPanel.screenshot({ path: path.join(screenshotDir, 'busca-conteudo-inspetor.png') });
+    const cdpSearch = await runContentSearch('pedido-e2e-cdp-7731');
+    check('busca no conteúdo (motor CDP): acha o id no body gravado pela Escuta completa', cdpSearch.results.length >= 1
+      && cdpSearch.results.every((result) => result.url.includes('kind=cdp') && result.locations.includes('responseBody')), JSON.stringify(cdpSearch));
+    const regexSearch = await runContentSearch('pedido-e2e-(pagina|cdp)-\\d+', { regex: true });
+    const headerSearch = await runContentSearch('x-bug', { regex: false });
+    const invalidSearch = await runContentSearch('pedido-(', { regex: true });
+    check('busca no conteúdo: regex acha os dois motores; header pelo nome; regex inválida avisa',
+      regexSearch.results.length >= 2 && headerSearch.results.some((result) => result.locations.includes('responseHeader'))
+      && invalidSearch.isError && invalidSearch.results.length === 0,
+      JSON.stringify({ regex: regexSearch.results.length, header: headerSearch.results, invalid: invalidSearch.status }));
+    // Esc com a busca vazia fecha a seção e o foco volta ao botão.
+    await searchPanel.evaluate(() => { document.getElementById('traffic-search-input').value = ''; });
+    await searchPanel.focus('#traffic-search-input');
+    await searchPanel.keyboard.press('Escape');
+    await delay(200);
+    const closed = await searchPanel.evaluate(() => ({
+      hidden: document.getElementById('listen-content-search').classList.contains('hidden'), focused: document.activeElement?.id,
+    }));
+    check('busca no conteúdo: Esc fecha e devolve o foco ao botão', closed.hidden && closed.focused === 'listen-content-search-toggle', JSON.stringify(closed));
+    check('busca no conteúdo: sem erros de JavaScript', searchErrors.length === 0, searchErrors.join(' | '));
+    await searchPanel.close();
+    await bugPage.close();
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.trafficAssertions'));
+  }
+
+  // ── Dados brasileiros ({{cpf}}…, rótulo #) nos dois motores; menu no editor; "Gerar com IA" (indisponível e com IA falsa) ──
+  {
+    const isValidCpfE2e = (text) => {
+      const d = String(text ?? '').replace(/\D/g, '');
+      if (d.length !== 11 || /^(\d)\1{10}$/.test(d)) return false;
+      const digit = (n) => {
+        let sum = 0;
+        for (let i = 0; i < n; i++) sum += Number(d[i]) * (n + 1 - i);
+        const rest = (sum * 10) % 11;
+        return rest === 10 ? 0 : rest;
+      };
+      return digit(9) === Number(d[9]) && digit(10) === Number(d[10]);
+    };
+    const isValidCnpjE2e = (text) => {
+      const c = String(text ?? '').replace(/[./-]/g, '');
+      if (!/^[0-9A-Z]{12}\d{2}$/.test(c)) return false;
+      const digit = (n) => {
+        const weights = n === 12 ? [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2] : [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+        let sum = 0;
+        for (let i = 0; i < n; i++) sum += (c.charCodeAt(i) - 48) * weights[i];
+        const rest = sum % 11;
+        return rest < 2 ? 0 : 11 - rest;
+      };
+      return digit(12) === Number(c[12]) && digit(13) === Number(c[13]);
+    };
+    const brBody = '{"cpf":"{{cpf}}","cliente":"{{cpf.formatado#cliente}}","mesmo":"{{cpf#cliente}}","cnpj":"{{cnpj.formatado}}",'
+      + '"alfa":"{{cnpj.alfanumerico}}","celular":"{{celular.formatado}}","cep":"{{cep#e}}","uf":"{{uf#e}}","pix":"{{pix}}","outro":"{{naoExiste}}"}';
+    const makeBrRule = (engine) => makeRule({
+      name: `dados BR ${engine}`, engine, mode: 'mock', templatesEnabled: true,
+      match: { url: '/api/dados-br', matchType: 'contains', methods: [] },
+      response: { headers: [{ name: 'X-Cpf', value: '{{cpf#cliente}}' }], body: { type: 'replace', content: brBody } },
+    });
+    const fetchBr = (page) => page.evaluate(async () => {
+      const read = () => fetch('/api/dados-br').then(async (r) => ({ header: r.headers.get('x-cpf'), body: await r.json() }));
+      return { first: await read(), second: await read() };
+    });
+    const checkBr = (engine, result) => {
+      const { first, second } = result;
+      check(`${engine}: {{cpf}}/{{cnpj.formatado}}/{{cnpj.alfanumerico}} com dígitos válidos, celular e Pix no formato`,
+        isValidCpfE2e(first.body.cpf) && /^\d{11}$/.test(first.body.cpf) && isValidCnpjE2e(first.body.cnpj) && /\//.test(first.body.cnpj)
+          && isValidCnpjE2e(first.body.alfa) && /^\(\d{2}\) 9\d{4}-\d{4}$/.test(first.body.celular)
+          && /^[0-9a-f]{8}-[0-9a-f]{4}-4/.test(first.body.pix) && first.body.outro === '{{naoExiste}}',
+        JSON.stringify(first));
+      check(`${engine}: {{cpf#cliente}} repete o mesmo CPF no header e no body (com e sem máscara) e muda na resposta seguinte`,
+        first.body.mesmo === first.body.cliente.replace(/\D/g, '') && first.header === first.body.mesmo && isValidCpfE2e(first.body.cliente)
+          && second.body.mesmo !== first.body.mesmo && /^\d{8}$/.test(first.body.cep) && /^[A-Z]{2}$/.test(first.body.uf),
+        JSON.stringify({ first, second }));
+    };
+    await setRules([makeBrRule('page')]);
+    await pageB.reload();
+    await delay(300);
+    checkBr('page', await fetchBr(pageB));
+    await setRules([makeBrRule('cdp')]);
+    await delay(800);
+    checkBr('cdp', await fetchBr(pageB));
+
+    // Editor: menu "Inserir dado brasileiro" com rótulo; "Gerar com IA" sem a IA (headless não tem o modelo).
+    const brEditorRule = makeRule({
+      name: 'editor dados BR', mode: 'mock', match: { url: '/api/dados-br', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'replace', content: '{"cpf": ""}' } },
+    });
+    await setRules([brEditorRule]);
+    const brPanel = await browser.newPage();
+    await brPanel.setViewport({ width: 1400, height: 1000 });
+    const brPanelErrors = [];
+    brPanel.on('pageerror', (e) => brPanelErrors.push(e.message));
+    await brPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${brEditorRule.id}`);
+    await delay(500);
+    await openEditorStep(brPanel, 'response');
+    await brPanel.$eval('details.br-data-menu > summary', (summary) => { summary.scrollIntoView({ block: 'center' }); summary.click(); });
+    await delay(150);
+    await brPanel.evaluate(() => {
+      const textarea = document.querySelector('.body-generator-tools ~ textarea');
+      textarea.setSelectionRange(9, 9);
+      const label = document.querySelector('.br-data-label');
+      label.value = 'cliente';
+      label.dispatchEvent(new Event('input'));
+    });
+    await brPanel.$eval('[data-br-variable="cpf.formatado"]', (chip) => chip.scrollIntoView({ block: 'center' }));
+    await brPanel.click('[data-br-variable="cpf.formatado"]');
+    await delay(150);
+    const brMenuState = await brPanel.evaluate(() => ({
+      value: document.querySelector('.body-generator-tools ~ textarea').value,
+      chips: document.querySelectorAll('.br-data-chip').length,
+      title: document.querySelector('[data-br-variable="cnpj.formatado"]')?.title ?? '',
+      open: document.querySelector('details.br-data-menu').open,
+    }));
+    check('UI/dados BR: menu agrupado insere {{cpf.formatado#cliente}} no cursor; o título mostra um exemplo',
+      brMenuState.value === '{"cpf": "{{cpf.formatado#cliente}}"}' && brMenuState.chips >= 30 && brMenuState.open
+        && /\d{2}\.\d{3}\.\d{3}\/0001-\d{2}/.test(brMenuState.title),
+      JSON.stringify(brMenuState));
+    await delay(1600); // salvamento automático
+    const savedBrBody = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'][0].response.body);
+    check('UI/dados BR: o texto inserido é salvo na regra', savedBrBody.content === '{"cpf": "{{cpf.formatado#cliente}}"}', JSON.stringify(savedBrBody));
+    await brPanel.$eval('.body-generator-tools', (el) => el.scrollIntoView({ block: 'start' }));
+    await brPanel.screenshot({ path: path.join(screenshotDir, 'dados-br-menu.png') });
+
+    await brPanel.click('.ai-mock-open');
+    await brPanel.waitForSelector('dialog.ai-mock-dialog[open]', { timeout: 3000 });
+    await brPanel.waitForFunction(() => document.querySelector('.ai-mock-status')?.dataset.state !== 'checking', { timeout: 3000 });
+    const aiUnavailable = await brPanel.evaluate(() => ({
+      state: document.querySelector('.ai-mock-status').dataset.state,
+      status: document.querySelector('.ai-mock-status').textContent,
+      privacy: document.querySelector('.ai-mock-privacy')?.textContent ?? '',
+      howToOpen: document.querySelector('.ai-mock-howto-details').open,
+      generateDisabled: document.querySelector('.ai-mock-generate').disabled,
+      focus: document.activeElement?.id,
+      hasApi: 'LanguageModel' in globalThis,
+    }));
+    await brPanel.screenshot({ path: path.join(screenshotDir, 'ia-indisponivel.png') });
+    check('UI/IA: sem a IA embutida, a janela diz o motivo, mostra como habilitar e desliga Gerar (nada sai da máquina)',
+      ['unsupported', 'unavailable'].includes(aiUnavailable.state) && aiUnavailable.status.length > 20 && aiUnavailable.howToOpen
+        && aiUnavailable.generateDisabled && aiUnavailable.privacy.includes('Nada') && aiUnavailable.focus === 'ai-mock-description',
+      JSON.stringify(aiUnavailable));
+    await brPanel.keyboard.press('Escape');
+    await delay(200);
+    const afterEscape = await brPanel.evaluate(() => ({
+      open: !!document.querySelector('dialog.ai-mock-dialog'),
+      focus: document.activeElement?.classList.contains('ai-mock-open'),
+    }));
+    check('UI/IA: Esc fecha a janela e o foco volta ao botão', !afterEscape.open && afterEscape.focus, JSON.stringify(afterEscape));
+    await brPanel.close();
+
+    // IA falsa injetada na página do painel: modelo por baixar (progresso) e resposta com CPF inválido do "modelo".
+    const aiPanel = await browser.newPage();
+    await aiPanel.setViewport({ width: 1400, height: 1000 });
+    const aiPanelErrors = [];
+    aiPanel.on('pageerror', (e) => aiPanelErrors.push(e.message));
+    await aiPanel.evaluateOnNewDocument(() => {
+      window.__aiCalls = [];
+      globalThis.LanguageModel = {
+        availability: async () => 'downloadable',
+        create: async (options) => {
+          window.__aiCalls.push({ create: { system: options.initialPrompts?.[0]?.role, outputs: options.expectedOutputs } });
+          const monitor = { addEventListener: (_type, listener) => { window.__aiProgress = listener; } };
+          options.monitor?.(monitor);
+          for (const loaded of [0.25, 0.6, 1]) {
+            window.__aiProgress?.({ loaded });
+            await new Promise((resolve) => setTimeout(resolve, 120));
+          }
+          return {
+            prompt: async (input, promptOptions) => {
+              window.__aiCalls.push({ prompt: input, hasConstraint: !!promptOptions?.responseConstraint });
+              return '```json\n[{"id":1,"status":"pago","cliente":{"nome":"Fulano","cpf":"111.222.333-00"}},{"id":2,"status":"enviado","cliente":{"nome":"Ciclana","cpf":"000"}}]\n```';
+            },
+            destroy: () => window.__aiCalls.push('destroy'),
+          };
+        },
+      };
+    });
+    await aiPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${brEditorRule.id}`);
+    await delay(500);
+    await openEditorStep(aiPanel, 'response');
+    await aiPanel.$eval('.ai-mock-open', (button) => button.scrollIntoView({ block: 'center' }));
+    await aiPanel.click('.ai-mock-open');
+    await aiPanel.waitForSelector('dialog.ai-mock-dialog[open]', { timeout: 3000 });
+    await aiPanel.waitForFunction(() => document.querySelector('.ai-mock-status')?.dataset.state === 'downloadable', { timeout: 3000 });
+    await aiPanel.keyboard.type('lista de 2 pedidos com status e cliente');
+    await aiPanel.click('.ai-mock-generate');
+    await delay(150);
+    const downloading = await aiPanel.evaluate(() => ({
+      state: document.querySelector('.ai-mock-status').dataset.state,
+      progressVisible: !document.querySelector('.ai-mock-progress').hidden,
+      generateDisabled: document.querySelector('.ai-mock-generate').disabled,
+    }));
+    await aiPanel.waitForSelector('.ai-mock-accept:not([hidden])', { timeout: 5000 });
+    const aiGenerated = await aiPanel.evaluate(() => ({
+      preview: document.querySelector('.ai-mock-preview').textContent,
+      note: document.querySelector('.ai-mock-preview-note').textContent,
+      calls: window.__aiCalls,
+      focus: document.activeElement?.classList.contains('ai-mock-accept'),
+    }));
+    check('UI/IA: modelo por baixar mostra o progresso; o clique em Gerar baixa e gera',
+      downloading.state === 'downloading' && downloading.progressVisible && downloading.generateDisabled,
+      JSON.stringify(downloading));
+    let previewJson;
+    try {
+      previewJson = JSON.parse(aiGenerated.preview);
+    } catch {
+      previewJson = undefined;
+    }
+    check('UI/IA: prévia com o JSON validado (sem a cerca ```), CPF do modelo trocado por {{cpf}}, sessão destruída',
+      previewJson?.length === 2 && previewJson[0].cliente.cpf === '{{cpf}}' && previewJson[0].cliente.nome === '{{nome.completo}}'
+        && previewJson[1].status === 'enviado' && aiGenerated.note.includes('4') && aiGenerated.focus
+        && aiGenerated.calls[0].create.system === 'system' && aiGenerated.calls[1].hasConstraint
+        && aiGenerated.calls[1].prompt.includes('lista de 2 pedidos') && aiGenerated.calls.at(-1) === 'destroy',
+      JSON.stringify(aiGenerated));
+    await aiPanel.screenshot({ path: path.join(screenshotDir, 'ia-previa.png') });
+    await aiPanel.click('.ai-mock-accept');
+    await delay(200);
+    const accepted = await aiPanel.evaluate(() => ({
+      dialog: !!document.querySelector('dialog.ai-mock-dialog'),
+      value: document.querySelector('.body-generator-tools ~ textarea').value,
+      badge: document.querySelector('.json-live-badge')?.textContent ?? '',
+    }));
+    check('UI/IA: "Usar este JSON" fecha a janela e põe o JSON no body (selo de JSON válido)',
+      !accepted.dialog && JSON.parse(accepted.value)[1].cliente.cpf === '{{cpf}}' && accepted.badge.includes('JSON válido'),
+      JSON.stringify(accepted));
+    await delay(1600);
+    const savedAiBody = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'][0].response.body);
+    check('UI/IA: o body gerado é salvo na regra e não há erros de JavaScript',
+      savedAiBody.content.includes('{{nome.completo}}') && brPanelErrors.length === 0 && aiPanelErrors.length === 0,
+      JSON.stringify({ savedAiBody, brPanelErrors, aiPanelErrors }));
+    await aiPanel.close();
+    await setRules([]);
+  }
+
+  // ── Mock com memória (CRUD) e limite de chamadas (429): fetch e XHR nos dois motores, reload, reset e janela ──
+  {
+    const crudSeed = '[{"id":1,"name":"Ana","status":"ativo"},{"id":2,"name":"Bia","status":"inativo"}]';
+    const makeCrudRule = (engine, base) => makeRule({
+      name: `crud ${engine}`, engine, mode: 'mock', match: { url: base, matchType: 'contains', methods: [] },
+      response: { headers: [{ name: 'X-Crud', value: engine }], body: { type: 'none' } }, crud: { basePath: base, seed: crudSeed },
+    });
+    const pageCrud = makeCrudRule('page', '/api/crud-page/users');
+    const cdpCrud = makeCrudRule('cdp', '/api/crud-cdp/users');
+    const crudErrors = [];
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.crudResources'));
+    await setRules([pageCrud, cdpCrud]);
+    await delay(800); // reconciliação: debugger na aba nova
+    const crudPage = await browser.newPage();
+    crudPage.on('pageerror', (e) => crudErrors.push(e.message));
+    await crudPage.goto(`${origin}/page?aba=crud`);
+    await delay(300);
+
+    const runCrudFetchFlow = (base) => crudPage.evaluate(async (b) => {
+      const read = async (r) => ({ status: r.status, body: r.status === 204 ? null : await r.json(), total: r.headers.get('x-total-count'), engine: r.headers.get('x-crud') });
+      const send = (url, method, body) => fetch(url, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }).then(read);
+      const list = await send(b, 'GET');
+      const created = await send(b, 'POST', { name: 'Caio', status: 'ativo' });
+      const one = await send(`${b}/${created.body.id}`, 'GET');
+      const put = await send(`${b}/1`, 'PUT', { name: 'Ana Maria', status: 'ativo' });
+      const patch = await send(`${b}/2`, 'PATCH', { status: 'ativo' });
+      const removed = await send(`${b}/2`, 'DELETE');
+      const missing = await send(`${b}/2`, 'GET');
+      const filtered = await send(`${b}?status=ativo&_page=1&_limit=1`, 'GET');
+      return { list, created, one, put, patch, removed, missing, filtered };
+    }, base);
+    const isCrudFetchFlowOk = (flow, engine) => flow.list.status === 200 && flow.list.body.length === 2 && flow.list.total === '2' && flow.list.engine === engine
+      && flow.created.status === 201 && flow.created.body.id === 3 && flow.one.status === 200 && flow.one.body.name === 'Caio'
+      && flow.put.status === 200 && flow.put.body.name === 'Ana Maria' && flow.put.body.id === 1
+      && flow.patch.status === 200 && flow.patch.body.status === 'ativo' && flow.patch.body.name === 'Bia'
+      && flow.removed.status === 204 && flow.missing.status === 404
+      && flow.filtered.status === 200 && flow.filtered.total === '2' && flow.filtered.body.length === 1 && flow.filtered.body[0].id === 1;
+    const runCrudXhrFlow = (base) => crudPage.evaluate((b) => {
+      const send = (method, url, body) => new Promise((resolve) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open(method, url);
+        xhr.setRequestHeader('content-type', 'application/json');
+        xhr.onload = () => resolve({ status: xhr.status, text: xhr.responseText });
+        xhr.onerror = () => resolve({ status: -1 });
+        xhr.send(body === undefined ? null : JSON.stringify(body));
+      });
+      return (async () => {
+        const created = await send('POST', b, { name: 'Xavier' });
+        const list = await send('GET', b);
+        const removed = await send('DELETE', `${b}/1`);
+        const after = await send('GET', `${b}/1`);
+        return { created: { status: created.status, body: JSON.parse(created.text) }, list: JSON.parse(list.text).map((u) => u.id), removed: removed.status, after: after.status };
+      })();
+    }, base);
+    const isCrudXhrFlowOk = (flow) => flow.created.status === 201 && flow.created.body.id === 4 && flow.created.body.name === 'Xavier'
+      && flow.list.join() === '1,3,4' && flow.removed === 204 && flow.after === 404;
+
+    const pageFetchFlow = await runCrudFetchFlow(pageCrud.match.url);
+    check('crud/page/fetch: lista, cria (201), lê, PUT, PATCH, DELETE (204), 404, filtro e paginação', isCrudFetchFlowOk(pageFetchFlow, 'page'), JSON.stringify(pageFetchFlow));
+    const pageXhrFlow = await runCrudXhrFlow(pageCrud.match.url);
+    check('crud/page/XHR: cria, lista, apaga e 404 depois', isCrudXhrFlowOk(pageXhrFlow), JSON.stringify(pageXhrFlow));
+    const cdpFetchFlow = await runCrudFetchFlow(cdpCrud.match.url);
+    check('crud/cdp/fetch: lista, cria (201), lê, PUT, PATCH, DELETE (204), 404, filtro e paginação', isCrudFetchFlowOk(cdpFetchFlow, 'cdp'), JSON.stringify(cdpFetchFlow));
+    const cdpXhrFlow = await runCrudXhrFlow(cdpCrud.match.url);
+    check('crud/cdp/XHR: cria, lista, apaga e 404 depois', isCrudXhrFlowOk(cdpXhrFlow), JSON.stringify(cdpXhrFlow));
+
+    // Recarregar a página não perde os dados (ficam no service worker).
+    await crudPage.reload();
+    await delay(300);
+    const listIds = (base) => crudPage.evaluate(async (b) => (await (await fetch(b)).json()).map((u) => u.id).join(), base);
+    const afterReload = { page: await listIds(pageCrud.match.url), cdp: await listIds(cdpCrud.match.url) };
+    check('crud: dados continuam depois de recarregar a página (page e cdp)', afterReload.page === '3,4' && afterReload.cdp === '3,4', JSON.stringify(afterReload));
+
+    // Mesma regra trocando de motor: os dados são os mesmos (um só dono no service worker).
+    await setRules([{ ...pageCrud, engine: 'cdp', response: { ...pageCrud.response, headers: [{ name: 'X-Crud', value: 'trocada' }] }, updatedAt: Date.now() }, cdpCrud]);
+    await delay(800);
+    const sameDataOtherEngine = await crudPage.evaluate(async (b) => {
+      const r = await fetch(b);
+      return { ids: (await r.json()).map((u) => u.id).join(), engine: r.headers.get('x-crud') };
+    }, pageCrud.match.url);
+    check('crud: a regra do motor página trocada para CDP enxerga os mesmos dados', sameDataOtherEngine.ids === '3,4' && sameDataOtherEngine.engine === 'trocada',
+      JSON.stringify(sameDataOtherEngine));
+    await setRules([pageCrud, cdpCrud]);
+    await delay(500);
+
+    // Painel: ver os dados atuais, resetar para o seed (janela própria) e a página volta ao seed.
+    await worker.evaluate(() => chrome.storage.session.remove('webhutt.editorDraft'));
+    const crudPanel = await browser.newPage();
+    await crudPanel.setViewport({ width: 1400, height: 1000 });
+    crudPanel.on('pageerror', (e) => crudErrors.push(e.message));
+    const crudNativeDialogs = [];
+    crudPanel.on('dialog', (dialog) => {
+      crudNativeDialogs.push(dialog.type());
+      void dialog.dismiss();
+    });
+    await crudPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${pageCrud.id}`);
+    await crudPanel.waitForSelector('.crud-card [data-action="crud-load"]', { timeout: 5000 });
+    await openEditorStep(crudPanel, 'response');
+    const crudPlacement = await crudPanel.evaluate(() => {
+      const card = document.querySelector('.crud-card');
+      const panel = card?.closest('[data-step-panel]');
+      const modeIndex = [...(panel?.children ?? [])].findIndex((el) => el.querySelector('.mode-cards'));
+      return {
+        step: panel?.dataset.stepPanel, afterMode: modeIndex >= 0 && [...panel.children].indexOf(card) === modeIndex + 1,
+        previewNote: !!document.querySelector('.live-preview .crud-preview-note'),
+      };
+    });
+    await crudPanel.screenshot({ path: path.join(screenshotDir, 'crud-rate-limit-layout-novo.png') });
+    check('crud/layout: card na etapa Resposta logo depois do Modo; a prévia ao vivo avisa que não simula o CRUD',
+      crudPlacement.step === 'response' && crudPlacement.afterMode && crudPlacement.previewNote, JSON.stringify(crudPlacement));
+    await crudPanel.click('.crud-card [data-action="crud-load"]');
+    await crudPanel.waitForFunction(() => document.querySelector('[data-field="crud-data"]')?.value.includes('Xavier'), { timeout: 3000 }).catch(() => undefined);
+    const loadedData = await crudPanel.$eval('[data-field="crud-data"]', (el) => el.value);
+    await crudPanel.$eval('.crud-card', (el) => el.scrollIntoView());
+    await crudPanel.screenshot({ path: path.join(screenshotDir, 'crud-editor.png') });
+    await crudPanel.click('.crud-card [data-action="crud-reset"]');
+    await crudPanel.waitForSelector('dialog.app-dialog[open] [data-dialog-action="confirm"]', { timeout: 3000 });
+    const resetDialog = await crudPanel.$eval('dialog.app-dialog [data-dialog-action="confirm"]', (el) => el.className);
+    await crudPanel.click('dialog.app-dialog [data-dialog-action="confirm"]');
+    await crudPanel.waitForFunction(() => document.querySelector('[data-field="crud-data"]')?.value.includes('"Bia"'), { timeout: 3000 }).catch(() => undefined);
+    const resetData = await crudPanel.$eval('[data-field="crud-data"]', (el) => el.value);
+    const focusAfterReset = await crudPanel.evaluate(() => document.activeElement?.dataset.action);
+    const afterReset = await listIds(pageCrud.match.url);
+    check('crud/painel: "Ver dados atuais" mostra o que a página gravou; "Resetar para o seed" pede confirmação e volta ao seed',
+      loadedData.includes('Xavier') && !loadedData.includes('"Bia"') && resetDialog.includes('btn-danger') && resetData.includes('"Bia"')
+        && afterReset === '1,2' && focusAfterReset === 'crud-reset', JSON.stringify({ loadedData: loadedData.slice(0, 80), resetDialog, afterReset, focusAfterReset }));
+    // Editar os dados no painel: a página enxerga na hora.
+    await crudPanel.$eval('[data-field="crud-data"]', (el) => { el.value = '[{"id":7,"name":"Sete"}]'; el.dispatchEvent(new Event('input')); });
+    await crudPanel.click('.crud-card [data-action="crud-save"]');
+    await delay(300);
+    check('crud/painel: salvar os dados editados troca o que a página recebe', await listIds(pageCrud.match.url) === '7');
+
+    // ── Limite de chamadas: 429 com Retry-After depois de N chamadas, liberação depois da janela ──
+    const pageLimited = makeRule({
+      name: 'limite page', mode: 'mock', match: { url: '/api/rl-page', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'replace', content: '{"ok":true}' } },
+      rateLimit: { maxRequests: 2, windowSeconds: 2, body: '{"erro":"devagar"}' },
+    });
+    const cdpLimited = makeRule({
+      name: 'limite cdp', engine: 'cdp', match: { url: '/api/data?rl=cdp', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'jsonPatch', operations: [{ op: 'set', path: 'price', value: '1' }] } },
+      rateLimit: { maxRequests: 2, windowSeconds: 2, retryAfterSeconds: 9 },
+    });
+    await setRules([pageLimited, cdpLimited]);
+    await delay(800);
+    await crudPage.reload();
+    await delay(300);
+    const runLimitedCalls = (url) => crudPage.evaluate(async (u) => {
+      const viaFetch = async () => {
+        const r = await fetch(u);
+        return { status: r.status, retryAfter: r.headers.get('retry-after'), body: await r.text() };
+      };
+      const viaXhr = () => new Promise((resolve) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('GET', u);
+        xhr.onload = () => resolve({ status: xhr.status, retryAfter: xhr.getResponseHeader('retry-after'), body: xhr.responseText });
+        xhr.onerror = () => resolve({ status: -1 });
+        xhr.send();
+      });
+      const first = await viaFetch();
+      const second = await viaXhr();
+      const limitedFetch = await viaFetch();
+      const limitedXhr = await viaXhr();
+      await new Promise((resolve) => setTimeout(resolve, 2300));
+      const freedXhr = await viaXhr();
+      const freedFetch = await viaFetch();
+      return { first, second, limitedFetch, limitedXhr, freedXhr, freedFetch };
+    }, url);
+    const pageCalls = await runLimitedCalls('/api/rl-page');
+    check('rate limit/page: 2 chamadas passam (fetch e XHR), a 3ª e 4ª recebem 429 com Retry-After e body; depois da janela libera',
+      pageCalls.first.status === 200 && pageCalls.second.status === 200 && pageCalls.limitedFetch.status === 429 && pageCalls.limitedXhr.status === 429
+        && ['1', '2'].includes(pageCalls.limitedFetch.retryAfter) && pageCalls.limitedXhr.body === '{"erro":"devagar"}'
+        && pageCalls.freedXhr.status === 200 && pageCalls.freedFetch.status === 200, JSON.stringify(pageCalls));
+    const cdpCalls = await runLimitedCalls('/api/data?rl=cdp');
+    const priceOf = (call) => { try { return JSON.parse(call.body).price; } catch { return undefined; } };
+    check('rate limit/cdp: modify vai ao servidor até o limite; depois 429 com Retry-After configurado; libera depois da janela',
+      cdpCalls.first.status === 200 && priceOf(cdpCalls.first) === 1 && priceOf(cdpCalls.second) === 1 && cdpCalls.limitedFetch.status === 429
+        && cdpCalls.limitedFetch.retryAfter === '9' && cdpCalls.limitedXhr.status === 429 && cdpCalls.freedXhr.status === 200 && priceOf(cdpCalls.freedFetch) === 1,
+      JSON.stringify(cdpCalls));
+    await delay(1200); // log gravado em lotes
+    const limitedHits = await worker.evaluate(async () => ((await chrome.storage.session.get('webhutt.hitLog'))['webhutt.hitLog'] ?? [])
+      .filter((hit) => hit.isRateLimited).map((hit) => `${hit.engine}:${hit.status}`));
+    check('rate limit: os 429 do limite aparecem no Log marcados (page e cdp)',
+      limitedHits.filter((h) => h === 'page:429').length === 2 && limitedHits.filter((h) => h === 'cdp:429').length === 2, JSON.stringify(limitedHits));
+
+    // Editor: aviso claro do limite; Log com o selo "limite".
+    await crudPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${pageLimited.id}`);
+    await crudPanel.waitForSelector('.rate-limit-card .rate-limit-summary', { timeout: 5000 });
+    await openEditorStep(crudPanel, 'advanced');
+    const rateLimitStep = await crudPanel.$eval('.rate-limit-card', (el) => el.closest('[data-step-panel]')?.dataset.stepPanel);
+    check('rate limit/layout: card na etapa Avançado', rateLimitStep === 'advanced', String(rateLimitStep));
+    const limitSummary = await crudPanel.$eval('.rate-limit-card .rate-limit-summary', (el) => el.textContent);
+    await crudPanel.$eval('.rate-limit-card', (el) => el.scrollIntoView());
+    await crudPanel.screenshot({ path: path.join(screenshotDir, 'rate-limit-editor.png') });
+    await crudPanel.$eval('.rate-limit-card [data-field="rate-limit-max"]', (el) => { el.value = '7'; el.dispatchEvent(new Event('input')); });
+    const limitSummaryEdited = await crudPanel.$eval('.rate-limit-card .rate-limit-summary', (el) => el.textContent);
+    check('rate limit/editor: aviso diz quantas chamadas, a janela e o 429, e acompanha o que é digitado',
+      limitSummary.includes('2 chamadas') && limitSummary.includes('2 s') && limitSummary.includes('429') && limitSummaryEdited.includes('7 chamadas'),
+      JSON.stringify({ limitSummary, limitSummaryEdited }));
+    const logTab = await crudPanel.$('.app-rail .rail-item[data-view="log"]');
+    if (logTab) {
+      await logTab.click();
+      await crudPanel.waitForSelector('.badge-rate-limit', { timeout: 3000 }).catch(() => undefined);
+      const logBadges = await crudPanel.$$eval('.badge-rate-limit', (els) => els.length);
+      await crudPanel.screenshot({ path: path.join(screenshotDir, 'rate-limit-log.png') });
+      check('rate limit/Log: selo "limite" nas linhas de 429 do limite', logBadges === 4, String(logBadges));
+    }
+    check('crud e rate limit: sem janelas nativas nem erros de JavaScript', crudErrors.length === 0 && crudNativeDialogs.length === 0,
+      JSON.stringify({ crudErrors, crudNativeDialogs }));
+    await crudPanel.close();
+    await crudPage.close();
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.crudResources'));
+  }
+
+  // ── Escuta: contrato de JSON (referência, diferenças nos motores página e CDP) e "Gerar tipos" ──
+  {
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.trafficAssertions'));
+    const contractPanel = await browser.newPage();
+    await contractPanel.setViewport({ width: 1400, height: 1000 });
+    const contractErrors = [];
+    contractPanel.on('pageerror', (e) => contractErrors.push(e.message));
+    await contractPanel.goto(`chrome-extension://${extensionId}/panel.html?view=listen`);
+    const contractPage = await browser.newPage();
+    await contractPage.goto(`${origin}/page?aba=contrato`);
+    const contractTabId = await getTabId('aba=contrato');
+    const setContractListen = (engine) => worker.evaluate((tabId, listenEngine) => chrome.storage.session.set({
+      'webhutt.listenState': { active: true, engine: listenEngine, scope: { type: 'tab', tabId }, startedAt: Date.now() },
+    }), contractTabId, engine);
+    await setContractListen('page');
+    await delay(400);
+    await contractPage.evaluate(() => fetch('/api/contrato/1?v=1').then((r) => r.text()));
+    await delay(700);
+    const openContractItem = async (part) => {
+      await contractPanel.bringToFront();
+      await contractPanel.reload();
+      await delay(700);
+      // Cópia sem clipboard de verdade: guarda o texto copiado.
+      await contractPanel.evaluate(() => {
+        Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: async (text) => { window.__copiedText = text; } });
+      });
+      await contractPanel.evaluate((p) => {
+        [...document.querySelectorAll('#listen-list .listen-item')].find((item) => item.querySelector('.listen-item-url')?.textContent.includes(p))?.click();
+      }, part);
+      await delay(400);
+    };
+    const readContractAssertions = () => worker.evaluate(async () => (await chrome.storage.local.get('webhutt.trafficAssertions'))['webhutt.trafficAssertions'] ?? []);
+    await openContractItem('/api/contrato/1?v=1');
+    await contractPanel.click('[data-action="save-contract-reference"]');
+    await delay(700);
+    const [reference] = await readContractAssertions();
+    const referenceCheck = reference?.checks?.[0];
+    check('contrato: "Salvar como referência" cria a asserção da rota com ids generalizados e o formato (sem valores)',
+      reference?.name === 'GET /api/contrato/:id' && reference.match.matchType === 'regex' && reference.match.methods.join() === 'GET'
+        && referenceCheck?.type === 'jsonShape' && referenceCheck.sampleCount === 1 && referenceCheck.urlPattern === `${origin}/api/contrato/:id`
+        && referenceCheck.shape.fields.map((f) => f.name).join() === 'id,name,email,createdAt,tags,address,x-trace'
+        && !JSON.stringify(referenceCheck.shape).includes('Recife'),
+      JSON.stringify(reference));
+    const contractEditor = await contractPanel.evaluate(() => ({
+      isOpen: !document.querySelector('#listen-assertions')?.classList.contains('hidden'),
+      summary: document.querySelector('#listen-assertions .contract-check-summary')?.textContent,
+      passes: document.querySelectorAll('.listen-assertions-card .listen-assertion-check-result.is-pass').length,
+    }));
+    check('contrato: a referência abre no editor de asserções com o resumo e a própria resposta passa',
+      contractEditor.isOpen && contractEditor.summary === 'Formato do JSON: 8 campo(s), 1 amostra(s)' && contractEditor.passes === 1,
+      JSON.stringify(contractEditor));
+
+    // Gerar tipos pelo teclado: TypeScript, nome editável, Zod, JSON Schema, Copiar e Esc devolve o foco.
+    await contractPanel.focus('[data-action="generate-types"]');
+    await contractPanel.keyboard.press('Enter');
+    await delay(300);
+    const readTypesDialog = () => contractPanel.evaluate(() => ({
+      isOpen: !!document.querySelector('dialog.json-types-dialog[open]'),
+      name: document.querySelector('dialog.json-types-dialog [data-field="type-name"]')?.value,
+      focused: document.activeElement?.getAttribute('data-field') ?? document.activeElement?.getAttribute('data-language'),
+      output: document.querySelector('dialog.json-types-dialog [data-field="generated-types"]')?.textContent ?? '',
+      checked: document.querySelector('dialog.json-types-dialog [role="radio"][aria-checked="true"]')?.dataset.language,
+      source: document.querySelector('dialog.json-types-dialog .json-types-source')?.textContent,
+    }));
+    const tsDialog = await readTypesDialog();
+    check('tipos: janela abre com o nome sugerido da rota e interfaces TypeScript (data ISO comentada, chave com aspas)',
+      tsDialog.isOpen && tsDialog.name === 'Contrato' && tsDialog.focused === 'type-name' && tsDialog.checked === 'typescript'
+        && tsDialog.output.startsWith('export interface Contrato {') && tsDialog.output.includes('  /** ISO 8601 date-time */\n  createdAt: string;')
+        && tsDialog.output.includes('  address: ContratoAddress;') && tsDialog.output.includes('  "x-trace": string;')
+        && tsDialog.source.includes('1 amostras'),
+      JSON.stringify(tsDialog));
+    await contractPanel.click('dialog.json-types-dialog [data-field="type-name"]', { clickCount: 3 });
+    await contractPanel.type('dialog.json-types-dialog [data-field="type-name"]', 'Pessoa');
+    await contractPanel.click('dialog.json-types-dialog [data-language="zod"]');
+    const zodDialog = await readTypesDialog();
+    await delay(250); // transição do .segmented
+    await contractPanel.screenshot({ path: path.join(screenshotDir, 'contrato-gerar-tipos.png') });
+    await contractPanel.keyboard.press('ArrowRight');
+    const schemaDialog = await readTypesDialog();
+    await contractPanel.click('dialog.json-types-dialog [data-action="copy-types"]');
+    await delay(200);
+    const copiedTypes = await contractPanel.evaluate(() => window.__copiedText ?? '');
+    let schema = {};
+    try {
+      schema = JSON.parse(schemaDialog.output);
+    } catch {
+      // checado abaixo
+    }
+    check('tipos: nome editável, Zod e JSON Schema (setas trocam a aba) e Copiar',
+      zodDialog.output.includes('export const PessoaSchema = z.object({') && zodDialog.output.includes('createdAt: z.string().datetime({ offset: true }),')
+        && schemaDialog.checked === 'jsonSchema' && schemaDialog.focused === 'jsonSchema' && schema.title === 'Pessoa'
+        && schema.properties?.createdAt?.format === 'date-time' && copiedTypes === schemaDialog.output,
+      JSON.stringify({ zod: zodDialog.output.slice(0, 120), schema: schemaDialog.output.slice(0, 120), copied: copiedTypes.length }));
+    await contractPanel.keyboard.press('Escape');
+    await delay(200);
+    const afterTypesClose = await readTypesDialog();
+    const focusAfterClose = await contractPanel.evaluate(() => document.activeElement?.getAttribute('data-action'));
+    check('tipos: Esc fecha a janela e o foco volta ao botão', !afterTypesClose.isOpen && focusAfterClose === 'generate-types', focusAfterClose);
+
+    // Motor página: o servidor muda o formato → ✕ de contrato com a tabela de diferenças.
+    await contractPage.evaluate(() => fetch('/api/contrato/2?v=2').then((r) => r.text()));
+    await delay(900);
+    const contractBadge = await worker.evaluate((tabId) => chrome.action.getBadgeText({ tabId }), contractTabId);
+    check('contrato: badge do ícone mostra ✕ quando o formato muda', contractBadge === '✕1', contractBadge);
+    await openContractItem('/api/contrato/2?v=2');
+    const readDiffs = () => contractPanel.evaluate(() => ({
+      listBadge: document.querySelector('#listen-list .listen-item.is-selected .listen-assertion-badge')?.textContent ?? null,
+      reason: document.querySelector('.listen-assertions-card .listen-assertion-check-result.is-fail')?.textContent ?? '',
+      rows: [...document.querySelectorAll('.listen-assertions-card .contract-diff-table tbody tr')]
+        .map((row) => [...row.cells].map((cell) => cell.textContent).join('|')),
+    }));
+    const pageDiffs = await readDiffs();
+    const expectedRows = ['id|tipo mudou|number|string', 'name|sumiu|string|—', 'email|null inesperado|string|null', 'novo|campo novo|—|boolean'];
+    check('contrato/página: selo ✕ na lista e inspetor com campo que sumiu, tipo trocado, null e campo novo (campo / esperado / obtido)',
+      pageDiffs.rows.join(';') === expectedRows.join(';') && pageDiffs.reason.includes('4 diferença(s) no formato') && pageDiffs.listBadge === '✕ 1',
+      JSON.stringify(pageDiffs));
+    await contractPanel.screenshot({ path: path.join(screenshotDir, 'contrato-diferencas.png') });
+
+    // Motor CDP (Completo): a mesma referência confere a resposta gravada pelo depurador.
+    await setContractListen('cdp');
+    await delay(900);
+    await contractPage.evaluate(() => fetch('/api/contrato/3?v=2').then((r) => r.text()));
+    await delay(1200);
+    await openContractItem('/api/contrato/3?v=2');
+    const cdpDiffs = await readDiffs();
+    const cdpBadge = await worker.evaluate((tabId) => chrome.action.getBadgeText({ tabId }), contractTabId);
+    check('contrato/CDP: resposta gravada pelo motor Completo também é comparada (tabela e badge)',
+      cdpDiffs.rows.join(';') === expectedRows.join(';') && cdpBadge === '✕2', JSON.stringify({ cdpDiffs, cdpBadge }));
+    await worker.evaluate(() => chrome.storage.session.set({ 'webhutt.listenState': { active: false, engine: 'page', scope: { type: 'global' } } }));
+
+    // Salvar a resposta nova também como amostra: combina (opcional/união) e a diferença some.
+    await contractPanel.click('[data-action="save-contract-reference"]');
+    await delay(900);
+    const mergedList = await readContractAssertions();
+    const mergedFields = Object.fromEntries((mergedList[0]?.checks?.[0]?.shape?.fields ?? []).map((f) => [f.name, `${f.optional ? '?' : ''}${f.shape.types.join('|')}`]));
+    const afterMerge = await readDiffs();
+    check('contrato: salvar outra amostra combina (2 amostras, opcionais e uniões) e a resposta passa a conferir',
+      mergedList.length === 1 && mergedList[0].checks[0].sampleCount === 2 && mergedFields.id === 'string|number'
+        && mergedFields.name === '?string' && mergedFields.email === 'string|null' && mergedFields.novo === '?boolean' && afterMerge.rows.length === 0,
+      JSON.stringify({ mergedFields, afterMerge }));
+
+    // Corrida: nome digitado no editor (salvamento automático pendente) e amostra combinada logo em seguida.
+    await contractPanel.evaluate(() => {
+      const toggle = document.querySelector('#listen-assertions-toggle');
+      if (document.querySelector('#listen-assertions')?.classList.contains('hidden')) toggle?.click();
+    });
+    await delay(200);
+    await contractPanel.click('#listen-assertions .listen-assertion-item');
+    await delay(200);
+    await contractPanel.click('#listen-assertions .assertion-name', { clickCount: 3 });
+    await contractPanel.type('#listen-assertions .assertion-name', 'contrato renomeado');
+    await contractPanel.click('[data-action="save-contract-reference"]');
+    await delay(1500);
+    const [afterRace] = await readContractAssertions();
+    const raceEditor = await contractPanel.evaluate(() => document.querySelector('#listen-assertions .assertion-name')?.value);
+    check('contrato: salvamento automático do editor não apaga a amostra combinada (nome editado e 3 amostras)',
+      afterRace?.name === 'contrato renomeado' && afterRace.checks[0].sampleCount === 3 && raceEditor === 'contrato renomeado',
+      JSON.stringify({ name: afterRace?.name, samples: afterRace?.checks[0].sampleCount, raceEditor }));
+    check('contrato e tipos/painel: sem erros de JavaScript', contractErrors.length === 0, contractErrors.join(' | '));
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.trafficAssertions'));
+    await contractPage.close();
+    await contractPanel.close();
+  }
+
+  // ── Personas: salvar cookie HttpOnly + localStorage + sessionStorage, mudar tudo e entrar de novo pelo popup ──
+  {
+    const personaPage = await browser.newPage();
+    const personaPageErrors = [];
+    personaPage.on('pageerror', (e) => personaPageErrors.push(e.message));
+    await personaPage.goto(`${origin}/persona-page`);
+    const personaTabId = await getTabId('/persona-page');
+    await personaPage.evaluate(async () => {
+      await fetch('/persona/login?user=admin');
+      localStorage.setItem('cart', 'cheio');
+      sessionStorage.setItem('step', '3');
+    });
+    const personaPanel = await browser.newPage();
+    await personaPanel.setViewport({ width: 1400, height: 900 });
+    const personaPanelErrors = [];
+    personaPanel.on('pageerror', (e) => personaPanelErrors.push(e.message));
+    await personaPanel.goto(`chrome-extension://${extensionId}/panel.html?view=personas`);
+    await personaPanel.waitForSelector('#personas-view:not(.hidden)', { timeout: 3000 });
+    const hasCookiesBefore = await hasOptionalPermission('cookies');
+    const isPersonaNoticeShown = await personaPanel.$('.permission-notice[data-permission="cookies"]') !== null;
+    check('personas: "cookies" é opcional e a aba Personas mostra o aviso com "Permitir"', !hasCookiesBefore && isPersonaNoticeShown,
+      JSON.stringify({ hasCookiesBefore, isPersonaNoticeShown }));
+    await personaPanel.click('.permission-notice[data-permission="cookies"] .permission-notice-allow');
+    await personaPanel.waitForSelector('#persona-save:not([disabled])', { timeout: 3000 }).catch(() => undefined);
+    check('personas: "Permitir" concede a permissão cookies', await hasOptionalPermission('cookies'));
+    await personaPanel.select('#persona-tab-select', String(personaTabId));
+    await personaPanel.click('#persona-save');
+    await personaPanel.waitForSelector('dialog.app-dialog [data-dialog-field="value"]', { timeout: 3000 });
+    await personaPanel.type('dialog.app-dialog [data-dialog-field="value"]', 'admin');
+    await personaPanel.click('dialog.app-dialog [data-dialog-action="confirm"]');
+    await delay(600);
+    const readPersonas = () => worker.evaluate(async () => (await chrome.storage.local.get('webhutt.personas'))['webhutt.personas'] ?? []);
+    const [savedPersona] = await readPersonas();
+    const sidCookie = savedPersona?.cookies.find((cookie) => cookie.name === 'sid');
+    check('personas: salvou o cookie HttpOnly, o localStorage e o sessionStorage da aba',
+      savedPersona?.name === 'admin' && savedPersona.origin === origin && sidCookie?.value === 'admin' && sidCookie.httpOnly === true
+      && savedPersona.cookies.some((cookie) => cookie.name === 'theme' && cookie.value === 'dark')
+      && savedPersona.localStorage.some((entry) => entry.key === 'cart' && entry.value === 'cheio')
+      && savedPersona.sessionStorage.some((entry) => entry.key === 'step' && entry.value === '3'),
+      JSON.stringify(savedPersona));
+    const personaListed = await personaPanel.$eval(`[data-persona-id="${savedPersona?.id}"] .persona-item-name`, (el) => el.textContent).catch(() => '');
+    check('personas: a persona aparece na lista do painel com "Entrar" ligado', personaListed === 'admin'
+      && await personaPanel.$(`[data-persona-id="${savedPersona?.id}"] [data-action="enter"]:not([disabled])`) !== null, personaListed);
+    await personaPanel.screenshot({ path: path.join(screenshotDir, 'personas-painel.png') });
+
+    // Exportar pede confirmação (leva sessões e tokens); cancelar não baixa nada.
+    await personaPanel.click('#persona-export');
+    await personaPanel.waitForSelector('dialog.app-dialog[open]', { timeout: 3000 });
+    const exportWarning = await personaPanel.$eval('.app-dialog-message', (el) => el.textContent);
+    await personaPanel.click('dialog.app-dialog [data-dialog-action="cancel"]');
+    check('personas: exportar avisa que o arquivo leva sessões e tokens', /tokens/.test(exportWarning) && /LGPD/.test(exportWarning), exportWarning);
+
+    // Muda tudo: outro usuário, carrinho vazio, sem passo e um cookie a mais.
+    await personaPage.evaluate(async () => {
+      await fetch('/persona/login?user=cliente');
+      localStorage.setItem('cart', 'vazio');
+      localStorage.setItem('extra', 'sobrou');
+      sessionStorage.removeItem('step');
+      document.cookie = 'extra=1; path=/';
+    });
+    const changed = await personaPage.evaluate(async () => (await (await fetch('/api/echo')).json()).cookie);
+    check('personas: estado mudou antes de restaurar', /sid=cliente/.test(changed) && /extra=1/.test(changed), changed);
+
+    // Popup: lista as personas do site da aba atual; um clique (com confirmação) entra.
+    const personaPopup = await browser.newPage();
+    const personaPopupErrors = [];
+    personaPopup.on('pageerror', (e) => personaPopupErrors.push(e.message));
+    await personaPopup.setViewport({ width: 376, height: 900 });
+    await personaPopup.goto(`chrome-extension://${extensionId}/popup.html`);
+    await personaPage.bringToFront();
+    await personaPopup.reload();
+    await personaPopup.waitForSelector('.popup-persona-item', { timeout: 3000 }).catch(() => undefined);
+    const popupPersonas = await personaPopup.$$eval('.popup-persona-item .popup-persona-name', (els) => els.map((el) => el.textContent));
+    check('personas/popup: lista a persona do site da aba atual', popupPersonas.length === 1 && popupPersonas[0] === 'admin', JSON.stringify(popupPersonas));
+    await personaPopup.screenshot({ path: path.join(screenshotDir, 'personas-popup.png'), fullPage: true });
+    await personaPopup.bringToFront();
+    await personaPopup.click('.popup-persona-item');
+    await personaPopup.waitForSelector('dialog.app-dialog[open]', { timeout: 3000 });
+    const enterDialogTitle = await personaPopup.$eval('.app-dialog-title', (el) => el.textContent);
+    const reloaded = personaPage.waitForNavigation({ timeout: 5000 }).then(() => true).catch(() => false);
+    await personaPopup.click('dialog.app-dialog [data-dialog-action="confirm"]');
+    const didReload = await reloaded;
+    await delay(300);
+    const restored = await personaPage.evaluate(async () => ({
+      cart: localStorage.getItem('cart'), extra: localStorage.getItem('extra'), step: sessionStorage.getItem('step'),
+      cookie: (await (await fetch('/api/echo')).json()).cookie,
+    }));
+    check('personas: entrar pede confirmação, limpa o estado atual, aplica o salvo (HttpOnly incluso) e recarrega a aba',
+      /admin/.test(enterDialogTitle) && didReload && restored.cart === 'cheio' && restored.extra === null && restored.step === '3'
+      && /sid=admin/.test(restored.cookie) && /theme=dark/.test(restored.cookie) && !/extra=1/.test(restored.cookie) && !/sid=cliente/.test(restored.cookie),
+      JSON.stringify({ enterDialogTitle, didReload, restored }));
+    check('personas: sem erros de JavaScript no painel, no popup e na página',
+      personaPanelErrors.length === 0 && personaPopupErrors.length === 0 && personaPageErrors.length === 0,
+      JSON.stringify({ personaPanelErrors, personaPopupErrors, personaPageErrors }));
+    await personaPopup.close();
+    await personaPanel.close();
+    await personaPage.close();
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.personas'));
+  }
+
+  // ── Feature flags: Escuta lê LaunchDarkly (busca + streaming SSE) e Unleash; forçar chega à página nos dois motores ──
+  {
+    await setRules([]);
+    const ffPanel = await browser.newPage();
+    await ffPanel.setViewport({ width: 1400, height: 1000 });
+    const ffPanelErrors = [];
+    ffPanel.on('pageerror', (e) => ffPanelErrors.push(e.message));
+    await ffPanel.goto(`chrome-extension://${extensionId}/panel.html?view=listen`);
+    await ffPanel.evaluate(() => new Promise((resolve) => {
+      const open = indexedDB.open('webhutt-capture');
+      open.onupgradeneeded = () => open.transaction.abort();
+      open.onerror = () => resolve();
+      open.onsuccess = () => {
+        const tx = open.result.transaction(['exchanges', 'bodies'], 'readwrite');
+        tx.objectStore('exchanges').clear();
+        tx.objectStore('bodies').clear();
+        tx.oncomplete = () => { open.result.close(); resolve(); };
+      };
+    }));
+    const ffPage = await browser.newPage();
+    const ffPageErrors = [];
+    ffPage.on('pageerror', (e) => ffPageErrors.push(e.message));
+    await ffPage.goto(`${origin}/ff-page`);
+    const ffTabId = await getTabId('/ff-page');
+    await worker.evaluate((tabId) => chrome.storage.session.set({
+      'webhutt.listenState': { active: true, engine: 'page', scope: { type: 'tab', tabId }, startedAt: Date.now() },
+    }), ffTabId);
+    await delay(400);
+    const readFlagsOnPage = async () => {
+      await ffPage.waitForFunction(() => document.title === 'pronto', { timeout: 5000 }).catch(() => undefined);
+      return ffPage.evaluate(() => ({
+        ld: JSON.parse(document.getElementById('ld').textContent || '{}'),
+        un: JSON.parse(document.getElementById('un').textContent || '{}'),
+        stream: document.getElementById('ld-stream').textContent,
+      }));
+    };
+    await ffPage.reload();
+    const original = await readFlagsOnPage();
+    check('flags: página de teste lê os SDKs sem regra (valores do servidor)', original.ld.checkout === false && original.ld.banner === 'Bem-vindo'
+      && original.un.newUi === true && original.un.dark === false, JSON.stringify(original));
+    await delay(1500); // o streaming SSE manda o `put` e a escuta grava a conexão
+
+    await ffPanel.bringToFront();
+    await ffPanel.click('#listen-feature-flags-toggle');
+    await ffPanel.waitForSelector('.feature-flag-source[data-source-id^="unleashFrontend:"]', { timeout: 5000 }).catch(() => undefined);
+    const listed = await ffPanel.evaluate(() => [...document.querySelectorAll('.feature-flag-source')].map((card) => ({
+      id: card.dataset.sourceId,
+      flags: Object.fromEntries([...card.querySelectorAll('tr[data-flag-key]')].map((row) => [row.dataset.flagKey, row.querySelector('.feature-flag-seen').textContent])),
+      switches: card.querySelectorAll('input[role="switch"]').length,
+    })));
+    const ldCard = listed.find((card) => card.id?.startsWith('launchDarkly:'));
+    const unleashCard = listed.find((card) => card.id?.startsWith('unleashFrontend:'));
+    const isFlagsToggleExpanded = await ffPanel.$('#listen-feature-flags-toggle[aria-expanded="true"]') !== null;
+    check('flags/UI: lista as flags do LaunchDarkly e do Unleash vistas no tráfego, com o valor atual',
+      ldCard?.flags['new-checkout'] === 'false' && ldCard.flags['banner.text'] === 'Bem-vindo' && unleashCard?.flags['new-ui'] === 'true'
+      && isFlagsToggleExpanded, JSON.stringify(listed));
+
+    const ldSelector = '.feature-flag-source[data-source-id^="launchDarkly:"]';
+    const unleashSelector = '.feature-flag-source[data-source-id^="unleashFrontend:"]';
+    const readRules = () => worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'] ?? []);
+    // Motor página: switch do booleano, flag nova pelo "Forçar flag".
+    await ffPanel.click(`${ldSelector} tr[data-flag-key="new-checkout"] .switch`);
+    await delay(300);
+    await ffPanel.click(`${unleashSelector} tr[data-flag-key="new-ui"] .switch`);
+    await delay(300);
+    await ffPanel.type(`${unleashSelector} .feature-flag-add input:first-child`, 'dark-mode');
+    await ffPanel.click(`${unleashSelector} .feature-flag-add button[type="submit"]`);
+    await delay(400);
+    const pageRules = await readRules();
+    const groups = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.groups'))['webhutt.groups'] ?? []);
+    check('flags: forçar cria regras de JSON Patch no grupo "Feature flags" (busca no motor escolhido, streaming no motor página)',
+      groups.some((group) => group.id === 'webhutt-feature-flags' && group.enabled)
+      && pageRules.length === 3 && pageRules.every((rule) => rule.groupId === 'webhutt-feature-flags' && rule.engine === 'page')
+      && pageRules.some((rule) => rule.mode === 'stream' && rule.stream?.protocol === 'sse' && rule.stream.incoming?.type === 'jsonPatch')
+      && pageRules.filter((rule) => rule.mode === 'modify').every((rule) => rule.response.body.type === 'jsonPatch'),
+      JSON.stringify(pageRules.map((rule) => ({ name: rule.name, engine: rule.engine, mode: rule.mode, url: rule.match.url }))));
+    const forcedBadges = await ffPanel.$$eval('.feature-flag-table tr.is-forced', (rows) => rows.map((row) => row.dataset.flagKey));
+    check('flags/UI: as forçadas ficam marcadas (e a que não veio aparece na lista)',
+      ['new-checkout', 'new-ui', 'dark-mode'].every((key) => forcedBadges.includes(key)), JSON.stringify(forcedBadges));
+    await ffPanel.screenshot({ path: path.join(screenshotDir, 'feature-flags-painel.png') });
+    await ffPage.reload();
+    const forcedPage = await readFlagsOnPage();
+    await ffPage.waitForFunction(() => document.getElementById('ld-stream').textContent !== '', { timeout: 4000 }).catch(() => undefined);
+    const streamValue = await ffPage.$eval('#ld-stream', (el) => el.textContent);
+    check('flags/página: valores forçados chegam ao SDK (LaunchDarkly e Unleash, inclusive a flag que o servidor não mandou)',
+      forcedPage.ld.checkout === true && forcedPage.ld.banner === 'Bem-vindo' && forcedPage.un.newUi === false && forcedPage.un.dark === true,
+      JSON.stringify(forcedPage));
+    check('flags/página: o streaming SSE do LaunchDarkly (`put`) também chega forçado', streamValue === 'true', streamValue);
+
+    // Motor CDP: troca o motor e altera as flags; as regras de busca passam para o CDP.
+    await ffPanel.click('.feature-flag-engine button:last-child');
+    await ffPanel.waitForSelector(`${ldSelector} tr[data-flag-key="banner.text"] input.feature-flag-value-input`, { timeout: 3000 });
+    await ffPanel.click(`${ldSelector} tr[data-flag-key="banner.text"] input.feature-flag-value-input`, { clickCount: 3 });
+    await ffPanel.type(`${ldSelector} tr[data-flag-key="banner.text"] input.feature-flag-value-input`, 'Promo CDP');
+    await ffPanel.keyboard.press('Enter');
+    await delay(400);
+    await ffPanel.click(`${unleashSelector} tr[data-flag-key="new-ui"] [data-focus-key$="|reset"]`);
+    await delay(400);
+    const cdpRules = await readRules();
+    const fetchRules = cdpRules.filter((rule) => rule.mode === 'modify');
+    check('flags: com o motor CDP escolhido, as regras de busca passam para o CDP', fetchRules.length === 2 && fetchRules.every((rule) => rule.engine === 'cdp'),
+      JSON.stringify(fetchRules.map((rule) => ({ engine: rule.engine, ops: rule.response.body.operations?.length }))));
+    await delay(800);
+    await ffPage.reload();
+    const cdpPage = await readFlagsOnPage();
+    check('flags/CDP: valores forçados chegam à página pelo motor CDP (e a flag que voltou ao original segue o servidor)',
+      cdpPage.ld.checkout === true && cdpPage.ld.banner === 'Promo CDP' && cdpPage.un.newUi === true && cdpPage.un.dark === true,
+      JSON.stringify(cdpPage));
+    check('flags: sem erros de JavaScript no painel e na página', ffPanelErrors.length === 0 && ffPageErrors.length === 0,
+      JSON.stringify({ ffPanelErrors, ffPageErrors }));
+    await worker.evaluate(() => chrome.storage.session.set({ 'webhutt.listenState': { active: false, engine: 'page', scope: { type: 'global' } } }));
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.remove(['webhutt.groups', 'webhutt.featureFlagSources']));
+    await ffPage.close();
+    await ffPanel.close();
+    await delay(300);
+  }
+
   // ── Layout novo: barra lateral de ícones, editor em etapas, prévia ao vivo fixa, Modo 2×2 e barra de status ──
   {
     const layoutRule = makeRule({
@@ -3456,7 +4851,7 @@ try {
     const wide = await readLayout();
     await layoutPanel.screenshot({ path: path.join(screenshotDir, 'layout-novo-1400.png') });
     check('layout: barra lateral de ícones (76 px) com as áreas, Regras marcada e sem abas no topo; busca no topo',
-      wide.railWidth === 76 && wide.railLeft === 0 && wide.railViews === 'rules,listen,collections,sessions,log,settings,help'
+      wide.railWidth === 76 && wide.railLeft === 0 && wide.railViews === 'rules,listen,collections,sessions,personas,log,settings,help'
         && wide.railCurrent === 'rules' && wide.topTabs === 0 && wide.searchInTopbar, JSON.stringify(wide));
     check('layout: editor em 5 etapas, só a Resposta aberta, ponto nas etapas configuradas e ações no cabeçalho (sem rodapé fixo)',
       wide.steps === 'Quando|Requisição|Resposta|Sequência|Avançado' && wide.visiblePanels.join() === 'response'
@@ -3918,7 +5313,7 @@ try {
     saved: (await chrome.storage.local.get('webhutt.language'))['webhutt.language'],
   }));
   check('idioma: painel troca para inglês na hora e salva a escolha', panelInEnglish.lang === 'en' && panelInEnglish.saved === 'en'
-    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Collections|Sessions|Log|Settings|Help' && panelInEnglish.search === 'Search rules or run a command…'
+    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Collections|Sessions|Personas|Log|Settings|Help' && panelInEnglish.search === 'Search rules or run a command…'
     && panelInEnglish.credit?.includes('with ♥ from Starley - Mestre Jedi') && panelInEnglish.settingsTitle === 'Settings',
     JSON.stringify(panelInEnglish));
   const popupInEnglish = await popupForLanguage.evaluate(() => ({
