@@ -6,7 +6,7 @@ import { getBreakpointPauses } from './breakpoint-pauses';
 import { getCurrentCdpStatus, reconcileCdpAttachments, resolveBreakpointPause, resumeCdpEngine } from './cdp-engine';
 import { executeCurlRequest } from './curl-executor';
 import { runRuleScriptForTab } from './script-runner';
-import { getLiveFileContentForTab, refreshLiveFileNow } from './live-files';
+import { readLiveFileContentForTab, refreshLiveFileNow } from './live-files';
 import { openPanelWithTarget } from './panel-opener';
 import { openSharedScenarioImport } from './shared-scenario-import';
 import { clearAssertionFailuresForTab, resetHitCountForTab, saveRuleHit, setGlobalBadgeForSettings } from './hit-log';
@@ -168,7 +168,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
     case 'getLiveFileContent': {
       const tabId = sender.tab?.id;
       if (tabId === undefined) return false;
-      return respondWith(getLiveFileContentForTab(tabId, message.ruleId, message.hitCount));
+      return respondWith(readLiveFileContentForTab(tabId, message.ruleId, message.hitCount));
     }
     case 'refreshLiveFile':
       if (!sender.url?.startsWith(chrome.runtime.getURL(''))) return false;

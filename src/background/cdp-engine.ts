@@ -51,7 +51,7 @@ import { runCrudRequest } from './crud-store';
 import { checkRuleRateLimit } from './rate-limiter';
 import { getCachedChaosConfig, getCachedRules, getCachedSettings } from './rules-cache';
 import { applyLiveFileContent, getLiveFileIdOfResponse } from '../shared/live-file';
-import { getLiveFileContent } from './live-files';
+import { readLiveFileContent } from './live-files';
 import { getCachedTabPageUrl, getScopePageUrlOfTab, setCachedTabPageUrl } from './tab-page-urls';
 
 const CDP_PROTOCOL_VERSION = '1.3';
@@ -565,7 +565,7 @@ async function findAndPrepareRule(tabId: number, params: FetchRequestPausedParam
   const rendered = renderRuleTemplates(resolveRuleForHit(rule, hitCount), { url, method, headers, bodyText: postData, hitCount });
   // Arquivo local sempre atualizado: relê o arquivo agora (cache pelo lastModified).
   const liveFileId = getLiveFileIdOfResponse(rendered);
-  return { rule: liveFileId ? applyLiveFileContent(rendered, await getLiveFileContent(liveFileId)) : rendered, hitCount };
+  return { rule: liveFileId ? applyLiveFileContent(rendered, await readLiveFileContent(liveFileId)) : rendered, hitCount };
 }
 
 /** Modo caos: regra temporária para a chamada que nenhuma regra pegou (undefined = segue normal). */

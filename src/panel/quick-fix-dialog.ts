@@ -16,7 +16,7 @@ import type { Rule, RuleScope } from '../shared/types';
 /** O painel diz o que fazer depois de criar o grupo (abrir a 1ª regra, redesenhar a lista). */
 let onQuickFixRulesCreated: (firstRuleId: string) => void = () => undefined;
 
-export function setQuickFixRulesCreatedHandler(handler: (firstRuleId: string) => void): void {
+export function setQuickFixRulesCreatedListener(handler: (firstRuleId: string) => void): void {
   onQuickFixRulesCreated = handler;
 }
 

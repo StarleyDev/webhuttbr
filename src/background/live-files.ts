@@ -89,7 +89,7 @@ async function readLiveFileFromDisk(fileId: string): Promise<LiveFileContent | n
 }
 
 /** Conteúdo atual do arquivo (relido do disco se mudou). Nunca lança. */
-export function getLiveFileContent(fileId: string): Promise<LiveFileContent | null> {
+export function readLiveFileContent(fileId: string): Promise<LiveFileContent | null> {
   const running = readingByFileId.get(fileId);
   if (running) return running;
   const reading = readLiveFileFromDisk(fileId).finally(() => readingByFileId.delete(fileId));
@@ -100,7 +100,7 @@ export function getLiveFileContent(fileId: string): Promise<LiveFileContent | nu
 /** Painel: relê agora (depois de reautorizar ou escolher o arquivo) e devolve a situação. */
 export async function refreshLiveFileNow(fileId: string): Promise<LiveFileStatus | null> {
   contentByFileId.delete(fileId);
-  await getLiveFileContent(fileId);
+  await readLiveFileContent(fileId);
   return statusByFileId.get(fileId) ?? (await getLiveFileStatuses())[fileId] ?? null;
 }
 
@@ -108,11 +108,11 @@ export async function refreshLiveFileNow(fileId: string): Promise<LiveFileStatus
  * Pedido do motor página: só para regra que vale na aba que pediu, no passo da sequência da
  * chamada; o handle e o id do arquivo nunca saem do service worker.
  */
-export async function getLiveFileContentForTab(tabId: number, ruleId: string, hitCount: number): Promise<LiveFileContent | null> {
+export async function readLiveFileContentForTab(tabId: number, ruleId: string, hitCount: number): Promise<LiveFileContent | null> {
   // Com a URL da página: sem ela, regra com escopo de domínio não vale e o motor servia a cópia guardada.
   const [rules, pageUrl] = await Promise.all([getCachedRules(), getCachedTabPageUrl(tabId)]);
   const rule = getPageEngineRuleForTab(rules, ruleId, tabId, pageUrl);
   if (!rule) return null;
   const fileId = getLiveFileIdOfResponse(resolveRuleForHit(rule, Math.max(1, Math.floor(hitCount))));
-  return fileId ? getLiveFileContent(fileId) : null;
+  return fileId ? readLiveFileContent(fileId) : null;
 }

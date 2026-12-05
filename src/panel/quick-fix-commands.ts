@@ -4,13 +4,13 @@
  */
 import { registerCommandProvider } from './command-registry';
 import { openCorsFixDialog } from './cors-fix-dialog';
-import { setQuickFixRulesCreatedHandler } from './quick-fix-dialog';
+import { setQuickFixRulesCreatedListener } from './quick-fix-dialog';
 import { registerScenarioShortcut } from './scenario-gallery';
 import { openTrackerBlockDialog } from './tracker-block-dialog';
 import { t } from '../shared/i18n';
 
 export function initQuickFixes(options: { onRulesCreated: (firstRuleId: string) => void }): void {
-  setQuickFixRulesCreatedHandler(options.onRulesCreated);
+  setQuickFixRulesCreatedListener(options.onRulesCreated);
   registerScenarioShortcut({
     id: 'cors-fix', icon: 'wand', tone: 'outgoing', titleKey: 'corsFix.title', descriptionKey: 'corsFix.cardDescription',
     open: () => void openCorsFixDialog(),
