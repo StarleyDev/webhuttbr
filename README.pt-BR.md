@@ -108,6 +108,7 @@ Tudo abaixo está pronto, testado de ponta a ponta num navegador de verdade, e n
 
 | | |
 |---|---|
+| **Cenários prontos** | Galeria de **Cenários** (lista de regras, popup e a boas-vindas da instalação): *API fora do ar*, *erro 500*, *sessão expirada 401*, *sem permissão 403*, *lista vazia*, *API lenta*, *conexão 3G*, *falha intermitente*, *retry (falha 2× e depois funciona)* e *rate limit 429*. Informe a URL (a da aba atual vem sugerida) e ele vira um grupo já ligado, no topo da lista. |
 | **Grupos** | Um cenário por grupo (*Pagamento recusado*, *Carrinho vazio*), ligado e desligado de uma vez. **Arraste** uma regra para um grupo para movê-la. |
 | **Prioridade** | A ordem é a prioridade: vence a primeira regra ativa que casar. As setas sobem e descem a regra. |
 | **Uma lista que se ajusta** | A busca vai fundo: nome, URL, headers da resposta, conteúdo do body, operação GraphQL e condições de header/query. Filtro por escopo, *só ativas*, *mock ou falha de rede* ou *com atraso*, e a borda da lista pode ser arrastada para alargá-la. `Ctrl/⌘+K` leva à busca da aba atual. |

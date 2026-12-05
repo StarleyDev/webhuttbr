@@ -118,6 +118,8 @@
   <div id="hazard-banner" class="hazard-banner hidden" role="status"></div>
   <!-- Requisições pausadas por breakpoint (motor CDP): preenchido por breakpoint-view.ts. -->
   <div id="breakpoint-banner" class="breakpoint-banner hidden" role="status"></div>
+  <!-- Faixa "Novidades da vX" depois de uma atualização: release-notes-banner.ts. -->
+  <div id="release-notes-banner" class="release-notes-banner hidden" role="status"></div>
 
   <div class="layout" id="rules-view">
     <aside>
@@ -130,7 +132,8 @@
           <button class="btn btn-primary" id="new-rule" data-icon="plus" data-i18n="panel.newRule">Regra</button>
           <button class="btn" id="new-group" title="Novo grupo de regras" data-i18n-title="panel.newGroupTitle" data-icon="plus" data-i18n="panel.newGroup">Grupo</button>
         </div>
-        <select id="scope-filter">
+        <div class="row scenario-filter-row">
+        <select id="scope-filter" class="grow">
           <option value="all" data-i18n="panel.filterAll">Todas as regras</option>
           <option value="global" data-i18n="panel.filterGlobal">Só globais</option>
           <option value="tab" data-i18n="panel.filterTab">Só de aba</option>
@@ -139,6 +142,9 @@
           <option value="mockOrFail" data-i18n="panel.filterMockOrFail">Mock ou falha de rede</option>
           <option value="delayed" data-i18n="panel.filterDelayed">Com atraso</option>
         </select>
+        <!-- Galeria de cenários prontos: scenario-gallery.ts -->
+        <button class="btn" id="open-scenarios" type="button" data-icon="layout-template" data-tone="outgoing" title="Cenários prontos: API fora do ar, erro 500, API lenta…" data-i18n-title="scenarios.openTitle" data-i18n="scenarios.open">Cenários</button>
+        </div>
         <div class="help sidebar-help" data-i18n="panel.priorityHelp">A ordem é a prioridade: vale a primeira regra ativa que casar. Grupo desligado desliga todas as regras dele.</div>
       </div>
       <div id="rule-list"></div>

@@ -136,6 +136,26 @@ try {
   // As páginas da extensão no headless dizem en-US mesmo com --lang: fixa o português,
   // que é o idioma dos textos conferidos abaixo (a seção 16 testa a troca para inglês).
   await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.language': 'pt-BR' }));
+
+  // A instalação abre o painel na boas-vindas. Fecha logo (pelo X, que grava a chave): as checagens
+  // seguintes contam e reaproveitam abas do painel. A tela é testada na seção "Boas-vindas e cenários".
+  let installWelcome = { found: false };
+  for (let attempt = 0; attempt < 25 && !installWelcome.found; attempt++) {
+    const welcomePage = (await browser.pages()).find((p) => p.url().includes('/panel.html'));
+    if (welcomePage) {
+      const isOpen = await welcomePage.waitForSelector('dialog.welcome-dialog[open]', { timeout: 3000 }).then(() => true).catch(() => false);
+      if (isOpen) await welcomePage.click('#welcome-close');
+      await delay(200);
+      const dismissed = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.welcomeDismissed'))['webhutt.welcomeDismissed']);
+      installWelcome = { found: true, isOpen, dismissed };
+      await welcomePage.close();
+    } else {
+      await delay(200);
+    }
+  }
+  check('instalação: abre o painel na boas-vindas; o X fecha e grava a chave', installWelcome.isOpen && installWelcome.dismissed === true,
+    JSON.stringify(installWelcome));
+  await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.welcomeDismissed': true }));
   const setRules = (rules) => worker.evaluate((r) => chrome.storage.local.set({ 'webhutt.rules': r }), rules);
   const getTabId = (urlPart) =>
     worker.evaluate(async (part) => (await chrome.tabs.query({})).find((t) => t.url?.includes(part))?.id, urlPart);
@@ -2159,6 +2179,101 @@ try {
     await openApiPanel.close();
   }
 
+  // ── Boas-vindas e cenários prontos: boas-vindas → galeria → cenário 500 criado ligado e agindo na página ──
+  {
+    await worker.evaluate(() => chrome.storage.local.remove(['webhutt.welcomeDismissed', 'webhutt.groups']));
+    await setRules([]);
+    const welcomePanel = await browser.newPage();
+    await welcomePanel.setViewport({ width: 1280, height: 900 });
+    const welcomeErrors = [];
+    welcomePanel.on('pageerror', (e) => welcomeErrors.push(e.message));
+    const welcomeNativeDialogs = [];
+    welcomePanel.on('dialog', (dialog) => {
+      welcomeNativeDialogs.push(dialog.type());
+      void dialog.dismiss();
+    });
+    await welcomePanel.goto(`chrome-extension://${extensionId}/panel.html?welcome=1`);
+    await welcomePanel.waitForSelector('dialog.welcome-dialog[open]', { timeout: 3000 }).catch(() => undefined);
+    const welcomeText = await welcomePanel.$eval('dialog.welcome-dialog', (d) => d.textContent).catch(() => '');
+    check('boas-vindas: o que faz, os dois motores, cenário, gravar e Ajuda',
+      ['Comece por um cenário pronto', 'Gravar o tráfego de uma aba', 'Motor página', 'Motor CDP', 'Ajuda'].every((text) => welcomeText.includes(text)),
+      welcomeText.slice(0, 200));
+    await welcomePanel.screenshot({ path: path.join(screenshotDir, 'boas-vindas.png') });
+
+    await welcomePanel.click('#welcome-scenarios');
+    await welcomePanel.waitForSelector('dialog.scenario-gallery-dialog[open]', { timeout: 3000 }).catch(() => undefined);
+    await delay(200);
+    const gallery = await welcomePanel.evaluate(() => ({
+      welcomeOpen: !!document.querySelector('dialog.welcome-dialog'),
+      openDialogs: document.querySelectorAll('dialog[open]').length,
+      cards: document.querySelectorAll('.scenario-card').length,
+      icons: document.querySelectorAll('.scenario-card svg.icon').length,
+    }));
+    const welcomeDismissed = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.welcomeDismissed'))['webhutt.welcomeDismissed']);
+    check('boas-vindas: "Comece por um cenário pronto" fecha a tela (não volta) e abre a galeria com 10 cenários',
+      !gallery.welcomeOpen && gallery.openDialogs === 1 && gallery.cards === 10 && gallery.icons === 10 && welcomeDismissed === true, JSON.stringify({ gallery, welcomeDismissed }));
+
+    await welcomePanel.click('.scenario-card[data-scenario="server-error-500"]');
+    await welcomePanel.waitForSelector('#scenario-url', { timeout: 2000 });
+    await welcomePanel.$eval('#scenario-url', (input) => { input.value = ''; });
+    await welcomePanel.type('#scenario-url', `${origin}/api/data`);
+    const preview = await welcomePanel.$eval('.scenario-preview', (el) => el.textContent);
+    check('galeria: pré-visualização mostra o grupo, a regra e a URL', preview.includes('Servidor com erro 500') && preview.includes('status 500')
+      && preview.includes(`${origin}/api/data`), preview);
+    await welcomePanel.screenshot({ path: path.join(screenshotDir, 'cenarios.png') });
+    await welcomePanel.click('#scenario-create');
+    await delay(700);
+    const created = await worker.evaluate(async () => chrome.storage.local.get(['webhutt.rules', 'webhutt.groups']));
+    const scenarioGroup = (created['webhutt.groups'] ?? [])[0];
+    const scenarioRule = (created['webhutt.rules'] ?? [])[0];
+    const editorName = await welcomePanel.$eval('.editor input', (el) => el.value).catch(() => undefined);
+    check('galeria: cria o grupo ligado com a regra e abre a regra no editor',
+      scenarioGroup?.enabled === true && scenarioGroup.name.startsWith('Servidor com erro 500') && scenarioRule?.groupId === scenarioGroup.id
+      && scenarioRule.mode === 'mock' && scenarioRule.response.status === 500 && scenarioRule.match.matchType === 'startsWith'
+      && editorName === scenarioRule.name && welcomePanel.url().includes(`rule=${scenarioRule.id}`),
+      JSON.stringify({ scenarioGroup, rule: scenarioRule?.match, editorName, url: welcomePanel.url() }));
+
+    const scenarioPage = await browser.newPage();
+    await scenarioPage.goto(`${origin}/page?aba=cenario`);
+    const scenarioResult = await scenarioPage.evaluate(async () => {
+      const r = await fetch('/api/data');
+      return { status: r.status, body: await r.json() };
+    });
+    check('cenário "Servidor com erro 500" age na página', scenarioResult.status === 500 && scenarioResult.body.error === 'Internal Server Error',
+      JSON.stringify(scenarioResult));
+    await scenarioPage.close();
+
+    // Fechada uma vez, não volta (nem com ?welcome=1); o botão "Cenários" da lista abre a galeria.
+    await welcomePanel.goto(`chrome-extension://${extensionId}/panel.html?welcome=1`);
+    await delay(500);
+    const welcomeAgain = await welcomePanel.$('dialog.welcome-dialog');
+    await welcomePanel.click('#open-scenarios');
+    const galleryFromList = await welcomePanel.waitForSelector('dialog.scenario-gallery-dialog[open]', { timeout: 2000 }).then(() => true).catch(() => false);
+    await welcomePanel.keyboard.press('Escape');
+    await delay(200);
+    check('boas-vindas não volta; botão "Cenários" da lista abre a galeria; Esc fecha',
+      !welcomeAgain && galleryFromList && !(await welcomePanel.$('dialog.scenario-gallery-dialog')), JSON.stringify({ welcomeAgain: !!welcomeAgain, galleryFromList }));
+
+    // Atualização: faixa discreta "Novidades da vX" com link para o changelog; o X fecha de vez.
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.releaseNotesVersion': '9.9.9' }));
+    await delay(300);
+    const releaseBanner = await welcomePanel.$eval('#release-notes-banner', (el) => ({
+      hidden: el.classList.contains('hidden'), text: el.textContent, href: el.querySelector('a')?.getAttribute('href'),
+    }));
+    await welcomePanel.click('.release-notes-dismiss');
+    await delay(300);
+    const releaseAfter = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.releaseNotesVersion'))['webhutt.releaseNotesVersion']);
+    const releaseHidden = await welcomePanel.$eval('#release-notes-banner', (el) => el.classList.contains('hidden'));
+    check('atualização: faixa "Novidades da v9.9.9" leva ao CHANGELOG e fecha de vez',
+      !releaseBanner.hidden && releaseBanner.text.includes('Novidades da v9.9.9') && releaseBanner.href?.endsWith('/CHANGELOG.md')
+      && releaseAfter === undefined && releaseHidden, JSON.stringify({ releaseBanner, releaseAfter, releaseHidden }));
+    check('boas-vindas/cenários: nenhuma janela nativa e sem erros de JavaScript', welcomeNativeDialogs.length === 0 && welcomeErrors.length === 0,
+      JSON.stringify({ welcomeNativeDialogs, welcomeErrors }));
+    await welcomePanel.close();
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.groups'));
+  }
+
   // ── Janelas próprias: excluir regra e criar grupo perguntam no visual da extensão (sem confirm/prompt nativos) ──
   {
     const dialogRule = makeRule({ name: 'Regra da janela', match: { url: '/api/janela', matchType: 'contains', methods: ['GET'] } });
@@ -2765,6 +2880,8 @@ try {
     await oldTab.goto(`http://127.0.0.1:${server2.address().port}/page`);
     const id = await freshBrowser.installExtension(extensionPath);
     await delay(1500);
+    // A instalação abriu o painel na boas-vindas: fecha, para o teste do popup real contar só o painel abaixo.
+    for (const page of await freshBrowser.pages()) if (page.url().includes('/panel.html')) await page.close();
     const extensionPage = await freshBrowser.newPage();
     await extensionPage.goto(`chrome-extension://${id}/panel.html`);
     await extensionPage.evaluate(() => chrome.storage.local.set({ 'webhutt.language': 'pt-BR' }));

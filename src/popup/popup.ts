@@ -659,6 +659,11 @@ function addPopupEventListeners(): void {
     e.preventDefault();
     void openPanel({ view: 'listen' });
   });
+  // Galeria de cenários prontos, com a URL desta aba como sugestão.
+  getElementById('open-scenarios').addEventListener('click', (e) => {
+    e.preventDefault();
+    void openPanel({ scenarios: '1', ...(currentTab?.id !== undefined ? { scenarioTab: String(currentTab.id) } : {}) });
+  });
   // Abre o painel com uma regra nova presa a esta aba (o editor completo).
   getElementById('new-tab-rule').addEventListener('click', () => {
     if (currentTab?.id !== undefined && isCurrentTabAllowed()) void openPanel({ newForTab: String(currentTab.id) });
