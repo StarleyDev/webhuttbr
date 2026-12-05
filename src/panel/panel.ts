@@ -59,7 +59,7 @@ import { getRuleHazards, type RuleHazard } from '../shared/rule-hazards';
 import { maskRuleCurl, maskSensitiveText } from '../shared/sensitive-data';
 import { openGroupVariablesDialog } from './group-variables-dialog';
 import { showConfirmDialog, showPromptDialog } from '../shared/app-dialog';
-import { initListenView, redrawListenView, refreshListenControls } from './listen-view';
+import { initListenView, redrawListenView, refreshListenControls, showExchangeInInspector } from './listen-view';
 import { initSessionsView, redrawSessionsView, setSessionsViewVisible } from './sessions-view';
 import { initTrafficSearchView, redrawTrafficSearchView } from './traffic-search-view';
 import { initListenBugReportButton } from './bug-report-button';
@@ -70,6 +70,10 @@ import {
 } from './privacy-mask';
 import { renderHelpView } from './help-view';
 import { initTimeTravelView, redrawTimeTravelView, selectTimeTravelTab } from './time-travel-view';
+import { CHAOS_KIND_LABEL_KEYS, initChaosView, redrawChaosView } from './chaos-view';
+import { openAutoDisableMenu, watchAutoDisableNotices } from './auto-disable-menu';
+import { createAutoDisableBadge } from '../shared/auto-disable-badge';
+import { getChaosKindFromRuleId } from '../shared/chaos-roll';
 import { initPaneResizers, initRailToggle } from './panel-layout';
 import { initSettingsView, renderSettingsView } from './settings-view';
 import { initEnvironmentSelector, renderEnvironmentSelector } from './environment-selector';
@@ -109,7 +113,7 @@ const EXPORT_FORMAT = 'webhutt-rules';
 const EXPORT_VERSION = 2;
 const NO_GROUP_KEY = '';
 
-type PanelView = 'rules' | 'listen' | 'log' | 'settings' | 'help' | 'collections' | 'sessions' | 'pauses' | 'personas' | 'timeTravel';
+type PanelView = 'rules' | 'listen' | 'log' | 'settings' | 'help' | 'collections' | 'sessions' | 'pauses' | 'personas' | 'timeTravel' | 'chaos';
 
 /** Colunas da tabela do log (guarda a chave, não o texto: o idioma pode mudar com o painel aberto). */
 const LOG_COLUMN_KEYS: TranslationKey[] = [
@@ -447,6 +451,7 @@ function renderRuleRow(rule: Rule, group: RuleGroup | undefined): HTMLElement {
           : null,
         ...createRuleBehaviorBadges(rule),
         createRuleUsageBadge(ruleUsage[rule.id]),
+        createAutoDisableBadge({ kind: 'rule', id: rule.id }),
       ),
     ),
     // Prioridade: aparece no hover da regra (ou no foco pelo teclado).
@@ -531,6 +536,13 @@ function renderGroupMenu(group: RuleGroup): HTMLElement {
       title: variablesCount ? t('panel.groupVariablesCount', { count: variablesCount }) : t('panel.groupVariables'),
       onclick: runMenuAction(() => openGroupVariablesEditor(group)),
     }, createIcon('braces', { tone: 'ref' }), variablesCount ? `${t('panel.groupMenuVariables')} (${variablesCount})` : t('panel.groupMenuVariables')),
+    createElement('button', {
+      role: 'menuitem', 'data-action': 'group-auto-disable', title: t('autoDisable.buttonTitle'),
+      onclick: runMenuAction(() => {
+        const anchor = document.querySelector<HTMLElement>(`[data-focus-key="group-menu:${CSS.escape(group.id)}"]`);
+        if (anchor) openAutoDisableMenu(anchor, { kind: 'group', id: group.id });
+      }),
+    }, createIcon('timer'), t('autoDisable.button')),
     createElement('button', { role: 'menuitem', title: t('panel.groupExport'), onclick: runMenuAction(() => void exportRules(group.id)) },
       createIcon('upload', { tone: 'outgoing' }), t('panel.groupMenuExport')),
     createElement('hr'),
@@ -563,7 +575,8 @@ function renderGroupHeader(group: RuleGroup, groupRules: Rule[]): HTMLElement {
       }),
       createElement('span'),
     ),
-    createElement('span', { class: 'group-name grow' }, folderIcon, createElement('span', { class: 'group-name-text' }, group.name)),
+    createElement('span', { class: 'group-name grow' }, folderIcon, createElement('span', { class: 'group-name-text' }, group.name),
+      createAutoDisableBadge({ kind: 'group', id: group.id })),
     // Com variáveis definidas, o "{}" fica à vista (atalho para o diálogo).
     variablesCount > 0 && createElement('button', {
       class: 'icon-button has-value', title: t('panel.groupVariablesCount', { count: variablesCount }),
@@ -816,6 +829,7 @@ function getRailItem(view: PanelView): HTMLButtonElement | null {
 const VIEW_LABEL_KEYS: Record<PanelView, TranslationKey> = {
   rules: 'tab.rules', listen: 'tab.listen', collections: 'tab.collections', sessions: 'tab.sessions',
   log: 'tab.log', pauses: 'tab.pauses', settings: 'tab.settings', help: 'tab.help', personas: 'tab.personas', timeTravel: 'tab.timeTravel',
+  chaos: 'tab.chaos',
 };
 
 /** Pílula com o total no item da barra lateral (some com 0). Vai em data-count: o CSS desenha. */
@@ -873,6 +887,8 @@ async function refreshLogTabCount(): Promise<void> {
 let pausedRequestCount = 0;
 /** Abas com viagem no tempo ligada (vem do time-travel-view.ts); 0 = o item nem aparece. */
 let timeTravelTabCount = 0;
+/** Modo caos ligado (vem do chaos-view.ts): chamadas alteradas desde que ligou; undefined = desligado. */
+let chaosStatus: { total: number } | undefined;
 
 /**
  * Rodapé: regras ativas, regras no motor CDP, pausas e respostas alteradas nesta sessão. Os itens
@@ -897,6 +913,7 @@ function renderStatusBar(): void {
     pausedRequestCount > 0 ? linkItem('status-bar-paused', 'pauses', t('statusBar.paused', { count: pausedRequestCount })) : '',
     linkItem('status-bar-hits', 'log', t('statusBar.changedResponses', { count: hitLogCount })),
     timeTravelTabCount > 0 ? linkItem('status-bar-time-travel', 'timeTravel', t('timeTravel.statusActive', { count: timeTravelTabCount })) : '',
+    chaosStatus ? linkItem('status-bar-chaos', 'chaos', t('chaos.statusBar', { count: chaosStatus.total })) : '',
   );
 }
 
@@ -1199,7 +1216,10 @@ async function renderLog(): Promise<void> {
       createElement('td', { class: 'log-time' },
         hit.change ? createIcon(isExpanded ? 'chevron-down' : 'chevron-right', { size: 11 }) : createElement('span', { class: 'log-caret-space' }),
         ` ${formatTime(hit.at)}`),
-      createElement('td', { class: 'log-rule' },
+      getChaosKindFromRuleId(hit.ruleId) ? createElement('td', { class: 'log-rule' },
+        createElement('span', { class: 'badge badge-chaos' }, t('chaos.logBadge')),
+        ` ${t(CHAOS_KIND_LABEL_KEYS[getChaosKindFromRuleId(hit.ruleId)!])}`,
+      ) : createElement('td', { class: 'log-rule' },
         createElement('a', { href: `?rule=${hit.ruleId}`, onclick: (e: Event) => {
           e.preventDefault();
           e.stopPropagation();
@@ -1275,6 +1295,7 @@ function switchView(view: PanelView): void {
   getElementById('collections-view').classList.toggle('hidden', view !== 'collections');
   if (view !== 'collections') flushCollectionsAutoSave();
   getElementById('time-travel-view').classList.toggle('hidden', view !== 'timeTravel');
+  getElementById('chaos-view').classList.toggle('hidden', view !== 'chaos');
   if (view === 'log') void renderLog();
   const params = new URLSearchParams(location.search);
   if (view === 'rules') params.delete('view');
@@ -1565,9 +1586,12 @@ async function showPanelTarget(params: URLSearchParams, options: { isInitialLoad
     return;
   }
   if (view === 'listen' || view === 'log' || view === 'settings' || view === 'help' || view === 'collections' || view === 'sessions'
-    || view === 'pauses' || view === 'personas' || view === 'timeTravel') {
+    || view === 'pauses' || view === 'personas' || view === 'timeTravel' || view === 'chaos') {
     switchView(view);
     if (options.isInitialLoad) renderEmptyEditor();
+    // Notificação de asserção: abre a Escuta já na requisição que falhou.
+    const exchangeId = params.get('exchange');
+    if (view === 'listen' && exchangeId) void showExchangeInInspector(exchangeId);
     // Atalhos do popup (Personas, Viagem no tempo): já abrem na aba de onde o usuário veio.
     const targetTabId = Number(params.get('tab'));
     if (params.has('tab') && Number.isInteger(targetTabId)) {
@@ -1648,6 +1672,7 @@ function redrawPanelInCurrentLanguage(): void {
   renderHelpView();
   redrawBreakpointView();
   redrawTimeTravelView();
+  redrawChaosView();
 }
 
 /** Botão-escudo "LGPD" do cabeçalho: verde com a máscara ligada; o título explica o estado. */
@@ -1916,6 +1941,8 @@ async function initPanel(): Promise<void> {
   void initPersonasView(getElementById('personas-view'));
   void initFeatureFlagsPanel();
   initTimeTravelView({ onActiveTabCountChanged: (count) => { timeTravelTabCount = count; renderStatusBar(); } });
+  void initChaosView({ onStatusChanged: (status) => { chaosStatus = status; renderStatusBar(); } });
+  watchAutoDisableNotices();
   await initCollectionsView({ onCreateRule: (partial) => void openNewRuleFromPartial(partial, 'collections.ruleFromRequest') });
   void refreshLogTabCount();
   void getListenState().then((state) => setListenTabRecording(state.active));

@@ -43,10 +43,11 @@ import type { ListenState } from '../shared/types';
 import { clearPendingRequestsForTab, getCachedListenState, markNetworkRequestModified, processNetworkEvent } from './capture-recorder';
 import { dropBreakpointPausesForTab, settleBreakpointPause, waitForBreakpointDecision } from './breakpoint-pauses';
 import { saveRuleHit } from './hit-log';
+import { getCdpChaosRule, isCdpChaosOnTab } from './chaos-mode';
 import { runBodyScript } from './script-runner';
 import { runCrudRequest } from './crud-store';
 import { checkRuleRateLimit } from './rate-limiter';
-import { getCachedRules, getCachedSettings } from './rules-cache';
+import { getCachedChaosConfig, getCachedRules, getCachedSettings } from './rules-cache';
 import { getCachedTabPageUrl, getScopePageUrlOfTab, setCachedTabPageUrl } from './tab-page-urls';
 
 const CDP_PROTOCOL_VERSION = '1.3';
@@ -154,8 +155,10 @@ async function getDesiredTabIds(rules: Rule[], rulesEnabled: boolean, listenStat
   const cdpRules = rulesEnabled ? rules.filter((r) => r.enabled && r.engine === 'cdp' && r.mode !== 'stream') : [];
   const isListeningCdp = listenState.active && listenState.engine === 'cdp';
   const extraTabIds = new Set(await extraCdpTabs.getTabIds());
+  const chaos = rulesEnabled ? await getCachedChaosConfig() : undefined;
+  const isChaosOnCdp = !!chaos?.enabled && chaos.engine === 'cdp';
   const desired = new Set<number>();
-  if (cdpRules.length === 0 && !isListeningCdp && extraTabIds.size === 0) return desired;
+  if (cdpRules.length === 0 && !isListeningCdp && extraTabIds.size === 0 && !isChaosOnCdp) return desired;
 
   const tabs = await chrome.tabs.query({});
   for (const tab of tabs) {
@@ -165,7 +168,8 @@ async function getDesiredTabIds(rules: Rule[], rulesEnabled: boolean, listenStat
     if (!isDebuggableUrl(tab.url ?? tab.pendingUrl)) continue;
     const tabId = tab.id;
     const hasRuleForTab = cdpRules.some((r) => isRuleApplicableToTab(r, tabId, pageUrl));
-    if (hasRuleForTab || isListeningOnTab(listenState, tabId, 'cdp') || extraTabIds.has(tabId)) desired.add(tabId);
+    const hasChaosForTab = isChaosOnCdp && await isCdpChaosOnTab(tabId, pageUrl);
+    if (hasRuleForTab || isListeningOnTab(listenState, tabId, 'cdp') || extraTabIds.has(tabId) || hasChaosForTab) desired.add(tabId);
   }
   return desired;
 }
@@ -201,6 +205,8 @@ async function runCdpReconciliation(): Promise<void> {
     try {
       const pageUrl = await getCachedTabPageUrl(tabId);
       const patterns = settings.enabled ? buildFetchPatterns(getCdpRulesForTab(rules, tabId, pageUrl)) : [];
+      // Modo caos: toda requisição da aba pausa na ida (o sorteio decide se mexe nela).
+      if (settings.enabled && await isCdpChaosOnTab(tabId, pageUrl)) patterns.push({ urlPattern: '*', requestStage: 'Request' });
       const isListening = isListeningOnTab(listenState, tabId, 'cdp');
       const signature = JSON.stringify({ patterns, isListening });
       if (attachedTabIds.has(tabId) && patternsSignatureByTab.get(tabId) === signature) continue;
@@ -555,6 +561,15 @@ async function findAndPrepareRule(tabId: number, params: FetchRequestPausedParam
   return { rule: renderRuleTemplates(resolveRuleForHit(rule, hitCount), { url, method, headers, bodyText: postData, hitCount }), hitCount };
 }
 
+/** Modo caos: regra temporária para a chamada que nenhuma regra pegou (undefined = segue normal). */
+async function findChaosRule(tabId: number, params: FetchRequestPausedParams): Promise<PreparedRule | undefined> {
+  if (!(await getCachedSettings()).enabled) return undefined;
+  const rule = await getCdpChaosRule(tabId, await getCachedTabPageUrl(tabId), {
+    method: params.request.method, url: params.request.url, resourceType: params.resourceType,
+  });
+  return rule ? { rule, hitCount: 1 } : undefined;
+}
+
 function recordRuleHit(tabId: number, params: FetchRequestPausedParams, rule: Rule, status: number, change?: HitChange, isRateLimited?: boolean): void {
   saveRuleHit({
     at: Date.now(), tabId, ruleId: rule.id, ruleName: rule.name, engine: 'cdp',
@@ -693,7 +708,7 @@ export async function resolveBreakpointPause(pauseId: string, decision: Breakpoi
 
 /** Ida: mock e falha respondem aqui; modify altera a requisição (se pedir) e pede para pausar na volta. */
 async function processPausedRequestStage(tabId: number, params: FetchRequestPausedParams): Promise<void> {
-  const prepared = await findAndPrepareRule(tabId, params, true);
+  const prepared = await findAndPrepareRule(tabId, params, true) ?? await findChaosRule(tabId, params);
   if (!prepared) {
     await continuePausedRequest(tabId, params.requestId);
     return;

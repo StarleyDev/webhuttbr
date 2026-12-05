@@ -18,6 +18,7 @@ import {
 } from '../shared/traffic-assertions';
 import type { AssertionCheck, AssertionCheckResult, JsonValueType, TrafficAssertion, UrlMatchType } from '../shared/types';
 import { describeJsonShapeCheck, renderJsonShapeCheckFields } from './json-contract';
+import { renderAssertionNotificationSettings, renderAssertionNotifyToggle, watchAssertionNotificationSettings } from './assertion-notify-settings';
 
 export interface AssertionsPanelOptions {
   /** A lista mudou (salva aqui, importada ou em outra janela): a escuta reavalia o tráfego. */
@@ -270,6 +271,7 @@ function renderAssertionEditor(): HTMLElement {
         ),
         t('assertions.enabled'),
       ),
+      renderAssertionNotifyToggle(current, commitDraftStructure),
       createElement('button', {
         type: 'button', class: 'btn btn-icon btn-danger', title: t('assertions.remove'),
         onclick: async () => {
@@ -331,6 +333,7 @@ function renderAssertionsPanel(): void {
       createElement('div', { class: 'stack listen-assertions-heading' },
         createElement('h3', { class: 'listen-card-title' }, t('assertions.title')),
         createElement('span', { class: 'help' }, t('assertions.help')),
+        renderAssertionNotificationSettings(),
       ),
       createElement('button', {
         type: 'button', class: 'listen-action-button listen-action-button-primary', 'data-action': 'new-assertion',
@@ -376,6 +379,7 @@ export function redrawAssertionsPanel(): void {
 export async function initAssertionsPanel(panelOptions: AssertionsPanelOptions): Promise<void> {
   options = panelOptions;
   assertions = await getTrafficAssertions();
+  await watchAssertionNotificationSettings(() => renderAssertionsPanel());
   getElementById('listen-assertions-toggle').addEventListener('click', () => {
     isOpen = !isOpen;
     renderAssertionsPanel();

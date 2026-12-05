@@ -2,6 +2,8 @@ import { dropOldHitBodies } from '../shared/hit-change';
 import { getHitLog, saveHitLog } from '../shared/storage';
 import type { HitLogEntry } from '../shared/types';
 import { addRuleUsageHit } from './rule-usage-recorder';
+import { isChaosRuleId } from '../shared/chaos-roll';
+import { addChaosHitToStats } from './chaos-stats';
 
 /** Contagem de regras aplicadas por aba desde a última navegação (vai no badge). */
 const hitCountByTab = new Map<number, number>();
@@ -111,7 +113,9 @@ function getHitWriteWaitMs(now: number): number {
 export function saveRuleHit(entry: HitLogEntry): void {
   hitCountByTab.set(entry.tabId, (hitCountByTab.get(entry.tabId) ?? 0) + 1);
   void setBadgeForTab(entry.tabId);
-  addRuleUsageHit(entry.ruleId, entry.at);
+  // Acerto do modo caos não é de uma regra salva: vai para o contador do caos, não para o uso das regras.
+  if (isChaosRuleId(entry.ruleId)) addChaosHitToStats(entry);
+  else addRuleUsageHit(entry.ruleId, entry.at);
   queuedHits.push(entry);
   if (isHitWriteQueued) return;
   isHitWriteQueued = true;

@@ -2,7 +2,9 @@
  * Permissões opcionais (`optional_permissions` do manifest), pedidas só quando a pessoa usa o recurso:
  * - `offscreen`: documento offscreen que embute a sandbox do "Código JS" das regras;
  * - `userScripts`: injeções JS (chrome.userScripts);
- * - `cookies`: personas (ler e gravar os cookies do site, inclusive HttpOnly, com chrome.cookies).
+ * - `cookies`: personas (ler e gravar os cookies do site, inclusive HttpOnly, com chrome.cookies);
+ * - `alarms`: "ligar por X minutos" desliga no prazo mesmo com o service worker dormindo (sem pergunta);
+ * - `notifications`: notificação do sistema quando uma asserção falha ou um tempo acaba.
  * Assim uma atualização pela loja não desativa a extensão esperando a pessoa aceitar permissão nova.
  *
  * Cada contexto (service worker, painel) guarda o estado em cache e o atualiza com
@@ -11,10 +13,10 @@
  */
 import type { Rule } from './types';
 
-export type OptionalPermission = 'offscreen' | 'userScripts' | 'cookies';
+export type OptionalPermission = 'offscreen' | 'userScripts' | 'cookies' | 'alarms' | 'notifications';
 
 /** Na ordem em que aparecem nas Configurações. */
-export const OPTIONAL_PERMISSIONS: readonly OptionalPermission[] = ['offscreen', 'userScripts', 'cookies'];
+export const OPTIONAL_PERMISSIONS: readonly OptionalPermission[] = ['offscreen', 'userScripts', 'cookies', 'alarms', 'notifications'];
 
 export interface OptionalPermissionChange {
   permission: OptionalPermission;

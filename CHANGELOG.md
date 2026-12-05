@@ -2,6 +2,10 @@
 
 All notable changes to WebHuttBr. Versions follow the `version` in `src/static/manifest.json`.
 
+## Unreleased
+
+- **Chaos mode, auto-off timers and assertion notifications:** random network failures, 5xx, 429, truncated responses and delays on calls no rule handles (one tab or chosen domains, both engines, optional seed to reproduce, exceptions, counter and "chaos" badge in the Log); rules, groups and chaos mode can be turned on for 5/15/30/60 min or a custom time and turn off by themselves (⏱ badge, optional `alarms`); optional system notification when a Listen assertion fails (grouped, at most one per N seconds per assertion, click opens the request; optional `notifications`).
+
 ## 0.4.0 — 2026-12-05
 
 - **New layout:** icon side rail (collapsible), rule editor in steps (When / Request / Response / Sequence / Advanced) with actions in its header, fixed live preview, Mode in a single compact row, status bar footer, and every side pane resizable (drag, keyboard, double-click resets; widths remembered).

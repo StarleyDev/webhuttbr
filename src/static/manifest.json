@@ -16,7 +16,9 @@
   "optional_permissions": [
     "offscreen",
     "userScripts",
-    "cookies"
+    "cookies",
+    "alarms",
+    "notifications"
   ],
   "host_permissions": [
     "<all_urls>"

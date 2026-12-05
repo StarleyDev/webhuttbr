@@ -2731,3 +2731,76 @@ pre.code.json-types-output:focus-visible { outline: 2px solid var(--accent); out
 /* Seções vazias: texto menor; "Aplicadas nesta aba" sem entradas vira só a linha do título. */
 .popup-page .popup-empty { font-size: 11px; line-height: 16px; }
 .popup-hits-section.is-empty .popup-section-head { margin-bottom: 0; }
+
+/* ───── Modo caos (chaos-view.ts; popup: chaos-notice.ts) ───── */
+#chaos-view { flex: 1; overflow: auto; padding: 20px; }
+.chaos-view { max-width: 860px; gap: 14px; }
+.chaos-view h2 { margin: 0 0 4px; font-size: 18px; }
+.chaos-card { display: flex; flex-direction: column; gap: 12px; }
+.chaos-label { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--text-muted); margin: 0; }
+.chaos-two-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.chaos-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.chaos-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-muted); min-width: 0; }
+.chaos-field textarea, .chaos-field input[type='text'] { width: 100%; }
+.chaos-input-unit { display: flex; align-items: center; gap: 6px; }
+.chaos-input-unit input { width: 90px; }
+.chaos-target select, .chaos-target textarea { width: 100%; }
+.chaos-actions { margin-top: 2px; }
+.chaos-status {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--bg-elevated); color: var(--text-muted); font-size: 13px;
+}
+.chaos-status.is-on {
+  color: var(--text); border-color: color-mix(in srgb, var(--danger) 60%, transparent);
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+}
+.chaos-status.is-on > svg.icon { color: var(--danger); }
+.chaos-stats-total { margin: 0; font-size: 13px; }
+.chaos-stats-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 6px 14px; }
+.chaos-stats-list li { display: flex; align-items: center; gap: 8px; font-size: 12px; padding: 4px 8px; border-radius: 6px; background: var(--bg-sunken); }
+.badge.badge-chaos { background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
+.status-bar .status-bar-chaos { color: var(--danger); font-weight: 700; }
+/* Item "Caos" da barra lateral com o caos ligado: vermelho e com um ponto. */
+.rail-item[data-view='chaos'].is-chaos-active { color: var(--danger); }
+.rail-item[data-view='chaos'].is-chaos-active::after {
+  content: ''; position: absolute; top: 6px; right: 10px; width: 7px; height: 7px; border-radius: 50%; background: var(--danger);
+}
+@media (max-width: 720px) { .chaos-two-columns { grid-template-columns: 1fr; } }
+.popup-chaos-notice {
+  display: flex; align-items: center; gap: 6px; margin-top: 8px; padding: 3px 3px 3px 8px; border-radius: 8px; font-size: 11px; line-height: 16px;
+  color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); border: 1px solid color-mix(in srgb, var(--danger) 55%, transparent);
+}
+.popup-chaos-notice svg.icon { flex-shrink: 0; }
+.popup-chaos-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.popup-chaos-label { font-weight: 700; }
+.popup-page .popup-chaos-off {
+  flex-shrink: 0; padding: 1px 8px; border: 1px solid currentColor; border-radius: 6px; background: transparent;
+  color: inherit; font: 600 11px/16px var(--sans); cursor: pointer;
+}
+.popup-page .popup-chaos-off:hover { background: color-mix(in srgb, var(--danger) 25%, transparent); }
+.popup-page .popup-chaos-off:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ───── Ligar por X minutos (auto-disable-menu.ts, auto-disable-badge.ts) ───── */
+.badge.auto-disable-badge { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, transparent); white-space: nowrap; }
+.badge.auto-disable-badge[hidden] { display: none; }
+.group-name .auto-disable-badge { margin-left: 6px; }
+.auto-disable-menu {
+  position: fixed; z-index: 60; min-width: 190px; display: flex; flex-direction: column; padding: 4px;
+  background: var(--toast-bg); border: 1px solid var(--border); border-radius: 8px;
+  box-shadow: 0 10px 15px -3px rgb(0 0 0 / .3), 0 4px 6px -4px rgb(0 0 0 / .3);
+}
+.auto-disable-menu button {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: 6px;
+  background: none; color: var(--text); font: inherit; font-size: 12px; text-align: left; cursor: pointer;
+}
+.auto-disable-menu button:hover, .auto-disable-menu button:focus-visible { background: var(--bg-hover); outline: none; }
+.auto-disable-menu hr { margin: 4px 0; border: 0; border-top: 1px solid var(--border); }
+
+/* ───── Notificação de asserção (assertion-notify-settings.ts) ───── */
+.assertion-notify-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 4px; }
+.assertion-notify-settings .help { flex-basis: 100%; }
+.assertion-notify-interval { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); }
+.assertion-notify-interval input { width: 72px; }
+.assertion-notify-status:empty { display: none; }
+.assertion-notify-status { color: var(--warn); }
+.assertion-notify-toggle { white-space: nowrap; }

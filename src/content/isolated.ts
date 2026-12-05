@@ -1,3 +1,4 @@
+import { getChaosConfig } from '../shared/chaos';
 import { attachGraphqlSchemasToRules } from '../shared/graphql-schema-rules';
 import { applyGroupStateToRules, buildPageRulesPayload, isListeningOnTab, isListeningOnTabInAnyEngine } from '../shared/page-rules';
 import { DEFAULT_LISTEN_STATE, STORAGE_KEYS, getActiveEnvironment, getGraphqlSchemas, getGroups, getRules, getSettings } from '../shared/storage';
@@ -60,11 +61,11 @@ function installContentBridge(): void {
    * ter visto a mudança.
    */
   async function getUpdatedPageRules(current: PageRulesPayload): Promise<PageRulesPayload> {
-    const [rules, groups, settings, activeEnvironment, graphqlSchemas] = await Promise.all([
-      getRules(), getGroups(), getSettings(), getActiveEnvironment(), getGraphqlSchemas(),
+    const [rules, groups, settings, activeEnvironment, graphqlSchemas, chaos] = await Promise.all([
+      getRules(), getGroups(), getSettings(), getActiveEnvironment(), getGraphqlSchemas(), getChaosConfig(),
     ]);
     const effectiveRules = attachGraphqlSchemasToRules(applyGroupStateToRules(rules, groups, activeEnvironment), graphqlSchemas);
-    const payload = buildPageRulesPayload(current.tabId, effectiveRules, settings, DEFAULT_LISTEN_STATE, getTopPageUrl());
+    const payload = buildPageRulesPayload(current.tabId, effectiveRules, settings, DEFAULT_LISTEN_STATE, getTopPageUrl(), chaos);
     return { ...payload, capture: current.capture, captureStreams: current.captureStreams };
   }
 
@@ -120,7 +121,7 @@ function installContentBridge(): void {
     const isRelevant = area === 'local'
       && (STORAGE_KEYS.rules in changes || STORAGE_KEYS.groups in changes || STORAGE_KEYS.settings in changes
         || STORAGE_KEYS.environments in changes || STORAGE_KEYS.activeEnvironmentId in changes
-        || STORAGE_KEYS.graphqlSchemas in changes);
+        || STORAGE_KEYS.graphqlSchemas in changes || STORAGE_KEYS.chaosConfig in changes);
     if (!isRelevant) return;
     if (lastPayload) sendRulesToMainWorld(await getUpdatedPageRules(lastPayload));
     else await refreshPageRulesFromExtension();

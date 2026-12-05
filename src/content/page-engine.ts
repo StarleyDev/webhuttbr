@@ -14,6 +14,7 @@ import {
 import { buildDocumentCookieAssignments, buildSetCookieValue, isSameCookieHost } from '../shared/cookies';
 import { describeFileBody, getFileBodyBytes } from '../shared/file-body';
 import { buildGraphqlSchemaMockBody } from '../shared/graphql-mock';
+import { createChaosPicker } from '../shared/chaos-roll';
 import { buildHitChange } from '../shared/hit-change';
 import { RuleHitCounter } from '../shared/hit-counter';
 import { type RuleMatcher, createRuleMatcher, findMatchingRule } from '../shared/match';
@@ -91,6 +92,8 @@ export function installPageEngine(): void {
   let httpRules: PageEngineRule[] = [];
   /** Índice das regras de fetch/XHR, montado uma vez por payload (o casamento roda a cada requisição). */
   let httpRuleMatcher: RuleMatcher<PageEngineRule> = createRuleMatcher([]);
+  /** Modo caos desta página (undefined = desligado: nenhum custo por requisição). */
+  let chaosPicker: ((method: string, url: string) => PageEngineRule | undefined) | undefined;
   let markRulesReady: () => void = () => undefined;
   const rulesReady = new Promise<void>((resolve) => {
     markRulesReady = resolve;
@@ -105,6 +108,7 @@ export function installPageEngine(): void {
     if (payload.recordSession) installConsoleCapture(isRecordingSession);
     httpRules = payload.rules.filter((rule) => rule.mode !== 'stream');
     httpRuleMatcher = createRuleMatcher(httpRules);
+    chaosPicker = payload.chaos ? createChaosPicker(payload.chaos, 'page') : undefined;
     markRulesReady();
   });
   dispatchBridgeEvent(BRIDGE_EVENTS.rulesRequested);
@@ -173,11 +177,13 @@ export function installPageEngine(): void {
   }
 
   function findPageRule(url: string, method: string, headers: HeaderEntry[], bodyText?: string): PageEngineRule | undefined {
-    if (!rulesPayload?.enabled || httpRules.length === 0) return undefined;
-    return httpRuleMatcher.findMatchingRule({
+    if (!rulesPayload?.enabled) return undefined;
+    const rule = httpRules.length === 0 ? undefined : httpRuleMatcher.findMatchingRule({
       url, method, tabId: rulesPayload.tabId, pageUrl: rulesPayload.pageUrl, engine: 'page', bodyText, headers,
-      isWithinHitLimit: (rule) => hitCounter.isWithinHitLimit(rule),
+      isWithinHitLimit: (candidate) => hitCounter.isWithinHitLimit(candidate),
     });
+    // Modo caos: só nas chamadas que nenhuma regra pegou.
+    return rule ?? chaosPicker?.(method, url);
   }
 
   /** Como findPageRule, mas uma regra malformada vira "sem regra" em vez de quebrar a página. */

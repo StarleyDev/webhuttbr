@@ -1,3 +1,4 @@
+import { type ChaosConfig, getChaosForEngineOnTab, getChaosSettings } from './chaos';
 import { isRuleApplicableToTab } from './match';
 import { getStreamMockForPageEngine } from './stream-mock';
 import { hideScriptCode } from './script-basics';
@@ -71,6 +72,7 @@ export function isListeningOnTabInAnyEngine(state: ListenState, tabId: number): 
  * O que o content script MAIN recebe: regras do motor página da aba e se deve gravar o tráfego.
  * `rules` precisa já vir com o estado dos grupos e o ambiente ativo aplicados (applyGroupStateToRules).
  * `pageUrl` é a URL da página de topo: só com ela entram as regras de escopo por domínio.
+ * `chaos`: configuração do modo caos; só vai no payload quando vale nesta aba no motor página.
  */
 export function buildPageRulesPayload(
   tabId: number,
@@ -78,7 +80,9 @@ export function buildPageRulesPayload(
   settings: Settings,
   listenState: ListenState,
   pageUrl?: string,
+  chaos?: ChaosConfig,
 ): PageRulesPayload {
+  const pageChaos = getChaosForEngineOnTab(chaos, 'page', tabId, pageUrl);
   return {
     tabId,
     enabled: settings.enabled,
@@ -88,5 +92,6 @@ export function buildPageRulesPayload(
     ...(pageUrl ? { pageUrl } : {}),
     capture: isListeningOnTab(listenState, tabId, 'page'),
     captureStreams: isListeningOnTabInAnyEngine(listenState, tabId),
+    ...(pageChaos ? { chaos: getChaosSettings(pageChaos) } : {}),
   };
 }

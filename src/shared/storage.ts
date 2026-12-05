@@ -47,6 +47,11 @@ export const STORAGE_KEYS = {
   timeTravelCdpScripts: 'webhutt.timeTravelCdpScripts', // session — Record<string, string> (id do script do Page.addScriptToEvaluateOnNewDocument, por id da aba)
   paneWidths: 'webhutt.paneWidths', // local — PaneWidths (largura de cada painel lateral arrastável, por id do painel; ver pane-widths.ts)
   railCollapsed: 'webhutt.railCollapsed', // local — true (barra lateral de ícones recolhida, só ícones; ausente = expandida)
+  chaosConfig: 'webhutt.chaosConfig', // local — ChaosConfig (modo caos: ligado, onde, motor e os % do sorteio; ver chaos.ts)
+  chaosStats: 'webhutt.chaosStats', // session — ChaosStats (quantas chamadas o caos alterou desde que ligou, por tipo; só o service worker grava, o painel zera)
+  autoDisableTimers: 'webhutt.autoDisableTimers', // local — AutoDisableTimers (prazo do "ligar por X min" de regras, grupos e do caos; ver auto-disable.ts)
+  assertionNotifications: 'webhutt.assertionNotifications', // local — AssertionNotificationSettings (notificação do sistema quando asserção falha: ligada e intervalo)
+  assertionNotifyState: 'webhutt.assertionNotifyState', // session — AssertionNotifyState (última notificação e falhas agrupadas por asserção; só o service worker grava)
 } as const;
 
 export const DEFAULT_LISTEN_STATE: ListenState = { active: false, scope: { type: 'global' }, engine: 'page' };

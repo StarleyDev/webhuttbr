@@ -1,3 +1,4 @@
+import { type ChaosConfig, getChaosConfig } from '../shared/chaos';
 import { attachGraphqlSchemasToRules } from '../shared/graphql-schema-rules';
 import { applyGroupStateToRules } from '../shared/page-rules';
 import { STORAGE_KEYS, getActiveEnvironment, getGraphqlSchemas, getGroups, getRules, getSettings } from '../shared/storage';
@@ -30,6 +31,14 @@ export async function getCachedSettings(): Promise<Settings> {
   return cachedSettings;
 }
 
+/** Modo caos (o motor CDP consulta a cada requisição pausada; o storage muda pouco). */
+let cachedChaosConfig: ChaosConfig | undefined;
+
+export async function getCachedChaosConfig(): Promise<ChaosConfig> {
+  cachedChaosConfig ??= await getChaosConfig();
+  return cachedChaosConfig;
+}
+
 export function addRulesChangeListener(listener: () => void): void {
   changeListeners.push(listener);
 }
@@ -42,6 +51,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
     || STORAGE_KEYS.graphqlSchemas in changes;
   if (isRulesInputChanged) {
     cachedRules = undefined;
+    changed = true;
+  }
+  if (STORAGE_KEYS.chaosConfig in changes) {
+    cachedChaosConfig = undefined;
     changed = true;
   }
   if (STORAGE_KEYS.settings in changes) {

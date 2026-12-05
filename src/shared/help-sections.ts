@@ -62,6 +62,13 @@ export const HELP_SECTIONS: HelpSection[] = [
     itemKeys: ['help.timeTravelWhere', 'help.timeTravelClock', 'help.timeTravelZone', 'help.timeTravelEngines'],
   },
   {
+    id: 'chaos', icon: 'zap', tone: 'guard', titleKey: 'help.chaosTitle', paragraphKeys: ['help.chaosText'],
+    itemKeys: ['help.chaosWhere', 'help.chaosSeed', 'help.chaosLog'],
+  },
+  {
+    id: 'auto-disable', icon: 'timer', tone: 'shelf', titleKey: 'help.autoDisableTitle', paragraphKeys: ['help.autoDisableText'],
+  },
+  {
     id: 'scope', icon: 'globe', tone: 'outgoing', titleKey: 'help.scopeTitle', paragraphKeys: [],
     itemKeys: ['help.scopeGlobal', 'help.scopeTab', 'help.scopeDomain'],
   },
@@ -83,7 +90,7 @@ export const HELP_SECTIONS: HelpSection[] = [
   },
   {
     id: 'listen', icon: 'radio', tone: 'incoming', titleKey: 'help.listenTitle', paragraphKeys: ['help.listenText'],
-    itemKeys: ['help.listenStart', 'help.listenCreate', 'help.listenLimits', 'help.listenAssertions', 'help.listenContract', 'help.listenTypes', 'help.listenStreams', 'help.listenProtobuf'],
+    itemKeys: ['help.listenStart', 'help.listenCreate', 'help.listenLimits', 'help.listenAssertions', 'help.listenAssertionNotify', 'help.listenContract', 'help.listenTypes', 'help.listenStreams', 'help.listenProtobuf'],
   },
   {
     id: 'sessions', icon: 'video', tone: 'incoming', titleKey: 'help.sessionsTitle', paragraphKeys: ['help.sessionsText'],
