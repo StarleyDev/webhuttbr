@@ -9,9 +9,12 @@ import { t, type TranslationKey } from '../shared/i18n';
 import { createIcon } from '../shared/icons';
 import { URL_MATCH_TYPES } from '../shared/match';
 import { stringifyWithSortedKeys } from '../shared/stable-json';
-import { STORAGE_KEYS, getTrafficAssertions, removeTrafficAssertion, saveTrafficAssertion } from '../shared/storage';
+import {
+  STORAGE_KEYS, getTrafficAssertions, removeTrafficAssertion, saveTrafficAssertion, updateTrafficAssertions,
+} from '../shared/storage';
 import {
   ASSERTION_CHECK_TYPES, JSON_VALUE_TYPES, createAssertionCheck, createEmptyTrafficAssertion, isAssertionCheckValid,
+  mergeStoredContractSamples,
 } from '../shared/traffic-assertions';
 import type { AssertionCheck, AssertionCheckResult, JsonValueType, TrafficAssertion, UrlMatchType } from '../shared/types';
 import { describeJsonShapeCheck, renderJsonShapeCheckFields } from './json-contract';
@@ -94,7 +97,12 @@ function saveDraftNow(): void {
   const index = assertions.findIndex((assertion) => assertion.id === toSave.id);
   if (index >= 0) assertions[index] = structuredClone(toSave);
   options.onAssertionsChanged(assertions);
-  void saveTrafficAssertion(toSave);
+  // Grava por cima do que está no storage, mas sem perder amostra de contrato combinada depois que o rascunho foi copiado.
+  void updateTrafficAssertions((current) => {
+    const position = current.findIndex((assertion) => assertion.id === toSave.id);
+    const updated = { ...mergeStoredContractSamples(toSave, current[position]), updatedAt: Date.now() };
+    return position >= 0 ? current.map((assertion, at) => (at === position ? updated : assertion)) : [...current, updated];
+  });
 }
 
 /** Digitação: grava depois de uma pausa. Lista e contagens acompanham na hora. */
@@ -378,6 +386,12 @@ export async function initAssertionsPanel(panelOptions: AssertionsPanelOptions):
     const next = (changes[STORAGE_KEYS.trafficAssertions].newValue as TrafficAssertion[] | undefined) ?? [];
     // Eco do salvamento daqui: a lista já está certa; só redesenha o editor se a asserção mudou fora.
     const stored = next.find((assertion) => assertion.id === selectedAssertionId);
+    // Amostra de contrato combinada com o rascunho ainda por salvar: entra no rascunho (no mesmo
+    // array, que o editor aberto usa) para o salvamento automático não apagá-la.
+    if (draft && saveTimer !== undefined) {
+      const merged = mergeStoredContractSamples(draft, stored);
+      if (merged !== draft) draft.checks.splice(0, draft.checks.length, ...merged.checks);
+    }
     const isEditorStale = !!draft && saveTimer === undefined
       && (!stored || stringifyWithSortedKeys({ ...stored, updatedAt: 0 }) !== stringifyWithSortedKeys({ ...draft, updatedAt: 0 }));
     assertions = next;

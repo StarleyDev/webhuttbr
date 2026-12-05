@@ -398,3 +398,25 @@ export function getJsonShapeForTypes(
   }
   return { shape: sampleShape, referenceSampleCount: 0 };
 }
+
+/**
+ * Edição do painel × amostra de contrato combinada por fora: o rascunho do editor foi copiado antes
+ * da combinação, e salvá-lo inteiro apagaria a amostra nova. Os checks `jsonShape` do rascunho dão
+ * lugar aos gravados quando estes têm mais amostras; o resto (nome, URL, outros checks) fica como o
+ * usuário editou. Devolve o próprio `edited` quando não há nada a trazer.
+ */
+export function mergeStoredContractSamples(edited: TrafficAssertion, stored: TrafficAssertion | undefined): TrafficAssertion {
+  if (!stored || stored.id !== edited.id) return edited;
+  let hasChanged = false;
+  const checks = edited.checks.map((check, index) => {
+    if (check.type !== 'jsonShape') return check;
+    const sameIndex = stored.checks[index];
+    const storedCheck = sameIndex?.type === 'jsonShape' && sameIndex.urlPattern === check.urlPattern
+      ? sameIndex
+      : stored.checks.find((item) => item.type === 'jsonShape' && item.urlPattern === check.urlPattern);
+    if (storedCheck?.type !== 'jsonShape' || storedCheck.sampleCount <= check.sampleCount) return check;
+    hasChanged = true;
+    return { ...check, shape: storedCheck.shape, sampleCount: storedCheck.sampleCount };
+  });
+  return hasChanged ? { ...edited, checks } : edited;
+}

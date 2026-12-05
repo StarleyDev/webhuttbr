@@ -14,7 +14,7 @@ import {
 import { isUrlMatching } from '../src/shared/match';
 import {
   convertImportedDataToTrafficAssertion, evaluateTrafficAssertions, getExchangeResponseJson, getFailedCheckCount, getJsonShapeForTypes,
-  hasBodyCheck, isAssertionCheckValid, saveContractSampleInAssertions,
+  hasBodyCheck, isAssertionCheckValid, mergeStoredContractSamples, saveContractSampleInAssertions,
 } from '../src/shared/traffic-assertions';
 import type { CapturedExchange, JsonShape, TrafficAssertion } from '../src/shared/types';
 
@@ -445,5 +445,44 @@ describe('gerador de tipos: JSON Schema', () => {
     expect(schema.anyOf).toEqual([{ type: 'string' }, { type: 'object', properties: { a: { type: 'array' } }, required: ['a'] }]);
     const proto = JSON.parse(generateJsonSchema(inferJsonShape(JSON.parse('{"__proto__": 1}')), 'R'));
     expect(Object.keys(proto.properties)).toEqual(['__proto__']);
+  });
+});
+
+describe('asserções: rascunho do editor × amostra de contrato combinada', () => {
+  it('salvar o rascunho antigo não apaga a amostra combinada depois (mantém as edições do usuário)', () => {
+    const first = saveContractSampleInAssertions([], makeExchange(), { a: 1 });
+    // O editor copiou a asserção com 1 amostra; o usuário renomeia e acrescenta um check.
+    const draft: TrafficAssertion = structuredClone(first.assertion);
+    draft.name = 'renomeada';
+    draft.checks.push({ type: 'status', statuses: '200' });
+    // Enquanto isso, outra amostra é combinada no storage.
+    const stored = saveContractSampleInAssertions(first.assertions, makeExchange('https://api.test/users/9'), { a: 1, b: 'x' }).assertion;
+    const saved = mergeStoredContractSamples(draft, stored);
+    expect(saved.name).toBe('renomeada');
+    expect(saved.checks.map((check) => check.type)).toEqual(['jsonShape', 'status']);
+    const contract = saved.checks[0];
+    expect(contract.type === 'jsonShape' && contract.sampleCount).toBe(2);
+    expect(contract.type === 'jsonShape' && contract.shape.fields!.map((field) => `${field.name}${field.optional ? '?' : ''}`)).toEqual(['a', 'b?']);
+  });
+
+  it('nada a trazer: devolve o próprio rascunho (sem gravado, outro id, ou gravado com menos amostras)', () => {
+    const { assertion } = saveContractSampleInAssertions([], makeExchange(), { a: 1 });
+    expect(mergeStoredContractSamples(assertion, undefined)).toBe(assertion);
+    expect(mergeStoredContractSamples(assertion, { ...assertion, id: 'outra' })).toBe(assertion);
+    expect(mergeStoredContractSamples(assertion, structuredClone(assertion))).toBe(assertion);
+    const withMore = structuredClone(assertion);
+    const older = structuredClone(assertion);
+    (withMore.checks[0] as { sampleCount: number }).sampleCount = 3;
+    expect(mergeStoredContractSamples(withMore, older)).toBe(withMore);
+  });
+
+  it('acha o check gravado pelo padrão de URL quando a posição mudou', () => {
+    const { assertion } = saveContractSampleInAssertions([], makeExchange(), { a: 1 });
+    const stored = structuredClone(assertion);
+    stored.checks.unshift({ type: 'status', statuses: '2xx' });
+    (stored.checks[1] as { sampleCount: number }).sampleCount = 5;
+    const merged = mergeStoredContractSamples(assertion, stored);
+    expect(merged.checks).toHaveLength(1);
+    expect(merged.checks[0].type === 'jsonShape' && merged.checks[0].sampleCount).toBe(5);
   });
 });

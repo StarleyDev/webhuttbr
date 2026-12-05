@@ -12,7 +12,7 @@ import { countJsonShapeFields } from '../shared/json-shape';
 import {
   GENERATED_TYPE_LANGUAGES, generateTypes, getSuggestedTypeName, getValidTypeName, type GeneratedTypeLanguage,
 } from '../shared/json-type-generator';
-import { getTrafficAssertions, saveTrafficAssertion } from '../shared/storage';
+import { updateTrafficAssertions } from '../shared/storage';
 import { getExchangeResponseJson, getJsonShapeForTypes, saveContractSampleInAssertions } from '../shared/traffic-assertions';
 import type { AssertionCheck, CapturedExchange, CapturedExchangeBodies, JsonShape, JsonShapeDiff, TrafficAssertion } from '../shared/types';
 
@@ -152,12 +152,18 @@ export interface ContractActionsOptions {
 }
 
 async function saveExchangeAsContractReference(exchange: CapturedExchange, json: unknown, options: ContractActionsOptions): Promise<void> {
-  const result = saveContractSampleInAssertions(await getTrafficAssertions(), exchange, json);
+  // Combina dentro da trava das asserções: lê e grava a versão atual (com o que o editor já salvou).
+  let result: ReturnType<typeof saveContractSampleInAssertions> | undefined;
+  await updateTrafficAssertions((current) => {
+    result = saveContractSampleInAssertions(current, exchange, json);
+    // Referência nova: quem grava é o painel de asserções (que também a abre no editor).
+    return result.isNew ? current : result.assertions;
+  });
+  if (!result) return;
   if (result.isNew) {
     options.onReferenceCreated(result.assertion);
     return;
   }
-  await saveTrafficAssertion(result.assertion);
   const check = result.assertion.checks.find((item) => item.type === 'jsonShape');
   showToast(t('contract.sampleMerged', { name: result.assertion.name, count: check?.type === 'jsonShape' ? check.sampleCount : 1 }));
 }

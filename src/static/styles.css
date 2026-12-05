@@ -540,11 +540,6 @@ details.json-picker[open] > summary::before { transform: rotate(90deg); }
 .editor .editor-title-switch .switch { width: 36px; height: 20px; }
 .editor .editor-title-switch .switch span::before { width: 16px; height: 16px; box-shadow: 0 1px 2px rgb(0 0 0 / 30%); }
 
-/* Requisição (7/12) | coluna da direita (5/12) */
-@container rule-editor (min-width: 880px) {
-  .editor .editor-split { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 16px; }
-}
-.editor .editor-split, .editor .editor-column { gap: 16px; }
 
 /* Botões do editor */
 .editor .btn {
@@ -755,37 +750,6 @@ table.log td.nowrap { white-space: nowrap; }
 .brand-mascot { width: 28px; height: 28px; }
 .brand-name { font-size: 16px; font-weight: 700; letter-spacing: -.025em; color: var(--brand-text); }
 .brand-name span { color: var(--accent); }
-
-.view-tabs {
-  display: flex; align-items: center; gap: 4px; padding: 4px;
-  background: var(--nav-bg); border: 1px solid var(--nav-border); border-radius: 8px;
-}
-.view-tabs .btn {
-  background: transparent; border-color: transparent; border-radius: 6px; padding: 6px 12px;
-  color: var(--text-muted); font-weight: 500; box-shadow: none;
-}
-.view-tabs .btn:hover { background: transparent; color: var(--text); }
-.view-tabs .btn.active {
-  background: var(--nav-active-bg); color: var(--link);
-  border-color: color-mix(in srgb, var(--accent) 40%, transparent); box-shadow: 0 1px 2px 0 rgb(0 0 0 / .05);
-}
-/* Contador nas abas do topo: vem de data-count (não entra no textContent do botão). */
-.view-tabs .btn[data-count]::after {
-  content: attr(data-count); margin-left: 2px; padding: 0 6px; border-radius: 9999px;
-  font: 500 10px/16px var(--mono); background: var(--count-bg); color: var(--text-soft);
-}
-.view-tabs .btn[data-view='log'][data-count]::after { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent-text); }
-/* Escuta gravando: ponto verde pulsando no lugar do ícone. */
-.view-tabs .btn.is-recording > svg.icon { display: none; }
-.view-tabs .btn.is-recording::before {
-  content: ''; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: #10b981;
-  animation: listen-ping 1s cubic-bezier(0, 0, .2, 1) infinite;
-}
-@keyframes listen-ping {
-  0% { box-shadow: 0 0 0 0 rgb(52 211 153 / .75); }
-  75%, 100% { box-shadow: 0 0 0 4px rgb(52 211 153 / 0); }
-}
-@media (prefers-reduced-motion: reduce) { .view-tabs .btn.is-recording::before { animation: none; } }
 
 .topbar-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .topbar-actions .btn { padding: 6px 10px; background: var(--chip-bg); border-color: var(--chip-border); }
@@ -1441,7 +1405,6 @@ a.popup-icon-btn { display: inline-flex; align-items: center; justify-content: c
   margin-left: auto; padding: 0 8px; background: none; border: 0; box-shadow: none; color: inherit; font-weight: 600;
   text-decoration: underline dotted; text-underline-offset: 3px;
 }
-.view-tabs .btn[data-view='pauses'][data-count]::after { background: color-mix(in srgb, var(--tone-ref) 22%, transparent); color: var(--tone-ref); }
 #pauses-view { flex: 1; overflow: auto; padding: 16px; }
 .breakpoint-head { margin-bottom: 16px; }
 .breakpoint-head h2 { font-size: 14px; line-height: 20px; font-weight: 700; color: var(--brand-text); margin: 0 0 2px; }
@@ -1728,10 +1691,6 @@ dialog.rule-history-dialog::backdrop { background: rgb(0 0 0 / 50%); }
 .permission-api-name { font-family: var(--mono); font-size: 11px; font-weight: 500; color: var(--text-muted); }
 
 /* ───── Asserções da escuta e gravação de WebSocket/SSE (assertions-panel.ts, listen-view.ts) ───── */
-.view-tabs .btn[data-view='listen'][data-failures]::after {
-  content: attr(data-count) " · ✕" attr(data-failures);
-  background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger);
-}
 #listen-view .listen-action-button.is-active { border-color: color-mix(in srgb, var(--accent) 55%, transparent); color: var(--accent-text); }
 .listen-assertion-badge {
   padding: 0 6px; border-radius: 4px; font: 700 10px/15px var(--mono); white-space: nowrap; flex-shrink: 0;
@@ -2044,6 +2003,230 @@ input[type='checkbox']:focus-visible, input[type='radio']:focus-visible {
 /* ───── desempenho da lista de regras ───── */
 /* Com centenas de regras, só as linhas visíveis passam por layout e pintura (as outras guardam a altura). */
 .rule-row { content-visibility: auto; contain-intrinsic-size: auto 66px; }
+
+/* ───── Layout novo do painel: busca no topo, barra lateral de ícones, editor em etapas, prévia ao vivo e barra de status ───── */
+/* Valores do mockup aprovado (layout-mockup/Main.dc.html), sempre pelas variáveis da paleta ativa. */
+
+/* Topo: marca, busca (Ctrl+K) e, à direita, ambiente, LGPD e o liga/desliga. */
+.topbar { flex-wrap: nowrap; gap: 12px; }
+.topbar-brand { min-width: 150px; flex-shrink: 0; }
+.topbar-search {
+  flex: 1 1 320px; max-width: 560px; min-width: 0; display: flex; align-items: center; gap: 8px;
+  padding: 7px 10px; background: var(--bg-input); border: 1px solid var(--control-border); border-radius: 8px;
+  color: var(--text-muted); cursor: text; transition: border-color .15s;
+}
+.topbar-search:focus-within { border-color: var(--accent); }
+.topbar-search-icon { display: flex; color: var(--text-muted); }
+.topbar-search-icon svg.icon { width: 14px; height: 14px; }
+.topbar-search input {
+  flex: 1; min-width: 0; padding: 0; background: transparent; border: 0; border-radius: 0;
+  font: 13px/18px var(--sans); color: var(--text); outline: none;
+}
+.topbar-search input::placeholder { color: var(--text-muted); }
+.topbar-search-kbd {
+  flex-shrink: 0; padding: 1px 6px; border: 1px solid var(--control-border); border-radius: 4px;
+  font: 11px/16px var(--mono); color: var(--text-muted); background: none;
+}
+.topbar-actions { margin-left: auto; flex-wrap: nowrap; gap: 8px; flex-shrink: 0; }
+.topbar-power { padding-left: 10px; border-left: 1px solid var(--topbar-border); }
+
+/* Corpo: barra lateral de ícones + a área aberta. */
+.app-shell { flex: 1; display: flex; min-height: 0; }
+.app-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+
+/* Barra lateral de ícones (76 px): ícone + rótulo, a área aberta com borda laranja, contadores no canto. */
+.app-rail {
+  flex: 0 0 76px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 0;
+  background: var(--sidebar-bg); border-right: 1px solid var(--sidebar-border); overflow-y: auto;
+}
+.rail-spacer { flex: 1; }
+.rail-item {
+  position: relative; width: 60px; display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: 8px 0; border: 1px solid transparent; border-radius: 10px; background: none; cursor: pointer;
+  font: 400 11px/14px var(--sans); color: var(--text-muted); text-align: center; transition: color .15s, background-color .15s;
+}
+.rail-item svg.icon { width: 18px; height: 18px; color: currentColor; }
+.rail-item:hover { color: var(--text); background: var(--bg-hover); }
+.rail-item.active {
+  background: var(--nav-active-bg); border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  color: var(--link); font-weight: 600;
+}
+.rail-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* Contador (data-count, desenhado pelo CSS: não entra no nome do botão). */
+.rail-item[data-count]::after {
+  content: attr(data-count); position: absolute; top: 4px; right: 8px; padding: 0 4px; border-radius: 9999px;
+  font: 500 9px/14px var(--mono); background: var(--count-bg); color: var(--text-soft);
+}
+.rail-item[data-view='log'][data-count]::after { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent-text); }
+/* Pausas: âmbar, como no mockup. */
+.rail-item[data-view='pauses'] { color: var(--warn); }
+.rail-item[data-view='pauses'][data-count]::after { background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn); }
+/* Escuta com asserção falhando: o contador vira "✕N" vermelho (o total fica no título). */
+.rail-item[data-view='listen'][data-failures]::after {
+  content: "✕" attr(data-failures); background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger);
+}
+/* Escuta (ou sessão) gravando: ponto verde pulsando no lugar do ícone. */
+.rail-item.is-recording > svg.icon { display: none; }
+.rail-item.is-recording::before {
+  content: ''; width: 8px; height: 8px; margin: 5px 0; border-radius: 50%; flex-shrink: 0; background: #10b981;
+  animation: listen-ping 1s cubic-bezier(0, 0, .2, 1) infinite;
+}
+@keyframes listen-ping {
+  0% { box-shadow: 0 0 0 0 rgb(52 211 153 / .75); }
+  75%, 100% { box-shadow: 0 0 0 4px rgb(52 211 153 / 0); }
+}
+@media (prefers-reduced-motion: reduce) { .rail-item.is-recording::before { animation: none; } }
+
+/* Lista de regras: + Regra (laranja, ocupa a linha) e + Grupo, ícones de cenários/importar/exportar e os chips do filtro. */
+#rules-view > aside .filters { padding: 12px 12px 0; gap: 10px; }
+#rules-view .sidebar-actions .btn { padding: 8px 10px; border-radius: 8px; }
+#rules-view .sidebar-actions .btn-icon { padding: 8px; }
+#rules-view .sidebar-actions #new-rule {
+  justify-content: center; font-weight: 600;
+  box-shadow: 0 4px 6px -1px var(--accent-shadow);
+}
+.rule-filter-row { display: flex; flex-wrap: wrap; gap: 4px; }
+/* O grupo de rádio não quebra a linha: os chips e o "+N filtros" fluem juntos. */
+.rule-filter-chips { display: contents; }
+.rule-filter-chip.rule-filter-more { color: var(--text-muted); background: none; border-style: dashed; }
+.rule-filter-chip {
+  padding: 3px 8px; border: 1px solid var(--chip-border); border-radius: 6px; background: var(--chip-bg);
+  font: 500 11px/16px var(--sans); color: var(--text); cursor: pointer; white-space: nowrap;
+}
+.rule-filter-chip:hover { border-color: color-mix(in srgb, var(--accent) 50%, var(--chip-border)); }
+.rule-filter-chip.active { background: var(--primary-button-bg); border-color: var(--primary-button-bg); color: var(--accent-contrast); }
+.rule-filter-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#rules-view > aside .sidebar-help { padding: 0 4px; }
+
+/* Editor da regra: ocupa a área toda; o topo (cabeçalho + etapas) fica parado e só o corpo rola. */
+#editor-container:has(> .rule-editor) { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+#editor-container > .editor.rule-editor { flex: 1; min-height: 0; max-width: none; gap: 0; }
+.rule-editor .editor-top { flex-shrink: 0; background: var(--sidebar-bg); }
+
+/* Cabeçalho: liga/desliga, nome (17 px), "salvo às…" e as ações da regra. */
+.rule-editor .editor-title-bar.editor-head {
+  flex-wrap: wrap; gap: 10px; padding: 12px 20px; background: none; border: 0; border-radius: 0;
+  border-bottom: 1px solid var(--sidebar-border);
+}
+.rule-editor .editor-head .editor-title-switch { order: -1; }
+.rule-editor .editor-top { container: editor-top / inline-size; }
+.rule-editor .editor-head input.editor-title-input { flex: 1 1 160px; font-size: 17px; line-height: 24px; }
+.rule-editor .editor-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-left: auto; min-width: 0; }
+.rule-editor .editor-actions .autosave-status {
+  max-width: 240px; margin-right: 2px; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* Área estreita: Histórico, Duplicar e Comparar ficam só com o ícone (nome no aria-label e no título). */
+@container editor-top (max-width: 900px) {
+  .rule-editor .editor-actions .editor-action-label { display: none; }
+  .rule-editor .editor-actions .autosave-status { max-width: 170px; }
+}
+.rule-editor .editor-actions .btn {
+  padding: 6px 10px; background: var(--bg-input); border: 1px solid var(--control-border); border-radius: 8px;
+  font-size: 12px; font-weight: 500;
+}
+.rule-editor .editor-actions .btn:hover:not(:disabled) { background: var(--control-hover); }
+.rule-editor .editor-actions .btn svg.icon { color: var(--text-muted); }
+.rule-editor .editor-actions .btn-primary {
+  background: var(--primary-button-bg); border-color: var(--primary-button-bg); color: var(--accent-contrast); font-weight: 600;
+  box-shadow: 0 4px 6px -1px var(--editor-accent-shadow);
+}
+.rule-editor .editor-actions .btn-primary:hover:not(:disabled) { background: var(--primary-button-bg-hover); border-color: var(--primary-button-bg-hover); }
+.rule-editor .editor-actions .btn-primary svg.icon, .rule-editor .editor-actions .btn-danger svg.icon,
+.rule-editor .editor-actions .editor-compare-button svg.icon { color: currentColor; }
+.rule-editor .editor-actions .editor-compare-button { color: var(--accent-text); }
+.rule-editor .editor-actions .btn-danger {
+  color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+}
+.rule-editor .editor-actions .btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 20%, transparent); }
+
+/* Etapas: abas sublinhadas; o ponto laranja marca a etapa com algo configurado. */
+.rule-editor .editor-steps {
+  display: flex; flex-wrap: wrap; gap: 4px; padding: 10px 20px 0; border-bottom: 1px solid var(--sidebar-border);
+}
+.rule-editor .editor-step {
+  display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; margin-bottom: -1px;
+  background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; cursor: pointer;
+  font: 400 13px/18px var(--sans); color: var(--text-muted);
+}
+.rule-editor .editor-step:hover { color: var(--text); }
+.rule-editor .editor-step.active { color: var(--link); border-bottom-color: var(--accent); font-weight: 600; }
+.rule-editor .editor-step:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.rule-editor .editor-step-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
+
+/* Corpo: formulário da etapa (flexível) e a prévia ao vivo fixa à direita; em área estreita a prévia desce. */
+.rule-editor .editor-body {
+  flex: 1; min-height: 0; overflow: auto; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px;
+  padding: 16px 20px 24px; background: var(--bg);
+}
+.rule-editor .editor-form { flex: 2 1 380px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.rule-editor .editor-step-panel { gap: 14px; }
+.rule-editor .editor-step-panel[hidden] { display: none !important; }
+.rule-editor .card { gap: 10px; }
+.rule-editor .card > h3, .rule-editor .editor-card-head h3 { letter-spacing: .06em; }
+.rule-editor .card.help { font-size: 12px; line-height: 1.5; }
+
+/* Modo: cartões 2×2 com título e descrição; o escolhido tem borda e título laranja (sem trilho). */
+.rule-editor .segmented.mode-cards {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 0; background: none; border: 0;
+}
+.rule-editor .segmented.mode-cards button.mode-card {
+  padding: 10px 12px; border: 1px solid var(--control-border); border-radius: 10px; background: var(--group-bg);
+  color: var(--text); font-size: 13px; line-height: 18px; font-weight: 600; box-shadow: none;
+}
+.rule-editor .segmented.mode-cards button.mode-card::after { margin-top: 2px; font-size: 11px; line-height: 15px; color: var(--text-muted); }
+.rule-editor .segmented.mode-cards button.mode-card:hover { background: var(--bg-hover); border-color: color-mix(in srgb, var(--accent) 40%, var(--control-border)); }
+.rule-editor .segmented.mode-cards button.mode-card.active {
+  background: var(--bg-selected); border-color: var(--accent); color: var(--link); box-shadow: none;
+}
+.rule-editor .segmented.mode-cards button.mode-card.active::after { color: var(--text-muted); }
+
+/* Status | Atraso | Banda: três colunas de mesma largura. */
+.rule-editor .response-basics .grid-3 { gap: 12px; }
+.rule-editor .response-basics input, .rule-editor .response-basics select { padding: 7px 10px; }
+.rule-editor .throttle-field { gap: 4px; font-size: 11px; color: var(--text-muted); }
+.rule-editor .throttle-field select, .rule-editor .throttle-field input { width: 100%; }
+
+/* Prévia ao vivo: cartão fixo (sticky) com Enviar, requisição, antes × depois e a nota. */
+.rule-editor .live-preview {
+  flex: 1 1 280px; min-width: 0; position: sticky; top: 0; gap: 12px; max-height: calc(100% - 8px); overflow: auto;
+}
+.rule-editor .live-preview-head h3 { flex: 1; }
+.rule-editor .live-preview .btn-primary.pm-send {
+  padding: 6px 12px; font-weight: 600; box-shadow: 0 4px 6px -1px var(--editor-accent-shadow);
+}
+.rule-editor .live-preview-request { font-size: 11px; line-height: 16px; color: var(--text-muted); word-break: break-all; }
+.rule-editor .live-preview-request .rule-method { font-weight: 700; }
+.rule-editor .live-preview .pm-response-summary { gap: 8px; font-size: 11px; }
+.rule-editor .live-preview .pm-tabs { gap: 12px; }
+.rule-editor .live-preview .pm-tabs button { white-space: nowrap; }
+.rule-editor .live-preview .pm-response-summary .btn { padding: 4px 8px; font-size: 11px; }
+.rule-editor .live-preview .rule-preview-summary { font-family: var(--mono); font-size: 11px; }
+.rule-editor .live-preview pre.code {
+  margin: 0; padding: 10px; background: var(--editor-segment-bg); border: 1px solid var(--sidebar-border); border-radius: 8px;
+  font: 11.5px/1.7 var(--mono);
+}
+.rule-editor .live-preview-help { margin: 0; }
+
+/* Barra de status: estado à esquerda; o crédito "com ♥ de…" ao lado da versão, à direita. */
+.status-bar {
+  flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 6px 16px;
+  background: var(--topbar-bg); border-top: 1px solid var(--topbar-border); font-size: 11px; line-height: 16px; color: var(--text-muted);
+}
+.status-bar-items { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; min-width: 0; }
+.status-bar-item { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.status-bar-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+.status-bar-off { color: var(--warn); }
+.status-bar-off .status-bar-dot { background: var(--warn); }
+.status-bar-link { padding: 0; background: none; border: 0; font: inherit; color: inherit; cursor: pointer; }
+.status-bar-link:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.status-bar-paused { color: var(--warn); }
+.status-bar .made-by-footer { margin-left: auto; gap: 12px; justify-content: flex-end; }
+.status-bar .made-by { gap: 6px; font-size: 11px; color: var(--text-muted); font-weight: 400; }
+.status-bar .made-by:hover { color: var(--text); }
+.status-bar .made-by img { width: 16px; height: 16px; }
+.status-bar .buy-coffee { order: -1; margin-left: 0; padding: 1px 8px; font-size: 11px; }
+.status-bar .made-by-version { font: 11px/16px var(--mono); color: var(--text-muted); }
 
 /* ───── Contrato de JSON e "Gerar tipos" (src/panel/json-contract.ts, src/shared/json-shape.ts) ───── */
 .contract-diff-table {
