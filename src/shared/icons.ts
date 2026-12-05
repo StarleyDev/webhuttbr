@@ -33,6 +33,8 @@ import {
   Network,
   // Gravações: replay offline e comparar capturas/ambientes (recordings-view.ts, environment-compare-dialog.ts)
   Archive, GitCompare, Columns2, Play,
+  // Biblioteca de respostas e arquivo local sempre atualizado
+  LibraryBig, Unlink, RefreshCw, FileSymlink,
 } from 'lucide';
 
 const ICONS = {
@@ -111,6 +113,10 @@ const ICONS = {
   'git-compare': GitCompare,
   columns: Columns2,
   play: Play,
+  'library-big': LibraryBig,
+  unlink: Unlink,
+  'refresh-cw': RefreshCw,
+  'file-symlink': FileSymlink,
 } satisfies Record<string, IconNode>;
 
 export type IconName = keyof typeof ICONS;

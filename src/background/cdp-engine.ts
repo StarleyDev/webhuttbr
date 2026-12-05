@@ -47,6 +47,8 @@ import { runBodyScript } from './script-runner';
 import { runCrudRequest } from './crud-store';
 import { checkRuleRateLimit } from './rate-limiter';
 import { getCachedRules, getCachedSettings } from './rules-cache';
+import { applyLiveFileContent, getLiveFileIdOfResponse } from '../shared/live-file';
+import { getLiveFileContent } from './live-files';
 import { getCachedTabPageUrl, getScopePageUrlOfTab, setCachedTabPageUrl } from './tab-page-urls';
 
 const CDP_PROTOCOL_VERSION = '1.3';
@@ -552,7 +554,10 @@ async function findAndPrepareRule(tabId: number, params: FetchRequestPausedParam
     if (decision.isLimited) return { rule, hitCount: 0, rateLimitResponse: decision.response };
   }
   const hitCount = hitCounter.registerHit(rule, scope);
-  return { rule: renderRuleTemplates(resolveRuleForHit(rule, hitCount), { url, method, headers, bodyText: postData, hitCount }), hitCount };
+  const rendered = renderRuleTemplates(resolveRuleForHit(rule, hitCount), { url, method, headers, bodyText: postData, hitCount });
+  // Arquivo local sempre atualizado: relê o arquivo agora (cache pelo lastModified).
+  const liveFileId = getLiveFileIdOfResponse(rendered);
+  return { rule: liveFileId ? applyLiveFileContent(rendered, await getLiveFileContent(liveFileId)) : rendered, hitCount };
 }
 
 function recordRuleHit(tabId: number, params: FetchRequestPausedParams, rule: Rule, status: number, change?: HitChange, isRateLimited?: boolean): void {

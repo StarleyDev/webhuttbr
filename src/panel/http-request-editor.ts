@@ -8,6 +8,7 @@ import { createIcon } from '../shared/icons';
 import { t } from '../shared/i18n';
 import type { CurlExecutionResult, CurlRequest, HeaderEntry, RuntimeMessage } from '../shared/types';
 import { createKvScrollArea, getKvRowAttributes, scrollKvAreaToEndOnNextRender } from './kv-scroll';
+import { renderCodeField } from './code-field';
 
 export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'];
 
@@ -140,20 +141,19 @@ export function renderRequestPartContent(request: CurlRequest, tab: RequestPartT
         renderKeyValueTable(request.headers, 'request-headers', { name: 'Authorization', value: 'Bearer …' }, onValueChanged, commitChange),
       );
     case 'body': {
-      const textarea = createElement('textarea', {
-        rows: 8, spellcheck: 'false', placeholder: t('request.bodyPlaceholder'),
-        oninput: (e: Event) => {
-          const value = (e.target as HTMLTextAreaElement).value;
+      const codeField = renderCodeField({
+        name: 'request-body', language: 'auto', value: request.body ?? '', minLines: 8, hasTemplateCompletions: true,
+        ariaLabel: t('codeEditor.requestBodyLabel'), placeholder: t('request.bodyPlaceholder'),
+        onChange: (value) => {
           request.body = value === '' ? undefined : value;
           onValueChanged();
         },
       });
-      textarea.value = request.body ?? '';
       return createElement('div', { class: 'stack' },
         ['GET', 'HEAD'].includes(request.method)
           ? createElement('div', { class: 'help' }, t('request.methodHasNoBody', { method: request.method }))
           : null,
-        textarea,
+        codeField.element,
       );
     }
   }

@@ -10,6 +10,8 @@ import { installSessionCapture } from './session-capture';
 import { sendTimeTravelToMainWorld } from './time-travel-isolated';
 import { startPageInjectionStyles } from './page-injection-styles';
 import { installCrudAndRateLimitBridge } from './crud-rate-limit-bridge';
+import { installLiveFileBridge } from './live-file-bridge';
+import { attachLibraryResponsesToRules, getResponseLibrary } from '../shared/response-library';
 
 /**
  * URL da página de topo da aba, para o escopo por domínio. No frame de topo é a própria URL; num
@@ -61,12 +63,14 @@ function installContentBridge(): void {
    * ter visto a mudança.
    */
   async function getUpdatedPageRules(current: PageRulesPayload): Promise<PageRulesPayload> {
-    const [rules, groups, settings, activeEnvironment, graphqlSchemas, mapRemoteData] = await Promise.all([
-      getRules(), getGroups(), getSettings(), getActiveEnvironment(), getGraphqlSchemas(), chrome.storage.local.get(STORAGE_KEYS.mapRemotes),
+    const [rules, groups, settings, activeEnvironment, graphqlSchemas, mapRemoteData, responseLibrary] = await Promise.all([
+      getRules(), getGroups(), getSettings(), getActiveEnvironment(), getGraphqlSchemas(), chrome.storage.local.get(STORAGE_KEYS.mapRemotes), getResponseLibrary(),
     ]);
     // Map Remote no motor página: regras sintéticas no fim, como no service worker (rules-cache.ts).
     const mapRemoteRules = buildMapRemoteRules(convertToMapRemotes(mapRemoteData[STORAGE_KEYS.mapRemotes]).mappings);
-    const effectiveRules = [...attachGraphqlSchemasToRules(applyGroupStateToRules(rules, groups, activeEnvironment), graphqlSchemas), ...mapRemoteRules];
+    // Respostas da biblioteca usadas por referência entram com o conteúdo atual.
+    const effectiveRules = [...attachLibraryResponsesToRules(
+      attachGraphqlSchemasToRules(applyGroupStateToRules(rules, groups, activeEnvironment), graphqlSchemas), responseLibrary), ...mapRemoteRules];
     const payload = buildPageRulesPayload(current.tabId, effectiveRules, settings, DEFAULT_LISTEN_STATE, getTopPageUrl());
     return { ...payload, capture: current.capture, captureStreams: current.captureStreams };
   }
@@ -109,6 +113,7 @@ function installContentBridge(): void {
 
   // Mock com memória (CRUD) e limite de chamadas (429): quem decide é o service worker.
   installCrudAndRateLimitBridge();
+  installLiveFileBridge();
 
   /** Pede ao service worker o payload completo; sem ele (worker indisponível), tenta de novo na próxima mudança. */
   async function refreshPageRulesFromExtension(): Promise<void> {
@@ -123,7 +128,8 @@ function installContentBridge(): void {
     const isRelevant = area === 'local'
       && (STORAGE_KEYS.rules in changes || STORAGE_KEYS.groups in changes || STORAGE_KEYS.settings in changes
         || STORAGE_KEYS.environments in changes || STORAGE_KEYS.activeEnvironmentId in changes
-        || STORAGE_KEYS.graphqlSchemas in changes || STORAGE_KEYS.mapRemotes in changes);
+        || STORAGE_KEYS.graphqlSchemas in changes || STORAGE_KEYS.mapRemotes in changes
+        || STORAGE_KEYS.responseLibrary in changes);
     if (!isRelevant) return;
     if (lastPayload) sendRulesToMainWorld(await getUpdatedPageRules(lastPayload));
     else await refreshPageRulesFromExtension();

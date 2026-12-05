@@ -53,7 +53,11 @@ export interface JsonPatchOperation {
 
 export type BodyAction =
   | { type: 'none' }
-  | { type: 'replace'; content: string }
+  /**
+   * `libraryEntryId`: a resposta vem da biblioteca (`STORAGE_KEYS.responseLibrary`) por referência; mudar
+   * na biblioteca muda em todas as regras que a usam. `content` guarda a última cópia (vale se a entrada sumir).
+   */
+  | { type: 'replace'; content: string; libraryEntryId?: string }
   | { type: 'jsonPatch'; operations: JsonPatchOperation[] }
   | { type: 'regex'; pattern: string; flags: string; replacement: string }
   /**
@@ -67,7 +71,12 @@ export type BodyAction =
    * base64 na regra; o Content-Type da resposta vira `mimeType` (a menos que a regra defina outro).
    * Só no body da resposta (e nos passos da sequência), não no da requisição.
    */
-  | { type: 'file'; name: string; mimeType: string; dataBase64: string }
+  /**
+   * `liveFileId`: arquivo do disco sempre atualizado (File System Access). O handle fica no IndexedDB
+   * (shared/live-file-handles.ts) e o service worker relê o arquivo a cada requisição; `dataBase64` é a
+   * cópia da última escolha, usada só quando a leitura falha.
+   */
+  | { type: 'file'; name: string; mimeType: string; dataBase64: string; liveFileId?: string }
   /**
    * Mock de GraphQL a partir de um schema guardado (`STORAGE_KEYS.graphqlSchemas`): lê a query da
    * requisição e devolve dados falsos só com os campos pedidos (veja shared/graphql-mock.ts).
@@ -483,7 +492,14 @@ export type RuntimeMessage =
   /** Painel → service worker: volta os dados do mock com memória para o seed. Responde CrudItemsResult. */
   | { type: 'resetCrudResource'; ruleId: string; crud: CrudResource }
   /** Content script da página /importar do site → service worker: fragmento do link de cenário compartilhado (scenario-share.ts). */
-  | { type: 'openSharedScenarioImport'; payload: string };
+  | { type: 'openSharedScenarioImport'; payload: string }
+  /**
+   * Content script → service worker: conteúdo atual do arquivo local da regra (motor página), no passo
+   * da sequência da chamada. Só para regra que vale na aba. Responde LiveFileContent | null.
+   */
+  | { type: 'getLiveFileContent'; ruleId: string; hitCount: number }
+  /** Painel → service worker: relê agora o arquivo local (depois de reautorizar ou de escolher outro). Responde LiveFileStatus | null. */
+  | { type: 'refreshLiveFile'; fileId: string };
 
 /**
  * Pedido do motor página para rodar o código JS de uma regra. Leva o id da regra e a chamada
@@ -933,3 +949,42 @@ export interface RuleRateLimit {
 
 /** Decisão do limite para uma chamada. Com `isLimited`, a resposta 429 pronta. */
 export type RateLimitDecision = { isLimited: false } | { isLimited: true; response: CrudHttpResponse };
+
+/** Resposta guardada na biblioteca de respostas reutilizáveis (`STORAGE_KEYS.responseLibrary`). */
+export interface ResponseLibraryEntry {
+  id: string;
+  name: string;
+  /** Etiquetas para buscar ("admin", "vazio", "erro"). */
+  tags: string[];
+  body: string;
+  /** Status sugerido: vale nas regras que usam a entrada sem status próprio. Ausente = o da regra. */
+  status?: number;
+  /** Headers da entrada: entram antes dos headers da regra (os da regra vencem). Ausente = nenhum. */
+  headers?: HeaderEntry[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** Conteúdo lido do arquivo local (service worker → motores). */
+export interface LiveFileContent {
+  name: string;
+  mimeType: string;
+  dataBase64: string;
+  lastModified: number;
+}
+
+/** Problema ao ler o arquivo local. `permission` = o navegador pede a permissão de novo (botão "Reautorizar"). */
+export type LiveFileErrorKind = 'permission' | 'notFound' | 'tooLarge' | 'read';
+
+/** Situação de cada arquivo local (`STORAGE_KEYS.liveFiles`, por id): o painel mostra na regra. */
+export interface LiveFileStatus {
+  name: string;
+  size: number;
+  lastModified: number;
+  /** Quando o conteúdo foi lido do disco pela última vez (só muda quando o arquivo mudou). */
+  readAt: number;
+  error?: LiveFileErrorKind;
+  errorMessage?: string;
+  /** Quando o erro aconteceu. */
+  errorAt?: number;
+}

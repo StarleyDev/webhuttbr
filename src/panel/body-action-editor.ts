@@ -12,7 +12,7 @@ import { createIcon } from '../shared/icons';
 import { type ScriptArgumentsInput, SCRIPT_EXAMPLE, SCRIPT_TIMEOUT_MS } from '../shared/script-action';
 import { getCachedOptionalPermission, requestOptionalPermission } from '../shared/optional-permissions';
 import { isJsonTextIgnoringTemplates, TEMPLATE_VARIABLES } from '../shared/template';
-import type { BodyAction, ScriptResult } from '../shared/types';
+import type { BodyAction, HeaderEntry, ScriptResult } from '../shared/types';
 import { renderAiMockButton } from './ai-mock-dialog';
 import { renderBrazilianDataMenu } from './br-data-menu';
 import { renderGraphqlSchemaEditor } from './graphql-schema-editor';
@@ -20,6 +20,10 @@ import { renderJsonPathPicker } from './json-path-picker';
 import { renderPermissionNotice } from './permission-notice';
 import { type ListEditorCallbacks, renderJsonPatchEditor } from './list-editors';
 import { runScriptInPanelSandbox } from './script-sandbox';
+import { type CodeField, renderCodeField } from './code-field';
+import { renderLibraryMenu, renderLibraryReferenceBanner } from './response-library-menu';
+import { renderLiveFileSection } from './live-file-editor';
+import { addLibraryChangeListener, getCachedLibraryEntries } from './response-library-view';
 
 /** Abertura do seletor de campos JSON por editor, preservada entre redesenhos. */
 const isJsonPickerOpenByScrollKey = new Map<string, boolean>();
@@ -53,6 +57,8 @@ export interface BodyActionEditorOptions extends ListEditorCallbacks {
   isFileAllowed?: boolean;
   /** Mostra a opção "Mock GraphQL" (dados falsos a partir do schema). Só no mock. */
   isGraphqlSchemaAllowed?: boolean;
+  /** Status e headers da regra, guardados junto no "Salvar na biblioteca" (só no body da resposta). */
+  getLibrarySaveFields?: () => { status?: number; headers?: HeaderEntry[] };
 }
 
 function renderSegmentedBodyTypes(options: BodyActionEditorOptions): HTMLElement {
@@ -98,19 +104,10 @@ function setLiveJsonBadge(badge: HTMLElement, text: string): void {
   badge.textContent = isValid ? `✓ ${t('editor.jsonLiveValid')}` : `✕ ${t('editor.jsonLiveInvalid')}`;
 }
 
-/** Insere o texto onde está o cursor do textarea (ou troca a seleção) e deixa o cursor depois dele. */
-function insertTextAtCursor(textarea: HTMLTextAreaElement, text: string): void {
-  const start = textarea.selectionStart ?? textarea.value.length;
-  const end = textarea.selectionEnd ?? start;
-  textarea.setRangeText(text, start, end, 'end');
-  textarea.focus();
-}
-
-/** Atalhos das variáveis {{…}}: cada chip insere a variável no cursor do textarea. */
+/** Atalhos das variáveis {{…}}: cada chip insere a variável no cursor do editor. */
 function renderTemplateVariableChips(
-  textarea: HTMLTextAreaElement,
+  codeField: CodeField,
   areTemplatesEnabled: boolean,
-  onTextInserted: () => void,
 ): HTMLElement {
   return createElement('div', { class: 'stack template-chips-area' },
     createElement('div', { class: 'row wrap template-chips' },
@@ -118,9 +115,9 @@ function renderTemplateVariableChips(
       ...TEMPLATE_VARIABLES.map((variable) =>
         createElement('button', {
           type: 'button', class: 'template-chip mono', title: t('editor.templateChipTitle'),
-          // mousedown sem foco: o textarea não perde a posição do cursor antes do clique.
+          // mousedown sem foco: o editor não perde a posição do cursor antes do clique.
           onmousedown: (e: Event) => e.preventDefault(),
-          onclick: () => { insertTextAtCursor(textarea, variable); onTextInserted(); },
+          onclick: () => codeField.insertTextAtCursor(variable),
         }, variable)),
     ),
     areTemplatesEnabled ? null : createElement('div', { class: 'help status-warn' }, t('editor.templateChipsDisabledHint')),
@@ -129,23 +126,56 @@ function renderTemplateVariableChips(
 
 function renderReplaceEditor(action: Extract<BodyAction, { type: 'replace' }>, options: BodyActionEditorOptions): HTMLElement {
   const { onValueChanged } = options;
+  // Body ligado à biblioteca: mostra o texto atual da entrada, só leitura (edita-se na biblioteca).
+  const linkedEntry = action.libraryEntryId ? getCachedLibraryEntries().find((entry) => entry.id === action.libraryEntryId) : undefined;
+  const isLinked = !!action.libraryEntryId;
+  if (linkedEntry) action.content = linkedEntry.body;
   const liveBadge = createElement('span', { class: 'badge json-live-badge' });
-  const textarea = createElement('textarea', {
-    rows: 8, spellcheck: 'false',
-    placeholder: t('editor.bodyReplacePlaceholder'),
-    oninput: (e: Event) => {
-      action.content = (e.target as HTMLTextAreaElement).value;
+  const codeField = renderCodeField({
+    name: 'body-replace', language: 'auto', value: action.content, minLines: 8, isReadOnly: isLinked,
+    ariaLabel: t('codeEditor.bodyLabel'), placeholder: t('editor.bodyReplacePlaceholder'), hasTemplateCompletions: true,
+    onChange: (value) => {
+      action.content = value;
       setLiveJsonBadge(liveBadge, action.content);
       onValueChanged();
     },
   });
-  textarea.value = action.content;
   setLiveJsonBadge(liveBadge, action.content);
+  const libraryOptions = {
+    action,
+    isReferenceAllowed: options.isScriptAllowed ?? false,
+    insertCopy: (text: string) => codeField.insertTextAtCursor(text),
+    getSaveFields: options.getLibrarySaveFields,
+    onStructureChanged: options.onStructureChanged,
+  };
+  if (isLinked) {
+    let banner = renderLibraryReferenceBanner({ ...libraryOptions, entry: linkedEntry });
+    // A entrada mudou na tela Respostas (ou em outra janela) ou a biblioteca acabou de carregar: o editor acompanha.
+    const stopListening = addLibraryChangeListener(() => {
+      if (!codeField.element.isConnected) {
+        stopListening();
+        return;
+      }
+      const entry = getCachedLibraryEntries().find((item) => item.id === action.libraryEntryId);
+      if (!entry) return;
+      action.content = entry.body;
+      codeField.setValue(entry.body);
+      setLiveJsonBadge(liveBadge, entry.body);
+      const fresh = renderLibraryReferenceBanner({ ...libraryOptions, entry });
+      banner.replaceWith(fresh);
+      banner = fresh;
+    });
+    return createElement('div', { class: 'stack' },
+      banner,
+      codeField.element,
+      createElement('div', { class: 'row wrap body-format-row' }, liveBadge),
+    );
+  }
   const jsonStatus = createElement('span', { class: 'small' });
   const formatJson = () => {
     try {
       action.content = JSON.stringify(JSON.parse(action.content), null, 2);
-      textarea.value = action.content;
+      codeField.setValue(action.content);
       jsonStatus.textContent = t('editor.jsonValid');
       jsonStatus.className = 'small status-ok';
       setLiveJsonBadge(liveBadge, action.content);
@@ -155,20 +185,24 @@ function renderReplaceEditor(action: Extract<BodyAction, { type: 'replace' }>, o
       jsonStatus.className = 'small status-error';
     }
   };
-  const onVariableInserted = () => {
-    action.content = textarea.value;
-    setLiveJsonBadge(liveBadge, action.content);
-    onValueChanged();
-  };
-  // Dados brasileiros ({{cpf}}…) e "Gerar com IA": módulos próprios (br-data-menu.ts, ai-mock-dialog.ts).
+  // Dados brasileiros ({{cpf}}…), "Gerar com IA" e a biblioteca: módulos próprios (br-data-menu.ts, ai-mock-dialog.ts, response-library-menu.ts).
   const bodyTools = createElement('div', { class: 'row wrap body-generator-tools' },
-    renderBrazilianDataMenu((text) => { insertTextAtCursor(textarea, text); onVariableInserted(); }),
-    renderAiMockButton({ onAccepted: (text) => { textarea.value = text; onVariableInserted(); textarea.focus(); } }),
+    renderBrazilianDataMenu((text) => codeField.insertTextAtCursor(text)),
+    renderAiMockButton({
+      onAccepted: (text) => {
+        codeField.setValue(text);
+        action.content = text;
+        setLiveJsonBadge(liveBadge, action.content);
+        onValueChanged();
+        codeField.focus();
+      },
+    }),
+    renderLibraryMenu(libraryOptions),
   );
   return createElement('div', { class: 'stack' },
-    renderTemplateVariableChips(textarea, options.areTemplatesEnabled ?? false, onVariableInserted),
+    renderTemplateVariableChips(codeField, options.areTemplatesEnabled ?? false),
     bodyTools,
-    textarea,
+    codeField.element,
     createElement('div', { class: 'row wrap body-format-row' },
       createElement('button', { class: 'btn', onclick: formatJson }, t('editor.formatJson')),
       liveBadge,
@@ -239,20 +273,32 @@ function renderRegexEditor(
     update();
     onValueChanged();
   };
+  const onCodeChange = (apply: (value: string) => void) => (value: string) => {
+    apply(value);
+    update();
+    onValueChanged();
+  };
+  // Padrão e substituição: editor de uma linha (destaque do regex e autocompletar das {{…}}).
+  const patternField = renderCodeField({
+    name: 'regex-pattern', language: 'regex', isSingleLine: true, value: action.pattern,
+    ariaLabel: t('editor.regexPattern'), placeholder: '"status":\\s*"\\w+"',
+    onChange: onCodeChange((value) => { action.pattern = value; }),
+  });
+  const replacementField = renderCodeField({
+    name: 'regex-replacement', language: 'text', isSingleLine: true, value: action.replacement, hasTemplateCompletions: true,
+    ariaLabel: t('editor.regexReplacement'), placeholder: t('editor.regexReplacementPlaceholder'),
+    onChange: onCodeChange((value) => { action.replacement = value; }),
+  });
+  const codeLabel = (label: string, codeField: CodeField) => createElement('div', { class: 'field' },
+    createElement('span', { 'aria-hidden': 'true' }, label), codeField.element);
   const editor = createElement('div', { class: 'stack' },
     createElement('div', { class: 'grid-3' },
-      field(t('editor.regexPattern'), createElement('input', {
-        type: 'text', class: 'mono', value: action.pattern, placeholder: '"status":\\s*"\\w+"',
-        oninput: onInput((value) => { action.pattern = value; }),
-      })),
+      codeLabel(t('editor.regexPattern'), patternField),
       field('Flags', createElement('input', {
         type: 'text', class: 'mono', value: action.flags, placeholder: 'g, gi, gm…',
         oninput: onInput((value) => { action.flags = value; }),
       })),
-      field(t('editor.regexReplacement'), createElement('input', {
-        type: 'text', class: 'mono', value: action.replacement, placeholder: t('editor.regexReplacementPlaceholder'),
-        oninput: onInput((value) => { action.replacement = value; }),
-      })),
+      codeLabel(t('editor.regexReplacement'), replacementField),
     ),
     status,
     preview,
@@ -328,21 +374,14 @@ function renderScriptHelp(): HTMLElement {
 /** Editor do código JS: textarea, "Testar com a resposta do Enviar", exemplo e o contrato. */
 function renderScriptEditor(action: Extract<BodyAction, { type: 'script' }>, options: BodyActionEditorOptions): HTMLElement {
   const { onValueChanged } = options;
-  const textarea = createElement('textarea', {
-    class: 'mono script-code', rows: 10, spellcheck: 'false', placeholder: SCRIPT_EXAMPLE,
-    oninput: (e: Event) => {
-      action.code = (e.target as HTMLTextAreaElement).value;
+  // Tab indenta dentro do editor; Esc e depois Tab sai do campo.
+  const codeField = renderCodeField({
+    name: 'script', className: 'script-code', language: 'javascript', value: action.code, minLines: 10,
+    ariaLabel: t('codeEditor.scriptLabel'), placeholder: SCRIPT_EXAMPLE,
+    onChange: (value) => {
+      action.code = value;
       onValueChanged();
     },
-  });
-  textarea.value = action.code;
-  // Tab no código insere 2 espaços em vez de sair do campo.
-  textarea.addEventListener('keydown', (event) => {
-    if (event.key !== 'Tab' || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
-    event.preventDefault();
-    insertTextAtCursor(textarea, '  ');
-    action.code = textarea.value;
-    onValueChanged();
   });
   // Sem a permissão opcional "offscreen" a regra salva, mas o código não roda: explica e oferece "Permitir".
   const permissionNotice = getCachedOptionalPermission('offscreen') === false
@@ -390,14 +429,14 @@ function renderScriptEditor(action: Extract<BodyAction, { type: 'script' }>, opt
         title: t('dialog.scriptExampleTitle'), message: t('editor.scriptExampleConfirm'), confirmLabel: t('dialog.replaceCode'), tone: 'danger',
       })) return;
       action.code = SCRIPT_EXAMPLE;
-      textarea.value = action.code;
+      codeField.setValue(action.code);
       onValueChanged();
     },
   }, t('editor.scriptInsertExample'));
   return createElement('div', { class: 'stack script-editor' },
     createElement('div', { class: 'help' }, t('editor.scriptIntro')),
     permissionNotice,
-    textarea,
+    codeField.element,
     createElement('div', { class: 'row wrap' }, testButton, exampleButton, status),
     testInput ? null : createElement('div', { class: 'help muted small' }, t('editor.scriptTestNoSample')),
     output,
@@ -414,6 +453,8 @@ async function readFileIntoAction(file: File, action: FileBodyAction): Promise<s
     });
   }
   const bytes = new Uint8Array(await file.arrayBuffer());
+  // Escolher um arquivo comum desliga o "sempre atualizado" (fica só a cópia).
+  delete action.liveFileId;
   action.name = file.name;
   action.mimeType = file.type;
   action.dataBase64 = encodeBytesToBase64(bytes);
@@ -466,6 +507,11 @@ function renderFileEditor(action: FileBodyAction, options: BodyActionEditorOptio
   return createElement('div', { class: 'stack file-body-editor' },
     createElement('div', { class: 'row wrap file-body-row' }, info, chooseButton, input),
     error,
+    // Arquivo do disco sempre atualizado (File System Access): live-file-editor.ts.
+    renderLiveFileSection({
+      action, onStructureChanged: options.onStructureChanged,
+      showError: (message) => { error.textContent = message; error.hidden = false; },
+    }),
     createElement('div', { class: 'help' }, t('editor.fileHelp', {
       max: formatByteSize(FILE_BODY_MAX_BYTES, getCurrentLanguage()),
     })),

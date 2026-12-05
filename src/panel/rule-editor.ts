@@ -234,6 +234,7 @@ function renderResponseEditor(
         isScriptAllowed: true,
         isGraphqlSchemaAllowed: draft.mode === 'mock',
         getScriptTestInput: () => getScriptTestInput(draft, 1, attachRuntimeVariables),
+        getLibrarySaveFields: () => ({ status: draft.response.status, headers: draft.response.headers }),
       }),
       renderTemplatesToggle(draft, commitDraftChange),
     ),

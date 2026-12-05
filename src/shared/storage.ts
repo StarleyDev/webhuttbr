@@ -57,6 +57,8 @@ export const STORAGE_KEYS = {
   proxyLastError: 'webhutt.proxyLastError', // session — ProxyLastError (último erro do proxy avisado pelo navegador; só o service worker grava)
   mapRemotes: 'webhutt.mapRemotes', // local — MapRemote[] (Map Remote: host de origem → servidor de destino, na ordem da lista; ver map-remote.ts)
   sharedScenarioImport: 'webhutt.sharedScenarioImport', // session — string (fragmento do link de cenário compartilhado esperando a confirmação no painel; só o service worker grava)
+  responseLibrary: 'webhutt.responseLibrary', // local — ResponseLibraryEntry[] (biblioteca de respostas reutilizáveis, na ordem da lista)
+  liveFiles: 'webhutt.liveFiles', // local — Record<id do arquivo, LiveFileStatus> (arquivos locais sempre atualizados: última leitura e erro; só o service worker grava)
 } as const;
 
 export const DEFAULT_LISTEN_STATE: ListenState = { active: false, scope: { type: 'global' }, engine: 'page' };

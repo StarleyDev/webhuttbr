@@ -100,6 +100,8 @@ import { showWelcomeIfNotDismissed, type WelcomeActions } from './welcome-dialog
 import { initReleaseNotesBanner, renderReleaseNotesBanner } from './release-notes-banner';
 import { initCommandPalette, openCommandPalette } from './command-palette';
 import { setPanelViewNavigator } from './command-registry';
+import { flushLibraryAutosave, initResponseLibraryView } from './response-library-view';
+import { convertImportedDataToLibraryEntries, getLibraryEntryIdsUsedByRule, getResponseLibrary, updateResponseLibrary } from '../shared/response-library';
 import { registerPanelCommands } from './panel-commands';
 import { initCurlPasteShortcut, openCurlImportDialog } from './curl-import-dialog';
 import { registerToolCommands } from './tool-commands';
@@ -114,7 +116,7 @@ const EXPORT_FORMAT = 'webhutt-rules';
 const EXPORT_VERSION = 2;
 const NO_GROUP_KEY = '';
 
-type PanelView = 'rules' | 'listen' | 'log' | 'settings' | 'help' | 'collections' | 'sessions' | 'pauses' | 'personas' | 'timeTravel' | 'proxy' | 'recordings';
+type PanelView = 'rules' | 'listen' | 'log' | 'settings' | 'help' | 'collections' | 'sessions' | 'pauses' | 'personas' | 'timeTravel' | 'proxy' | 'recordings' | 'library';
 
 /** Colunas da tabela do log (guarda a chave, não o texto: o idioma pode mudar com o painel aberto). */
 const LOG_COLUMN_KEYS: TranslationKey[] = [
@@ -827,6 +829,7 @@ const VIEW_LABEL_KEYS: Record<PanelView, TranslationKey> = {
   log: 'tab.log', pauses: 'tab.pauses', settings: 'tab.settings', help: 'tab.help', personas: 'tab.personas', timeTravel: 'tab.timeTravel',
   proxy: 'tab.proxy',
   recordings: 'tab.recordings',
+  library: 'tab.library',
 };
 
 /** Pílula com o total no item da barra lateral (some com 0). Vai em data-count: o CSS desenha. */
@@ -1291,6 +1294,8 @@ function switchView(view: PanelView): void {
   getElementById('time-travel-view').classList.toggle('hidden', view !== 'timeTravel');
   getElementById('proxy-view').classList.toggle('hidden', view !== 'proxy');
   getElementById('recordings-view').classList.toggle('hidden', view !== 'recordings');
+  getElementById('library-view').classList.toggle('hidden', view !== 'library');
+  if (view !== 'library') flushLibraryAutosave();
   if (view === 'log') void renderLog();
   const params = new URLSearchParams(location.search);
   if (view === 'rules') params.delete('view');
@@ -1326,12 +1331,16 @@ async function exportRules(groupId?: string): Promise<void> {
   // Schemas do mock de GraphQL: só os que as regras exportadas usam.
   const usedSchemaIds = new Set(groupRules.flatMap(getGraphqlSchemaIdsUsedByRule));
   const graphqlSchemas = getCachedGraphqlSchemas().filter((schema) => usedSchemaIds.has(schema.id));
+  // Biblioteca de respostas: a geral leva toda; a de um grupo, só as usadas por referência.
+  const usedLibraryIds = new Set(groupRules.flatMap(getLibraryEntryIdsUsedByRule));
+  const responseLibrary = (await getResponseLibrary()).filter((entry) => !group || usedLibraryIds.has(entry.id));
   const data = {
     format: EXPORT_FORMAT, version: EXPORT_VERSION, exportedAt: new Date().toISOString(), groups: exportedGroups, rules: exportedRules,
     ...(environments?.length ? { environments } : {}),
     ...(injections.length ? { injections } : {}),
     ...(assertions?.length ? { assertions } : {}),
     ...(graphqlSchemas.length ? { graphqlSchemas } : {}),
+    ...(responseLibrary.length ? { responseLibrary } : {}),
   };
   downloadJsonFile(data, group ? `webhuttbr-grupo-${toFileNamePart(group.name)}-${date}.json` : `webhuttbr-regras-${date}.json`);
   const maskedSuffix = isMaskEnabled && exportedRules.some((rule) => rule.curl) ? getMaskedToastSuffix() : '';
@@ -1355,7 +1364,7 @@ async function importRulesFromFile(file: File): Promise<void> {
     }
     const data = parseJsonOrYamlText(text, file.name) as {
       format?: string; rules?: unknown; groups?: RuleGroup[]; environments?: unknown; injections?: unknown; graphqlSchemas?: unknown;
-      assertions?: unknown;
+      assertions?: unknown; responseLibrary?: unknown;
     };
     if (isHarFile(data)) {
       await importHarFile(data, file.name);
@@ -1429,6 +1438,14 @@ async function importRulesFromFile(file: File): Promise<void> {
         const existingIds = new Set(current.map((schema) => schema.id));
         const added = importedGraphqlSchemas.filter((schema) => !existingIds.has(schema.id));
         return added.length ? [...current, ...added] : current;
+      });
+    }
+    // Biblioteca de respostas: mantém o id (as regras apontam para ele); a entrada que já existe fica.
+    const importedLibrary = convertImportedDataToLibraryEntries(data.responseLibrary);
+    if (importedLibrary.length) {
+      await updateResponseLibrary((current) => {
+        const existingIds = new Set(current.map((entry) => entry.id));
+        return [...current, ...importedLibrary.filter((entry) => !existingIds.has(entry.id))];
       });
     }
     showToast(
@@ -1590,7 +1607,7 @@ async function showPanelTarget(params: URLSearchParams, options: { isInitialLoad
     return;
   }
   if (view === 'listen' || view === 'log' || view === 'settings' || view === 'help' || view === 'collections' || view === 'sessions'
-    || view === 'pauses' || view === 'personas' || view === 'timeTravel' || view === 'proxy' || view === 'recordings') {
+    || view === 'pauses' || view === 'personas' || view === 'timeTravel' || view === 'proxy' || view === 'recordings' || view === 'library') {
     switchView(view);
     if (options.isInitialLoad) renderEmptyEditor();
     // Atalhos do popup (Personas, Viagem no tempo): já abrem na aba de onde o usuário veio.
@@ -1948,6 +1965,7 @@ async function initPanel(): Promise<void> {
   void initFeatureFlagsPanel();
   initTimeTravelView({ onActiveTabCountChanged: (count) => { timeTravelTabCount = count; renderStatusBar(); } });
   initProxyView({ onActiveProxyChanged: (label) => { activeProxyLabel = label; renderStatusBar(); } });
+  void initResponseLibraryView();
   await initCollectionsView({ onCreateRule: (partial) => void openNewRuleFromPartial(partial, 'collections.ruleFromRequest') });
   void initRecordingsView();
   void refreshLogTabCount();
