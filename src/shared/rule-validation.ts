@@ -2,9 +2,10 @@ import { isDomainPatternValid, normalizeDomainPattern } from './domain-scope';
 import { t } from './i18n';
 import { isUrlMatchType } from './match';
 import { parseStatusFilter } from './response-sequence';
+import { isStreamEventNameValid, STREAM_MESSAGES_MAX } from './stream-mock';
 import type {
   BodyAction, CurlRequest, HeaderEntry, JsonPatchOperation, NameValueCondition, NameValueOperation, NetworkFailureReason,
-  RequestChanges, ResponseSequence, ResponseSequenceStep, Rule, RuleMode, RuleScope,
+  RequestChanges, ResponseSequence, ResponseSequenceStep, Rule, RuleMode, RuleScope, StreamMessage, StreamMock,
 } from './types';
 
 export const NETWORK_FAILURE_REASONS: NetworkFailureReason[] = ['failed', 'offline', 'timeout', 'refused', 'blocked', 'hang'];
@@ -70,8 +71,22 @@ function getSequenceErrors(sequence: ResponseSequence): string[] {
     if (step.mode === 'fail' && !NETWORK_FAILURE_REASONS.includes(step.failureReason ?? 'failed')) {
       errors.push(t('validation.failureReasonInvalid'));
     }
+    if (step.mode === 'stream') errors.push(t('validation.sequenceStreamInvalid', { position }));
     errors.push(...getBodyActionErrors(step.body));
   });
+  return errors;
+}
+
+/** Modo `stream`: o WebSocket/SSE precisa estar descrito e as mensagens dentro dos limites. */
+function getStreamErrors(stream: StreamMock | undefined): string[] {
+  if (!stream) return [t('validation.streamRequired')];
+  const errors: string[] = [];
+  if (stream.messages.length > STREAM_MESSAGES_MAX) errors.push(t('validation.streamTooManyMessages', { max: STREAM_MESSAGES_MAX }));
+  stream.messages.forEach((message, index) => {
+    if (!isDelayInRange(message.delayMs)) errors.push(t('validation.streamDelayRange', { position: index + 1 }));
+    if (message.event && !isStreamEventNameValid(message.event)) errors.push(t('validation.streamEventInvalid', { position: index + 1 }));
+  });
+  if (stream.incoming) errors.push(...getBodyActionErrors(stream.incoming));
   return errors;
 }
 
@@ -107,6 +122,7 @@ export function getRuleValidationErrors(rule: Rule): string[] {
     errors.push(t('validation.failureReasonInvalid'));
   }
   if (rule.mode === 'modify' && rule.request) errors.push(...getRequestChangesErrors(rule, rule.request));
+  if (rule.mode === 'stream') errors.push(...getStreamErrors(rule.stream));
 
   if (rule.match.requestHeaders?.some((c) => c.name.trim() && !HEADER_NAME_PATTERN.test(c.name.trim()))) {
     errors.push(t('validation.conditionHeaderNameInvalid'));
@@ -195,8 +211,13 @@ function convertToNameValueOperations(value: unknown): NameValueOperation[] | un
     : undefined;
 }
 
-function isRuleMode(value: unknown): value is RuleMode {
+/** Modos de um passo da sequência (`stream` não tem sequência). */
+function isSequenceStepMode(value: unknown): value is ResponseSequenceStep['mode'] {
   return value === 'modify' || value === 'mock' || value === 'fail';
+}
+
+function isRuleMode(value: unknown): value is RuleMode {
+  return isSequenceStepMode(value) || value === 'stream';
 }
 
 /** undefined = ausente; null = malformado (a regra é recusada). */
@@ -215,7 +236,7 @@ function convertToResponseSequence(value: unknown): ResponseSequence | undefined
   if (!isRecord(value) || !Array.isArray(value.steps)) return null;
   const steps: ResponseSequenceStep[] = [];
   for (const raw of value.steps) {
-    if (!isRecord(raw) || !isRuleMode(raw.mode)) return null;
+    if (!isRecord(raw) || !isSequenceStepMode(raw.mode)) return null;
     const body = convertToBodyAction(raw.body);
     if (!body) return null;
     if ((raw.status !== undefined && typeof raw.status !== 'number') || (raw.delayMs !== undefined && typeof raw.delayMs !== 'number')) return null;
@@ -240,6 +261,36 @@ function convertToRequestChanges(value: unknown): RequestChanges | undefined | n
   const body = convertToBodyAction(value.body);
   if (!headers || !queryParams || !body || (value.redirectUrl !== undefined && !isString(value.redirectUrl))) return null;
   return { redirectUrl: isString(value.redirectUrl) ? value.redirectUrl : '', headers, queryParams, body };
+}
+
+/** undefined = ausente; null = malformado (a regra é recusada). */
+function convertToStreamMock(value: unknown): StreamMock | undefined | null {
+  if (value === undefined) return undefined;
+  if (!isRecord(value) || (value.protocol !== 'websocket' && value.protocol !== 'sse')) return null;
+  const behavior = value.behavior ?? 'mock';
+  if (behavior !== 'mock' && behavior !== 'modify') return null;
+  const rawMessages = value.messages ?? [];
+  if (!Array.isArray(rawMessages)) return null;
+  const messages: StreamMessage[] = [];
+  for (const raw of rawMessages) {
+    if (!isRecord(raw) || !isString(raw.data)) return null;
+    if ((raw.delayMs !== undefined && typeof raw.delayMs !== 'number') || (raw.event !== undefined && !isString(raw.event))) return null;
+    messages.push({
+      delayMs: typeof raw.delayMs === 'number' ? raw.delayMs : 0,
+      data: raw.data,
+      ...(value.protocol === 'sse' && isString(raw.event) && raw.event.trim() ? { event: raw.event.trim() } : {}),
+    });
+  }
+  const incoming = value.incoming === undefined ? undefined : convertToBodyAction(value.incoming);
+  if (value.incoming !== undefined && !incoming) return null;
+  return {
+    protocol: value.protocol,
+    behavior,
+    messages,
+    loop: value.loop === true,
+    ...(value.closeAfter === true ? { closeAfter: true } : {}),
+    ...(incoming && incoming.type !== 'none' ? { incoming } : {}),
+  };
 }
 
 function convertToCurlRequest(value: unknown): CurlRequest | undefined {
@@ -283,7 +334,8 @@ export function convertImportedDataToRule(data: unknown): Rule | undefined {
   const requestHeaders = convertToNameValueConditions(match.requestHeaders);
   const queryParams = convertToNameValueConditions(match.queryParams);
   const sequence = convertToResponseSequence(data.sequence);
-  if (requestHeaders === null || queryParams === null || sequence === null) return undefined;
+  const stream = convertToStreamMock(data.stream);
+  if (requestHeaders === null || queryParams === null || sequence === null || stream === null) return undefined;
   if ((match.probability !== undefined && typeof match.probability !== 'number')
     || (response.whenStatus !== undefined && !isString(response.whenStatus))) return undefined;
 
@@ -320,7 +372,8 @@ export function convertImportedDataToRule(data: unknown): Rule | undefined {
       ...(mode === 'modify' && isString(response.whenStatus) && response.whenStatus.trim() ? { whenStatus: response.whenStatus.trim() } : {}),
     },
     delayMs,
-    ...(sequence ? { sequence } : {}),
+    ...(sequence && mode !== 'stream' ? { sequence } : {}),
+    ...(stream && mode === 'stream' ? { stream } : {}),
     ...(convertToCurlRequest(data.curl) ? { curl: convertToCurlRequest(data.curl) } : {}),
     createdAt: typeof data.createdAt === 'number' ? data.createdAt : now,
     updatedAt: now,

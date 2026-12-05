@@ -3,6 +3,7 @@ import { createElement } from '../shared/dom';
 import { createIcon } from '../shared/icons';
 import { t, type TranslationKey } from '../shared/i18n';
 import { NETWORK_FAILURE_REASONS } from '../shared/rule-validation';
+import { createEmptyStreamMock } from '../shared/stream-mock';
 import { TEMPLATE_VARIABLES } from '../shared/template';
 import type { NetworkFailureReason, Rule, RuleEngine, RuleGroup, RuleMode } from '../shared/types';
 import { renderBodyActionEditor } from './body-action-editor';
@@ -11,6 +12,7 @@ import { renderHeadersEditor } from './list-editors';
 import { getTestResponseBody, openRulePreview, renderRequestCard } from './request-card';
 import { renderRequestChangesCard } from './request-changes-editor';
 import { renderSequenceCard } from './sequence-editor';
+import { renderStreamEditor } from './stream-editor';
 
 export interface OpenTabOption {
   id: number;
@@ -309,6 +311,7 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
     modify: t('editor.modeModifyHelp'),
     mock: t('editor.modeMockHelp'),
     fail: t('editor.modeFailHelp'),
+    stream: t('editor.modeStreamHelp'),
   };
 
   // Regra ligada num grupo desligado não vale: o cabeçalho avisa, como a lista.
@@ -365,20 +368,24 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
           { value: 'modify', label: t('editor.modeModify') },
           { value: 'mock', label: t('editor.modeMock') },
           { value: 'fail', label: t('editor.modeFail') },
+          { value: 'stream', label: t('editor.modeStream'), title: t('editor.modeStreamTitle') },
         ],
         draft.mode,
         (mode) => {
           draft.mode = mode;
           if (mode === 'fail') draft.failureReason ??= 'failed';
+          if (mode === 'stream') draft.stream ??= createEmptyStreamMock();
           commitDraftChange();
         },
         true,
       ),
       createElement('span', { class: 'help' }, modeHelp[draft.mode]),
     ),
-    draft.mode === 'fail'
-      ? renderFailureEditor(draft, commitDraftChange, onDraftChanged)
-      : renderResponseEditor(draft, commitDraftChange, onDraftChanged),
+    draft.mode === 'stream'
+      ? renderStreamEditor(draft, { commitDraftChange, onValueChanged: onDraftChanged })
+      : draft.mode === 'fail'
+        ? renderFailureEditor(draft, commitDraftChange, onDraftChanged)
+        : renderResponseEditor(draft, commitDraftChange, onDraftChanged),
   );
 
   const actions = createElement('div', { class: 'sticky-actions editor-actions' },
@@ -404,7 +411,8 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
         createElement('div', { class: 'editor-column editor-column-response' },
           draft.mode === 'modify' ? renderRequestChangesCard(draft, { commitDraftChange, onValueChanged: onDraftChanged }) : null,
           response,
-          renderSequenceCard(draft, {
+          // WebSocket/SSE não tem sequência de respostas.
+          draft.mode === 'stream' ? null : renderSequenceCard(draft, {
             commitDraftChange, onValueChanged: onDraftChanged,
             getSampleText: () => getTestResponseBody(draft.id), sampleLabel: t('editor.sampleResponse'),
           }),

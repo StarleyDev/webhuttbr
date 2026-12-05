@@ -9,7 +9,8 @@ import { NETWORK_FAILURE_REASONS, SEQUENCE_STEPS_MAX } from '../shared/rule-vali
 import type { NetworkFailureReason, ResponseSequenceStep, Rule, RuleMode } from '../shared/types';
 import { renderBodyActionEditor } from './body-action-editor';
 
-const MODE_LABEL_KEYS: Record<RuleMode, TranslationKey> = {
+/** Modos de um passo (WebSocket/SSE não tem sequência). */
+const MODE_LABEL_KEYS: Record<Exclude<RuleMode, 'stream'>, TranslationKey> = {
   modify: 'sequence.modeModify',
   mock: 'sequence.modeMock',
   fail: 'sequence.modeFail',
@@ -57,7 +58,7 @@ function renderStep(draft: Rule, step: ResponseSequenceStep, index: number, call
       else delete step.failureReason;
       commitDraftChange();
     },
-  }, ...(Object.keys(MODE_LABEL_KEYS) as RuleMode[]).map((mode) =>
+  }, ...(Object.keys(MODE_LABEL_KEYS) as Array<keyof typeof MODE_LABEL_KEYS>).map((mode) =>
     createElement('option', { value: mode, selected: mode === step.mode }, t(MODE_LABEL_KEYS[mode]))));
 
   const delayInput = createElement('input', {

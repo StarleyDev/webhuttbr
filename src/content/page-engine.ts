@@ -1,6 +1,6 @@
 /**
- * Motor "page": roda no mundo MAIN (junto do JS da página) e troca window.fetch e
- * XMLHttpRequest por versões que aplicam as regras. Não tem acesso a chrome.*:
+ * Motor "page": roda no mundo MAIN (junto do JS da página) e troca window.fetch,
+ * XMLHttpRequest, WebSocket e EventSource por versões que aplicam as regras. Não tem acesso a chrome.*:
  * recebe as regras do content script ISOLATED por CustomEvent.
  */
 import {
@@ -21,6 +21,7 @@ import {
   isRuleNeedingRequestBody,
 } from '../shared/request-transform';
 import { isResponseStatusAccepted, resolveRuleForHit } from '../shared/response-sequence';
+import { isStreamRuleForProtocol } from '../shared/stream-mock';
 import { renderRuleTemplates } from '../shared/template';
 import type { HeaderEntry, HitChange, HitLogEntry, PageRulesPayload, PageEngineRule } from '../shared/types';
 import { BRIDGE_EVENTS, dispatchBridgeEvent, parseBridgeEventDetail } from './bridge-events';
@@ -32,6 +33,7 @@ import {
   convertHeadersToEntries,
   describeRequestBody,
 } from './page-capture';
+import { installStreamInterception } from './page-stream-engine';
 
 interface OriginalNetworkApis {
   fetch: typeof window.fetch;
@@ -58,7 +60,7 @@ function getOriginalNetworkApis(): OriginalNetworkApis {
   return scope[key]!;
 }
 
-/** Instala o motor página: troca fetch e XMLHttpRequest. */
+/** Instala o motor página: troca fetch, XMLHttpRequest, WebSocket e EventSource. */
 export function installPageEngine(): void {
   /** Tempo máximo que uma requisição feita logo no início espera as regras chegarem. */
   const RULES_WAIT_TIMEOUT_MS = 1500;
@@ -75,6 +77,8 @@ export function installPageEngine(): void {
   const textDecoder = new TextDecoder();
 
   let rulesPayload: PageRulesPayload | undefined;
+  /** Regras de fetch/XHR (as `stream` são só de WebSocket/EventSource). */
+  let httpRules: PageEngineRule[] = [];
   let markRulesReady: () => void = () => undefined;
   const rulesReady = new Promise<void>((resolve) => {
     markRulesReady = resolve;
@@ -85,6 +89,7 @@ export function installPageEngine(): void {
     const payload = parseBridgeEventDetail<PageRulesPayload>(event);
     if (!payload) return;
     rulesPayload = payload;
+    httpRules = payload.rules.filter((rule) => rule.mode !== 'stream');
     markRulesReady();
   });
   dispatchBridgeEvent(BRIDGE_EVENTS.rulesRequested);
@@ -94,12 +99,12 @@ export function installPageEngine(): void {
 
   /** Alguma regra da aba olha o body da requisição para casar? (só então ele é lido) */
   function isAnyRuleNeedingRequestBody(): boolean {
-    return rulesPayload?.rules.some(isRuleNeedingRequestBody) ?? false;
+    return httpRules.some(isRuleNeedingRequestBody);
   }
 
   function findPageRule(url: string, method: string, headers: HeaderEntry[], bodyText?: string): PageEngineRule | undefined {
-    if (!rulesPayload?.enabled || rulesPayload.rules.length === 0) return undefined;
-    return findMatchingRule(rulesPayload.rules, {
+    if (!rulesPayload?.enabled || httpRules.length === 0) return undefined;
+    return findMatchingRule(httpRules, {
       url, method, tabId: rulesPayload.tabId, pageUrl: rulesPayload.pageUrl, engine: 'page', bodyText, headers,
       isWithinHitLimit: (rule) => hitCounter.isWithinHitLimit(rule),
     });
@@ -706,4 +711,24 @@ export function installPageEngine(): void {
     }
     return originalXhrAbort.call(this);
   };
+
+  // ───────────────────────────── WebSocket e EventSource ─────────────────────────────
+
+  installStreamInterception({
+    isRulesLoaded: () => rulesPayload !== undefined,
+    rulesReady,
+    findStreamRuleAndRegisterHit: (url, protocol) => {
+      if (!rulesPayload?.enabled) return undefined;
+      const streamRules = rulesPayload.rules.filter((rule) => isStreamRuleForProtocol(rule, protocol));
+      if (streamRules.length === 0) return undefined;
+      const rule = findMatchingRule(streamRules, {
+        url, method: 'GET', tabId: rulesPayload.tabId, pageUrl: rulesPayload.pageUrl, engine: 'page', headers: [],
+        isWithinHitLimit: (candidate) => hitCounter.isWithinHitLimit(candidate),
+      });
+      if (rule) hitCounter.registerHit(rule);
+      return rule;
+    },
+    reportStreamRuleHit: (rule, url, status) => reportRuleHit(rule, 'GET', url, status),
+    warnStreamRuleFailure: warnRuleFailure,
+  });
 }

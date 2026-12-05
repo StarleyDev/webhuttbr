@@ -39,17 +39,19 @@ export type RuleHeadlineBadge =
   | { kind: 'delay'; delayMs: number }
   | { kind: 'fail' }
   | { kind: 'mock' }
+  | { kind: 'stream'; protocol: 'websocket' | 'sse' }
   | { kind: 'json' }
   | { kind: 'modify' };
 
 /**
  * O selo único que a linha da regra mostra no popup. O atraso alto vence (é o que deixa a
- * navegação "estranha"); depois falha, mock e JSON patch; o resto é "altera".
+ * navegação "estranha"); depois falha, WebSocket/SSE, mock e JSON patch; o resto é "altera".
  */
 export function getRuleHeadlineBadge(rule: Rule): RuleHeadlineBadge {
   const delayMs = getRuleMaxDelayMs(rule);
   if (delayMs >= HIGH_DELAY_MS) return { kind: 'delay', delayMs };
   if (rule.mode === 'fail') return { kind: 'fail' };
+  if (rule.mode === 'stream') return { kind: 'stream', protocol: rule.stream?.protocol ?? 'websocket' };
   if (rule.mode === 'mock') return { kind: 'mock' };
   if (rule.response.body.type === 'jsonPatch') return { kind: 'json' };
   return { kind: 'modify' };

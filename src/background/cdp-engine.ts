@@ -79,7 +79,8 @@ function isDebuggableUrl(url: string | undefined): boolean {
 
 /** Regras CDP que valem na aba; `pageUrl` (página de topo) decide as de escopo por domínio. */
 function getCdpRulesForTab(rules: Rule[], tabId: number, pageUrl: string | undefined): Rule[] {
-  return rules.filter((r) => r.enabled && r.engine === 'cdp' && isRuleApplicableToTab(r, tabId, pageUrl));
+  // WebSocket/SSE (`stream`) só existe no motor página: o editor avisa e o CDP ignora a regra.
+  return rules.filter((r) => r.enabled && r.engine === 'cdp' && r.mode !== 'stream' && isRuleApplicableToTab(r, tabId, pageUrl));
 }
 
 /**
@@ -110,7 +111,7 @@ function buildFetchPatterns(rules: Rule[]): FetchRequestPattern[] {
  * de URL das abas no caminho.
  */
 async function getDesiredTabIds(rules: Rule[], rulesEnabled: boolean, listenState: ListenState): Promise<Set<number>> {
-  const cdpRules = rulesEnabled ? rules.filter((r) => r.enabled && r.engine === 'cdp') : [];
+  const cdpRules = rulesEnabled ? rules.filter((r) => r.enabled && r.engine === 'cdp' && r.mode !== 'stream') : [];
   const isListeningCdp = listenState.active && listenState.engine === 'cdp';
   const desired = new Set<number>();
   if (cdpRules.length === 0 && !isListeningCdp) return desired;
@@ -336,7 +337,7 @@ async function findAndPrepareRule(tabId: number, params: FetchRequestPausedParam
   const { url, method, postData } = params.request;
   const headers = convertHeaderObjectToEntries(params.request.headers);
   const pageUrl = await getCachedTabPageUrl(tabId);
-  const rule = findMatchingRule(rules, {
+  const rule = findMatchingRule(rules.filter((r) => r.mode !== 'stream'), {
     url, method, tabId, pageUrl, engine: 'cdp', bodyText: postData, headers,
     isWithinHitLimit: (r) => hitCounter.isWithinHitLimit(r, scope),
   });

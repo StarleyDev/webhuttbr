@@ -1439,3 +1439,13 @@ a.popup-icon-btn { display: inline-flex; align-items: center; justify-content: c
   padding: 1px 8px; font-size: 11px; cursor: pointer;
 }
 .domain-scope-suggestion:hover { color: var(--text); border-color: var(--accent); }
+/* ───── WebSocket / SSE (modo stream) ───── */
+.editor .stream-cdp-warning { display: flex; align-items: center; gap: 6px; }
+.editor .stream-message { border: 1px solid var(--border); border-radius: 8px; padding: 10px; background: var(--bg-sunken); gap: 8px; }
+.editor .stream-message-head { align-items: flex-end; gap: 8px; }
+.editor .stream-message-number { align-self: center; min-width: 28px; font-size: 11px; color: var(--text-muted); }
+.editor .stream-message-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.editor .stream-message-delay { width: 110px; }
+.editor .stream-message-event { width: 100%; }
+.editor .stream-message-data { width: 100%; min-height: 56px; resize: vertical; }
+.editor .stream-options { gap: 16px; }

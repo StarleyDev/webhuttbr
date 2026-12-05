@@ -732,6 +732,20 @@ function trimEmptyEntries(rule: Rule): Rule {
   else cleaned.response.whenStatus = cleaned.response.whenStatus.trim();
   if (cleaned.sequence?.steps.length) cleaned.sequence.steps.forEach((step) => removeBlankJsonOperations(step.body));
   else delete cleaned.sequence;
+  if (cleaned.mode !== 'stream') {
+    delete cleaned.stream;
+  } else {
+    // WebSocket/SSE não tem sequência; nome de evento só existe no SSE.
+    delete cleaned.sequence;
+    const stream = cleaned.stream;
+    if (stream) {
+      stream.messages = stream.messages.map(({ event, ...message }) =>
+        (stream.protocol === 'sse' && event?.trim() ? { ...message, event: event.trim() } : message));
+      if (stream.loop) delete stream.closeAfter;
+      if (stream.incoming) removeBlankJsonOperations(stream.incoming);
+      if (stream.incoming?.type === 'none') delete stream.incoming;
+    }
+  }
   delete cleaned.groupVariables;
   delete cleaned.environmentVariables;
   return cleaned;

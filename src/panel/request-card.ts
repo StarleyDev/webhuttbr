@@ -568,6 +568,10 @@ function renderRulePreview(draft: Rule, result: CurlExecutionResult, attachRunti
       parts.push(createElement('div', { class: 'status-warn small' }, t('request.previewFail')));
       return createElement('div', { class: 'stack rule-preview' }, ...parts);
     }
+    if (rule.mode === 'stream') {
+      parts.push(createElement('div', { class: 'status-warn small' }, t('request.previewStream')));
+      return createElement('div', { class: 'stack rule-preview' }, ...parts);
+    }
     if (!isResponseStatusAccepted(rule, result.status)) {
       parts.push(createElement('div', { class: 'status-warn small' },
         t('request.previewStatusNotAccepted', { status: result.status, filter: rule.response.whenStatus ?? '' })));

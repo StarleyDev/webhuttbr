@@ -340,6 +340,7 @@ function getRuleBadgeText(rule: Rule): string {
     case 'delay': return `+${badge.delayMs}ms`;
     case 'fail': return t('badge.fail');
     case 'mock': return 'mock';
+    case 'stream': return badge.protocol === 'sse' ? 'sse' : 'ws';
     case 'json': return 'json';
     case 'modify': return t('popup.badgeModify');
   }
