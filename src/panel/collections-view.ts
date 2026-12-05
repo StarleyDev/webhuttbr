@@ -9,6 +9,7 @@ import {
 } from '../shared/api-collections';
 import { CurlParseError, buildCurlCommand, parseCurlCommand } from '../shared/curl-parser';
 import { createElement, downloadJsonFile, getElementById, showToast, truncateText } from '../shared/dom';
+import { focusElementByKey, getFocusedElementKey, makeElementKeyboardClickable, moveFocusBetweenItems } from '../shared/dom';
 import { convertPostmanCollection, isPostmanCollection } from '../shared/importers';
 import { createIcon } from '../shared/icons';
 import { t } from '../shared/i18n';
@@ -217,8 +218,12 @@ export async function importCollectionsFromFile(file: File): Promise<void> {
   }
 }
 
+/** Elemento da lista que recebe o foco no próximo redesenho (1º item do menu, ou o "⋯" ao fechar). */
+let pendingListFocusKey: string | undefined;
+
 function closeCollectionMenu(): void {
   if (openMenuCollectionId === undefined) return;
+  if (document.activeElement?.closest('.group-menu')) pendingListFocusKey = `collection-menu:${openMenuCollectionId}`;
   openMenuCollectionId = undefined;
   renderCollectionList();
 }
@@ -227,11 +232,18 @@ function renderCollectionMenu(collection: ApiCollection): HTMLElement {
   const runMenuAction = (action: () => void) => (e: Event) => {
     e.stopPropagation();
     openMenuCollectionId = undefined;
+    pendingListFocusKey = `collection-menu:${collection.id}`;
     renderCollectionList();
     action();
   };
-  return createElement('div', { class: 'group-menu', role: 'menu', onclick: (e: Event) => e.stopPropagation() },
-    createElement('button', { role: 'menuitem', onclick: runMenuAction(() => void renameCollection(collection)) }, createIcon('pencil'), t('collections.rename')),
+  return createElement('div', {
+    class: 'group-menu', role: 'menu', 'aria-label': t('panel.groupMoreActions'),
+    onclick: (e: Event) => e.stopPropagation(),
+    onkeydown: (e: Event) => moveFocusBetweenItems(e.currentTarget as HTMLElement, '[role="menuitem"]', e as KeyboardEvent),
+  },
+    createElement('button', {
+      role: 'menuitem', 'data-focus-key': `collection-menu-item:${collection.id}`, onclick: runMenuAction(() => void renameCollection(collection)),
+    }, createIcon('pencil'), t('collections.rename')),
     createElement('button', { role: 'menuitem', onclick: runMenuAction(() => exportCollections(collection)) },
       createIcon('upload', { tone: 'outgoing' }), t('collections.export')),
     createElement('hr'),
@@ -253,7 +265,10 @@ function renderCollectionHeader(collection: ApiCollection, isCollapsed: boolean)
       renderCollectionList();
     },
   },
-    createElement('button', { class: 'caret', 'aria-label': t('panel.groupToggleCollapse') },
+    createElement('button', {
+      class: 'caret', 'aria-label': t('panel.groupToggleCollapseNamed', { group: collection.name }),
+      'aria-expanded': String(!isCollapsed), 'data-focus-key': `collection-caret:${collection.id}`,
+    },
       createIcon(isCollapsed ? 'chevron-right' : 'chevron-down', { size: 12 })),
     createElement('span', { class: 'group-name grow' }, folderIcon, createElement('span', { class: 'group-name-text' }, collection.name)),
     createElement('span', { class: 'group-count' }, String(collection.requests.length)),
@@ -263,10 +278,11 @@ function renderCollectionHeader(collection: ApiCollection, isCollapsed: boolean)
     }, '+'),
     createElement('button', {
       class: 'icon-button group-menu-button', title: t('panel.groupMoreActions'), 'aria-label': t('panel.groupMoreActions'),
-      'aria-haspopup': 'menu', 'aria-expanded': String(isMenuOpen),
+      'aria-haspopup': 'menu', 'aria-expanded': String(isMenuOpen), 'data-focus-key': `collection-menu:${collection.id}`,
       onclick: (e: Event) => {
         stop(e);
         openMenuCollectionId = isMenuOpen ? undefined : collection.id;
+        pendingListFocusKey = isMenuOpen ? `collection-menu:${collection.id}` : `collection-menu-item:${collection.id}`;
         renderCollectionList();
       },
     }, createIcon('ellipsis')),
@@ -276,9 +292,10 @@ function renderCollectionHeader(collection: ApiCollection, isCollapsed: boolean)
 
 function renderSavedRequestRow(saved: SavedRequest): HTMLElement {
   const method = saved.request.method || 'GET';
-  return createElement('div', {
+  return makeElementKeyboardClickable(createElement('div', {
     class: `rule-row collection-request-row ${saved.id === selectedRequestId ? 'selected' : ''}`,
-    'data-request-id': saved.id,
+    'data-request-id': saved.id, 'data-focus-key': `request:${saved.id}`,
+    'aria-current': saved.id === selectedRequestId ? 'true' : undefined,
     onclick: () => selectSavedRequest(saved.id),
   },
     createElement('div', { class: 'rule-body' },
@@ -287,7 +304,7 @@ function renderSavedRequestRow(saved: SavedRequest): HTMLElement {
         createElement('span', { class: `rule-method method-${method.toLowerCase()}` }, method),
         ` ${truncateText(saved.request.url || t('collections.noUrl'), 90)}`),
     ),
-  );
+  ));
 }
 
 function isSavedRequestMatchingSearch(saved: SavedRequest, search: string): boolean {
@@ -298,6 +315,9 @@ function isSavedRequestMatchingSearch(saved: SavedRequest, search: string): bool
 function renderCollectionList(): void {
   const list = listContainer();
   const search = getElementById<HTMLInputElement>('collection-search').value.trim();
+  // O redesenho troca os elementos: o foco (teclado) volta para o equivalente na lista nova.
+  const focusKey = pendingListFocusKey ?? getFocusedElementKey(list);
+  pendingListFocusKey = undefined;
   list.replaceChildren();
   if (collections.length === 0) {
     list.append(createElement('div', { class: 'empty' }, t('collections.empty')));
@@ -322,6 +342,7 @@ function renderCollectionList(): void {
     list.append(card);
   }
   if (search && visibleCount === 0) list.append(createElement('div', { class: 'empty' }, t('collections.noResults')));
+  focusElementByKey(list, focusKey);
 }
 
 // ───────────────────────────── editor ─────────────────────────────
@@ -540,6 +561,11 @@ export async function initCollectionsView(viewOptions: CollectionsViewOptions): 
     input.value = '';
   });
   getElementById('collection-search').addEventListener('input', renderCollectionList);
+  // Setas ↑/↓ entre as requisições e as coleções (o menu "⋯" tem as setas dele).
+  listContainer().addEventListener('keydown', (e) => {
+    if ((e.target as HTMLElement).closest('.group-menu')) return;
+    moveFocusBetweenItems(listContainer(), '.collection-request-row, .group-header .caret', e);
+  });
   document.addEventListener('click', closeCollectionMenu);
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') closeCollectionMenu();

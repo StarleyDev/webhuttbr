@@ -3,7 +3,7 @@
  * espaço do editor de regras). Salvamento automático como o das regras: a injeção válida é gravada
  * pouco depois da última alteração, sem redesenhar o editor (e tirar o foco) enquanto se digita.
  */
-import { createElement, formatTime, showToast, truncateText } from '../shared/dom';
+import { createElement, formatTime, makeElementKeyboardClickable, showToast, truncateText } from '../shared/dom';
 import { createIcon } from '../shared/icons';
 import { t, type TranslationKey } from '../shared/i18n';
 import {
@@ -240,11 +240,15 @@ function renderInjectionRow(injection: PageInjection, groupsById: Map<string, Ru
     injection.enabled ? '' : 'disabled',
     isPausedByGroup ? 'group-off' : '',
   ].join(' ');
-  return createElement('div', { class: classes, onclick: () => selectInjection(injection.id) },
+  return makeElementKeyboardClickable(createElement('div', {
+    class: classes, onclick: () => selectInjection(injection.id),
+    'data-focus-key': `injection:${injection.id}`, 'aria-current': injection.id === draft?.id ? 'true' : undefined,
+  },
     createElement('label', { class: 'switch switch-sm', onclick: (e: Event) => e.stopPropagation() },
       createElement('input', {
         type: 'checkbox', checked: injection.enabled && !isPausedByGroup, disabled: isPausedByGroup,
         title: isPausedByGroup ? t('injection.pausedByGroupTitle', { group: group.name }) : '',
+        'aria-label': t('panel.ruleToggleAria', { name: injection.name }), 'data-focus-key': `injection-switch:${injection.id}`,
         onchange: (e: Event) => void toggleInjectionFromList(injection.id, (e.target as HTMLInputElement).checked),
       }),
       createElement('span'),
@@ -263,7 +267,7 @@ function renderInjectionRow(injection: PageInjection, groupsById: Map<string, Ru
           : null,
       ),
     ),
-  );
+  ));
 }
 
 /**
@@ -294,7 +298,10 @@ export function renderInjectionSection(): HTMLElement {
       renderInjectionSection();
     },
   },
-    createElement('button', { class: 'caret', type: 'button', 'aria-label': t('injection.sectionToggleTitle') },
+    createElement('button', {
+      class: 'caret', type: 'button', 'aria-label': t('injection.sectionToggleTitle'),
+      'aria-expanded': String(!isCollapsed), 'data-focus-key': 'injection-section-caret',
+    },
       createIcon(isCollapsed ? 'chevron-right' : 'chevron-down', { size: 12 })),
     createElement('span', { class: 'group-name grow' }, createIcon('code', { tone: 'incoming' }),
       createElement('span', { class: 'group-name-text' }, t('injection.sectionTitle'))),
@@ -330,7 +337,8 @@ function renderField(label: string, input: HTMLElement, help?: string): HTMLElem
 function renderSegmented<T extends string>(choices: Array<{ value: T; label: string }>, current: T, onSelect: (value: T) => void): HTMLElement {
   return createElement('div', { class: 'segmented segmented-fill', style: `grid-template-columns: repeat(${choices.length}, minmax(0, 1fr))` },
     ...choices.map((choice) => createElement('button', {
-      type: 'button', class: choice.value === current ? 'active' : '', onclick: () => onSelect(choice.value),
+      type: 'button', class: choice.value === current ? 'active' : '', 'aria-pressed': String(choice.value === current),
+      onclick: () => onSelect(choice.value),
     }, choice.label)));
 }
 

@@ -1199,6 +1199,8 @@ try {
   check('UI/editor: modo WebSocket/SSE mostra as mensagens com atraso, evento e conteúdo',
     streamEditor.activeMode === 'WebSocket / SSE' && streamEditor.messages === 2 && streamEditor.events.join() === ',preco'
       && streamEditor.data[1] === '{"preco":5}' && !streamEditor.hasSequence, JSON.stringify(streamEditor));
+  // Rola até o botão: na borda de baixo ele fica sob a barra fixa de Salvar (o clique cairia nela).
+  await streamPanel.$eval('.stream-add-message', (el) => el.scrollIntoView({ block: 'center' }));
   await streamPanel.click('.stream-add-message');
   await delay(200);
   const messagesAfterAdd = await streamPanel.$$eval('.stream-message', (items) => items.length);
@@ -1873,6 +1875,154 @@ try {
     await setRules([]);
   }
 
+  // ── Acessibilidade: teclado na lista (Tab, Enter, setas, Esc no menu), ARIA, Modo/Body e idioma do SW ──
+  {
+    const a11yGroup = { id: crypto.randomUUID(), name: 'grupo teclado', enabled: true, collapsed: false, createdAt: Date.now() };
+    const a11yRules = [
+      makeRule({ name: 'teclado 1', groupId: a11yGroup.id, match: { url: '/api/teclado-1', matchType: 'contains', methods: [] } }),
+      makeRule({ name: 'teclado 2', groupId: a11yGroup.id, match: { url: '/api/teclado-2', matchType: 'contains', methods: [] } }),
+    ];
+    await worker.evaluate((g) => chrome.storage.local.set({ 'webhutt.groups': g }), [a11yGroup]);
+    await setRules(a11yRules);
+    const a11yPanel = await browser.newPage();
+    await a11yPanel.setViewport({ width: 1400, height: 900 });
+    const a11yErrors = [];
+    a11yPanel.on('pageerror', (e) => a11yErrors.push(e.message));
+    await a11yPanel.goto(`chrome-extension://${extensionId}/panel.html`);
+    await delay(500);
+    const getActive = () => a11yPanel.evaluate(() => {
+      const active = document.activeElement;
+      return {
+        focusKey: active?.dataset?.focusKey ?? '', role: active?.getAttribute('role') ?? '',
+        isRuleRow: !!active?.matches('.rule-row'), text: active?.querySelector?.('.rule-title')?.textContent ?? '',
+        outline: active ? getComputedStyle(active).outlineStyle : '',
+        isMenuItem: active?.getAttribute('role') === 'menuitem', isMenuButton: !!active?.matches('.group-menu-button'),
+      };
+    });
+
+    // Tab a partir da busca até a primeira regra (passa pelos botões do topo da lista e do grupo).
+    await a11yPanel.focus('#rule-search');
+    let tabPresses = 0;
+    let active = await getActive();
+    while (!active.isRuleRow && tabPresses < 25) {
+      await a11yPanel.keyboard.press('Tab');
+      tabPresses++;
+      active = await getActive();
+    }
+    check('a11y: Tab chega na primeira regra, com papel de botão e anel de foco',
+      active.isRuleRow && active.text === 'teclado 1' && active.role === 'button' && active.outline === 'solid', JSON.stringify({ tabPresses, active }));
+    await a11yPanel.keyboard.press('Enter');
+    await delay(300);
+    const afterEnter = await a11yPanel.evaluate(() => ({
+      url: location.search, selected: document.querySelector('.rule-row.selected .rule-title')?.textContent,
+      current: document.querySelector('.rule-row[aria-current="true"] .rule-title')?.textContent,
+      editorName: document.querySelector('.editor-title-input')?.value,
+    }));
+    const focusAfterEnter = await getActive();
+    check('a11y: Enter abre a regra no editor e o foco fica na linha',
+      afterEnter.url.includes(a11yRules[0].id) && afterEnter.selected === 'teclado 1' && afterEnter.current === 'teclado 1'
+        && afterEnter.editorName === 'teclado 1' && focusAfterEnter.text === 'teclado 1',
+      JSON.stringify({ afterEnter, focusAfterEnter }));
+    await a11yPanel.keyboard.press('ArrowDown');
+    const afterArrow = await getActive();
+    await a11yPanel.keyboard.press('ArrowUp');
+    const afterArrowUp = await getActive();
+    check('a11y: setas ↑/↓ andam pelas regras da lista',
+      afterArrow.text === 'teclado 2' && afterArrowUp.text === 'teclado 1', JSON.stringify({ afterArrow, afterArrowUp }));
+
+    // Menu "⋯" do grupo: Enter abre com o foco no 1º item, Esc fecha e devolve o foco ao "⋯".
+    await a11yPanel.focus('.group-menu-button');
+    await a11yPanel.keyboard.press('Enter');
+    await delay(100);
+    const menuOpen = await a11yPanel.evaluate(() => !!document.querySelector('.group-menu'));
+    const focusInMenu = await getActive();
+    await a11yPanel.keyboard.press('ArrowDown');
+    const focusSecondItem = await a11yPanel.evaluate(() => document.activeElement?.textContent ?? '');
+    await a11yPanel.keyboard.press('Escape');
+    await delay(100);
+    const menuClosed = await a11yPanel.evaluate(() => !document.querySelector('.group-menu'));
+    const focusAfterEsc = await getActive();
+    check('a11y: menu "⋯" abre pelo teclado no 1º item, setas andam, Esc fecha e volta ao botão',
+      menuOpen && focusInMenu.isMenuItem && focusSecondItem.includes('Descer') && menuClosed && focusAfterEsc.isMenuButton,
+      JSON.stringify({ menuOpen, focusInMenu, focusSecondItem, menuClosed, focusAfterEsc }));
+
+    const aria = await a11yPanel.evaluate(() => {
+      const tabs = [...document.querySelectorAll('.view-tabs [role="tab"]')];
+      const iconOnly = [...document.querySelectorAll('button, a[href]')]
+        .filter((el) => el.getClientRects().length && !el.textContent.trim() && !el.getAttribute('aria-label'))
+        .map((el) => el.className || el.id);
+      return {
+        tabs: tabs.length, selectedTab: tabs.find((tab) => tab.getAttribute('aria-selected') === 'true')?.dataset.view,
+        pressedEngine: document.querySelector('.editor-where-grid .segmented button[aria-pressed="true"]')?.textContent,
+        modeCards: [...document.querySelectorAll('.editor-mode .mode-card')].map((b) => `${b.dataset.mode}:${b.getAttribute('aria-pressed')}`),
+        activeMode: document.querySelector('.editor-mode .segmented button.active')?.textContent,
+        caretExpanded: document.querySelector('.group-header .caret')?.getAttribute('aria-expanded'),
+        iconOnly,
+      };
+    });
+    check('a11y: abas com role=tab/aria-selected, segmentados com aria-pressed, botões só com ícone com nome',
+      aria.tabs >= 7 && aria.selectedTab === 'rules' && aria.pressedEngine?.startsWith('Página') && aria.caretExpanded === 'true'
+        && aria.modeCards.join() === 'modify:true,mock:false,fail:false,stream:false' && aria.activeMode === 'Alterar resposta real'
+        && aria.iconOnly.length === 0,
+      JSON.stringify(aria));
+    // ←/→ nas abas do topo.
+    await a11yPanel.focus('.view-tabs [data-view="rules"]');
+    await a11yPanel.keyboard.press('ArrowRight');
+    const tabAfterArrow = await a11yPanel.evaluate(() => ({
+      focused: document.activeElement?.dataset.view, listenVisible: !document.getElementById('listen-view').classList.contains('hidden'),
+    }));
+    check('a11y: seta → nas abas vai para a Escuta', tabAfterArrow.focused === 'listen' && tabAfterArrow.listenVisible, JSON.stringify(tabAfterArrow));
+    await a11yPanel.click('.view-tabs [data-view="rules"]');
+
+    // Modo em 2×2 e Body em chips: sem rótulo cortado nem botão em duas linhas, em 1400 e 1100 px.
+    const readEditorLayout = () => a11yPanel.evaluate(() => {
+      const modeButtons = [...document.querySelectorAll('.editor-mode .mode-card')];
+      const rows = new Set(modeButtons.map((b) => Math.round(b.getBoundingClientRect().top)));
+      const columns = new Set(modeButtons.map((b) => Math.round(b.getBoundingClientRect().left)));
+      const chips = [...document.querySelectorAll('.body-type-chips button')];
+      const lineHeight = (el) => parseFloat(getComputedStyle(el).lineHeight) || 16;
+      return {
+        modeRows: rows.size, modeColumns: columns.size,
+        chips: chips.length,
+        chipsSingleLine: chips.every((chip) => chip.getBoundingClientRect().height <= lineHeight(chip) + 12),
+        chipsOverflow: chips.some((chip) => chip.scrollWidth > chip.clientWidth + 1),
+        pageOverflow: document.documentElement.scrollWidth > window.innerWidth,
+      };
+    });
+    await a11yPanel.$eval('.editor-mode', (el) => el.scrollIntoView({ block: 'start' }));
+    const layoutWide = await readEditorLayout();
+    await a11yPanel.screenshot({ path: path.join(screenshotDir, 'a11y-editor-1400.png') });
+    await a11yPanel.setViewport({ width: 1100, height: 900 });
+    await delay(300);
+    await a11yPanel.$eval('.editor-mode', (el) => el.scrollIntoView({ block: 'start' }));
+    const layoutNarrow = await readEditorLayout();
+    await a11yPanel.screenshot({ path: path.join(screenshotDir, 'a11y-editor-1100.png') });
+    check('a11y/layout: Modo em cartões 2×2 (ou 4 lado a lado) e Body em chips de uma linha, em 1400 e 1100 px',
+      [layoutWide, layoutNarrow].every((layout) => layout.modeRows * layout.modeColumns === 4 && layout.chips >= 5
+        && layout.chipsSingleLine && !layout.chipsOverflow && !layout.pageOverflow),
+      JSON.stringify({ layoutWide, layoutNarrow }));
+    check('a11y: sem erros de JavaScript', a11yErrors.length === 0, a11yErrors.join(' | '));
+    await a11yPanel.close();
+
+    // Idioma do service worker: com inglês salvo, o erro do código JS chega ao Log em inglês.
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.language': 'en' }));
+    await setRules([makeRule({
+      name: 'idioma do SW', match: { url: '/api/status?code=200&a11y=idioma', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'script', code: 'return { status: 42 }' } },
+    })]);
+    await pageB.reload();
+    await delay(300);
+    const languageResponse = await pageB.evaluate(() => fetch('/api/status?code=200&a11y=idioma').then((r) => r.status));
+    await delay(300);
+    const languageError = await worker.evaluate(async () => ((await chrome.storage.session.get('webhutt.hitLog'))['webhutt.hitLog'] ?? [])
+      .filter((hit) => hit.ruleName === 'idioma do SW').at(-1)?.change?.scriptError ?? '');
+    check('a11y/idioma: erro gerado no service worker sai no idioma escolhido (inglês)',
+      languageResponse === 200 && languageError.includes('status returned by the code is invalid'), JSON.stringify({ languageResponse, languageError }));
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.language': 'pt-BR' }));
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.groups': [] }));
+    await setRules([]);
+  }
+
   // HAR do DevTools → mocks num grupo novo desligado; editor com lista longa rola depois de 6 linhas.
   const harPath = path.join(userDataDir, 'tela.har');
   await writeFile(harPath, JSON.stringify({ log: { entries: [
@@ -2183,7 +2333,7 @@ try {
     accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
   }));
   check('config: paleta escolhida é aplicada e salva', paletteState.applied === 'ocean' && paletteState.saved === 'ocean'
-    && paletteState.accent === '#0284c7', JSON.stringify(paletteState));
+    && paletteState.accent === '#0278b8', JSON.stringify(paletteState));
   await ui.screenshot({ path: path.join(screenshotDir, 'config-oceano.png') });
   const popupWithPalette = await browser.newPage();
   await popupWithPalette.setViewport({ width: 380, height: 600 });

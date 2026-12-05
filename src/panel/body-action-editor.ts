@@ -60,11 +60,13 @@ function renderSegmentedBodyTypes(options: BodyActionEditorOptions): HTMLElement
       ? [{ value: 'file' as const, label: t('editor.bodyFile') }]
       : []),
   ];
-  return createElement('div', { class: 'segmented' },
+  // Chips que quebram linha (6 opções não cabem na coluna estreita); mantém `.segmented`/`button.active`.
+  return createElement('div', { class: 'segmented body-type-chips', role: 'group', 'aria-label': t('editor.bodyTypeGroup') },
     ...types.map((type) =>
       createElement('button', {
         type: 'button',
         class: type.value === options.action.type ? 'active' : '',
+        'aria-pressed': String(type.value === options.action.type),
         onclick: () => {
           if (type.value === options.action.type) return;
           options.setAction(switchBodyActionType(type.value, options.action));

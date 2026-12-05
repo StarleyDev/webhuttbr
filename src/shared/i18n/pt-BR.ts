@@ -75,7 +75,7 @@ export const ptBR = {
   'editor.mode': 'Modo',
   'editor.modeFail': 'Falha de rede',
   'editor.modeFailHelp': 'A requisição não recebe resposta: a página vê um erro de rede, como sem internet ou servidor fora do ar.',
-  'editor.modeMock': 'Mock (não chama o servidor)',
+  'editor.modeMock': 'Mock (sem servidor)',
   'editor.modeMockHelp': 'A requisição não sai do navegador: a resposta é montada só com o que está aqui.',
   'editor.modeModify': 'Alterar resposta real',
   'editor.modeModifyHelp': 'A requisição vai ao servidor e a resposta real é alterada.',
@@ -1022,6 +1022,14 @@ export const ptBR = {
   'help.injectionsJs': 'JS: roda no contexto da página (acessa window e as variáveis do site), a partir do próximo carregamento. Um erro no código vira aviso no console, sem quebrar a página.',
   'help.injectionsUserScripts': 'Para rodar JS, o Chrome exige ligar "Permitir scripts de usuário" nos detalhes da extensão (no Chrome 120–137, o "Modo do desenvolvedor"). O editor da injeção avisa e mostra o passo a passo.',
   'help.injectionsData': 'Exportar e importar levam as injeções junto das regras; o popup mostra quantas valem na página atual.',
+  'panel.ruleToggleAria': 'Ligar/desligar "{name}"',
+  'panel.groupToggleCollapseNamed': 'Abrir/recolher "{group}"',
+  'editor.bodyTypeGroup': 'Como alterar o body',
+  'editor.modeModifyShort': 'Altera a resposta do servidor',
+  'editor.modeMockShort': 'Resposta montada aqui',
+  'editor.modeFailShort': 'A página vê erro de rede',
+  'editor.modeStreamShort': 'Simula ou altera mensagens',
+  'help.editorKeyboard': 'Teclado: Tab alcança toda ação (com anel de foco), ↑/↓ andam pela lista de regras e pela Escuta, Enter ou Espaço abrem o item, ←/→ trocam de aba e Esc fecha o menu "⋯" do grupo.',
 } as const;
 
 export type TranslationKey = keyof typeof ptBR;

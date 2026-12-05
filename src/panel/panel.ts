@@ -1,4 +1,7 @@
 import { createElement, downloadJsonFile, formatTime, getElementById, showToast, truncateText } from '../shared/dom';
+import {
+  focusElementByKey, getFocusedElementKey, makeElementKeyboardClickable, moveFocusBetweenItems, watchIconOnlyButtonLabels,
+} from '../shared/dom';
 import { applySavedPaletteAndWatchChanges } from '../shared/appearance';
 import { createMadeByCredit, redrawMadeByCredit } from '../shared/brand';
 import { createIcon, insertIconsFromDataAttributes } from '../shared/icons';
@@ -373,11 +376,15 @@ function renderRuleRow(rule: Rule, group: RuleGroup | undefined): HTMLElement {
     group ? 'in-group' : '',
     group && !group.enabled ? 'group-off' : '',
   ].join(' ');
-  const row = createElement('div', { class: classes, onclick: () => selectRule(rule.id) },
+  const row = createElement('div', {
+    class: classes, onclick: () => selectRule(rule.id),
+    'data-focus-key': `rule:${rule.id}`, 'aria-current': rule.id === selectedRuleId ? 'true' : undefined,
+  },
     createElement('label', { class: 'switch switch-sm', onclick: (e: Event) => e.stopPropagation() },
       createElement('input', {
         type: 'checkbox', checked: rule.enabled && !isPausedByGroup, disabled: isPausedByGroup,
         title: isPausedByGroup ? t('panel.rulePausedByGroupTitle', { group: group.name }) : '',
+        'aria-label': t('panel.ruleToggleAria', { name: rule.name }), 'data-focus-key': `rule-switch:${rule.id}`,
         onchange: (e: Event) => void toggleRuleFromList(rule.id, (e.target as HTMLInputElement).checked),
       }),
       createElement('span'),
@@ -396,12 +403,12 @@ function renderRuleRow(rule: Rule, group: RuleGroup | undefined): HTMLElement {
     ),
     // Prioridade: aparece no hover da regra (ou no foco pelo teclado).
     createElement('div', { class: 'order-buttons', onclick: (e: Event) => e.stopPropagation() },
-      createElement('button', { title: t('panel.priorityUp'), 'aria-label': t('panel.priorityUp'), onclick: () => void moveRule(rule.id, -1) }, createIcon('chevron-up', { size: 11 })),
-      createElement('button', { title: t('panel.priorityDown'), 'aria-label': t('panel.priorityDown'), onclick: () => void moveRule(rule.id, 1) }, createIcon('chevron-down', { size: 11 })),
+      createElement('button', { title: t('panel.priorityUp'), 'aria-label': t('panel.priorityUp'), 'data-focus-key': `rule-up:${rule.id}`, onclick: () => void moveRule(rule.id, -1) }, createIcon('chevron-up', { size: 11 })),
+      createElement('button', { title: t('panel.priorityDown'), 'aria-label': t('panel.priorityDown'), 'data-focus-key': `rule-down:${rule.id}`, onclick: () => void moveRule(rule.id, 1) }, createIcon('chevron-down', { size: 11 })),
     ),
   );
   makeRuleRowDraggable(row, rule);
-  return row;
+  return makeElementKeyboardClickable(row);
 }
 
 // ───────────────────────────── menu "⋯" do grupo ─────────────────────────────
@@ -409,9 +416,16 @@ function renderRuleRow(rule: Rule, group: RuleGroup | undefined): HTMLElement {
 /** Grupo com o menu "⋯" aberto (sobrevive ao redesenho da lista). */
 let openGroupMenuId: string | undefined;
 
-/** Fecha o menu "⋯" aberto (clique fora ou Esc). */
+/**
+ * Elemento da lista que recebe o foco no próximo redesenho (`data-focus-key`): o 1º item do menu
+ * ao abrir, o botão "⋯" ao fechar pelo teclado. Sem valor, o foco atual é mantido.
+ */
+let pendingRuleListFocusKey: string | undefined;
+
+/** Fecha o menu "⋯" aberto (clique fora ou Esc). Com o foco no menu, ele volta para o botão "⋯". */
 function closeGroupMenu(): void {
   if (openGroupMenuId === undefined) return;
+  if (document.activeElement?.closest('.group-menu')) pendingRuleListFocusKey = `group-menu:${openGroupMenuId}`;
   openGroupMenuId = undefined;
   renderRuleList();
 }
@@ -425,12 +439,20 @@ function renderGroupMenu(group: RuleGroup): HTMLElement {
   const runMenuAction = (action: () => void) => (e: Event) => {
     e.stopPropagation();
     openGroupMenuId = undefined;
+    pendingRuleListFocusKey = `group-menu:${group.id}`;
     renderRuleList();
     action();
   };
   const variablesCount = group.variables?.length ?? 0;
-  return createElement('div', { class: 'group-menu', role: 'menu', onclick: (e: Event) => e.stopPropagation() },
-    createElement('button', { role: 'menuitem', onclick: runMenuAction(() => void moveGroup(group.id, -1)) }, createIcon('chevron-up'), t('panel.groupMoveUp')),
+  return createElement('div', {
+    class: 'group-menu', role: 'menu', 'aria-label': t('panel.groupMoreActions'),
+    onclick: (e: Event) => e.stopPropagation(),
+    // Setas ↑/↓ andam pelos itens do menu; Esc fecha (listener do documento em initPanel).
+    onkeydown: (e: Event) => moveFocusBetweenItems(e.currentTarget as HTMLElement, '[role="menuitem"]', e as KeyboardEvent),
+  },
+    createElement('button', {
+      role: 'menuitem', 'data-focus-key': `group-menu-item:${group.id}`, onclick: runMenuAction(() => void moveGroup(group.id, -1)),
+    }, createIcon('chevron-up'), t('panel.groupMoveUp')),
     createElement('button', { role: 'menuitem', onclick: runMenuAction(() => void moveGroup(group.id, 1)) }, createIcon('chevron-down'), t('panel.groupMoveDown')),
     createElement('button', { role: 'menuitem', onclick: runMenuAction(() => void renameGroup(group)) }, createIcon('pencil'), t('panel.groupRename')),
     createElement('button', {
@@ -457,11 +479,15 @@ function renderGroupHeader(group: RuleGroup, groupRules: Rule[]): HTMLElement {
     onclick: () => void updateGroup(group.id, { collapsed: !group.collapsed }),
     title: t('panel.groupToggleCollapse'),
   },
-    createElement('button', { class: 'caret', 'aria-label': t('panel.groupToggleCollapse') },
+    createElement('button', {
+      class: 'caret', 'aria-label': t('panel.groupToggleCollapseNamed', { group: group.name }),
+      'aria-expanded': String(!group.collapsed), 'data-focus-key': `group-caret:${group.id}`,
+    },
       createIcon(group.collapsed ? 'chevron-right' : 'chevron-down', { size: 12 })),
     createElement('label', { class: 'switch', onclick: stop, title: t('panel.groupToggleEnabled') },
       createElement('input', {
         type: 'checkbox', checked: group.enabled,
+        'aria-label': t('panel.groupToggleEnabled'), 'data-focus-key': `group-switch:${group.id}`,
         onchange: (e: Event) => void updateGroup(group.id, { enabled: (e.target as HTMLInputElement).checked }),
       }),
       createElement('span'),
@@ -485,10 +511,12 @@ function renderGroupHeader(group: RuleGroup, groupRules: Rule[]): HTMLElement {
     }, '+'),
     createElement('button', {
       class: 'icon-button group-menu-button', title: t('panel.groupMoreActions'), 'aria-label': t('panel.groupMoreActions'),
-      'aria-haspopup': 'menu', 'aria-expanded': String(isMenuOpen),
+      'aria-haspopup': 'menu', 'aria-expanded': String(isMenuOpen), 'data-focus-key': `group-menu:${group.id}`,
       onclick: (e: Event) => {
         stop(e);
         openGroupMenuId = isMenuOpen ? undefined : group.id;
+        // Aberto, o foco vai para o 1º item (setas andam pelo menu); fechado, fica no "⋯".
+        pendingRuleListFocusKey = isMenuOpen ? `group-menu:${group.id}` : `group-menu-item:${group.id}`;
         renderRuleList();
       },
     }, createIcon('ellipsis')),
@@ -509,9 +537,13 @@ function renderRuleList(): void {
     isRuleMatchingListFilter(effectiveRules[index], listFilter) && isRuleMatchingSearch(rule, search),
   );
 
+  // O redesenho troca os elementos: o foco (teclado) volta para o equivalente na lista nova.
+  const focusKey = pendingRuleListFocusKey ?? getFocusedElementKey(list);
+  pendingRuleListFocusKey = undefined;
   list.replaceChildren();
   if (rules.length === 0 && groups.length === 0) {
     list.append(createElement('div', { class: 'empty' }, t('panel.noRulesYet')), renderInjectionSection());
+    focusElementByKey(list, focusKey);
     return;
   }
 
@@ -558,6 +590,7 @@ function renderRuleList(): void {
   }
   // Injeções de JS/CSS: seção própria no fim da lista (injections-view.ts).
   list.append(renderInjectionSection());
+  focusElementByKey(list, focusKey);
 }
 
 // ───────────────────────────── aviso de regras arriscadas ─────────────────────────────
@@ -989,6 +1022,7 @@ async function exportHitLog(): Promise<void> {
 function switchView(view: PanelView): void {
   document.querySelectorAll<HTMLButtonElement>('.view-tabs .btn').forEach((b) => {
     b.classList.toggle('active', b.dataset.view === view);
+    b.setAttribute('aria-selected', String(b.dataset.view === view));
   });
   getElementById('rules-view').classList.toggle('hidden', view !== 'rules');
   getElementById('listen-view').classList.toggle('hidden', view !== 'listen');
@@ -1297,6 +1331,30 @@ function listenForPanelTargetMessages(ownTabId: number | undefined): void {
   });
 }
 
+/**
+ * Teclado: setas ←/→ nas abas do topo (padrão de tablist), ↑/↓ entre as regras e os grupos da
+ * lista, nome acessível nos botões só com ícone. Enter/Espaço nas linhas: `makeElementKeyboardClickable`.
+ */
+function initKeyboardNavigation(): void {
+  const tabList = document.querySelector<HTMLElement>('.view-tabs');
+  tabList?.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    const tabs = [...tabList.querySelectorAll<HTMLButtonElement>('[role="tab"]')].filter((tab) => !tab.classList.contains('hidden'));
+    const index = tabs.indexOf(e.target as HTMLButtonElement);
+    if (index === -1) return;
+    e.preventDefault();
+    const next = tabs[(index + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
+    next.focus();
+    next.click();
+  });
+  const ruleList = getElementById('rule-list');
+  ruleList.addEventListener('keydown', (e) => {
+    if ((e.target as HTMLElement).closest('.group-menu')) return; // o menu tem as setas dele
+    moveFocusBetweenItems(ruleList, '.rule-row, .group-header .caret', e);
+  });
+  watchIconOnlyButtonLabels();
+}
+
 async function initPanel(): Promise<void> {
   void applySavedPaletteAndWatchChanges();
   try {
@@ -1334,6 +1392,7 @@ async function initPanel(): Promise<void> {
   document.querySelectorAll<HTMLButtonElement>('.view-tabs .btn').forEach((button) => {
     button.addEventListener('click', () => switchView(button.dataset.view as PanelView));
   });
+  initKeyboardNavigation();
   window.addEventListener('beforeunload', (e) => {
     if (isDraftDirty) e.preventDefault();
   });

@@ -83,9 +83,9 @@ export function mountSessionViewer(container: HTMLElement, data: SessionData, la
   const consoleOffsets = data.console.map((entry) => getSessionTimeOffset(entry.at, timelineStart));
 
   const playerHost = createNode('div', { class: 'session-player-host' });
-  const networkTab = createNode('button', { type: 'button', class: 'active', 'data-session-tab': 'network' },
+  const networkTab = createNode('button', { type: 'button', class: 'active', role: 'tab', 'aria-selected': 'true', 'data-session-tab': 'network' },
     `${labels.network} (${data.network.length})`);
-  const consoleTab = createNode('button', { type: 'button', 'data-session-tab': 'console' },
+  const consoleTab = createNode('button', { type: 'button', role: 'tab', 'aria-selected': 'false', 'data-session-tab': 'console' },
     `${labels.console} (${data.console.length})`);
   const networkList = createNode('div', { class: 'session-sync-list', 'data-session-list': 'network' });
   const consoleList = createNode('div', { class: 'session-sync-list hidden', 'data-session-list': 'console' });
@@ -93,7 +93,7 @@ export function mountSessionViewer(container: HTMLElement, data: SessionData, la
   const viewer = createNode('div', { class: 'session-viewer' },
     playerHost,
     createNode('div', { class: 'session-sync' },
-      createNode('div', { class: 'segmented session-sync-tabs' }, networkTab, consoleTab),
+      createNode('div', { class: 'segmented session-sync-tabs', role: 'tablist' }, networkTab, consoleTab),
       networkList,
       consoleList,
       detail,
@@ -218,6 +218,8 @@ export function mountSessionViewer(container: HTMLElement, data: SessionData, la
   function showSyncTab(tab: 'network' | 'console'): void {
     networkTab.classList.toggle('active', tab === 'network');
     consoleTab.classList.toggle('active', tab === 'console');
+    networkTab.setAttribute('aria-selected', String(tab === 'network'));
+    consoleTab.setAttribute('aria-selected', String(tab === 'console'));
     networkList.classList.toggle('hidden', tab !== 'network');
     consoleList.classList.toggle('hidden', tab !== 'console');
     detail.classList.add('hidden');

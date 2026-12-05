@@ -1,4 +1,4 @@
-import { createElement, getElementById, truncateText } from '../shared/dom';
+import { createElement, getElementById, truncateText, watchIconOnlyButtonLabels } from '../shared/dom';
 import { applySavedPaletteAndWatchChanges } from '../shared/appearance';
 import { createMadeByCredit, redrawMadeByCredit } from '../shared/brand';
 import { CAPTURE_CHANNEL_NAME, getCapturedExchanges, type CaptureChannelMessage } from '../shared/capture-db';
@@ -488,9 +488,11 @@ function createRuleItem(rule: Rule, isGroupDisabled: boolean): HTMLElement {
   return createElement('div', { class: `rule-item${isGroupDisabled ? ' is-group-disabled' : ''}${rule.enabled ? '' : ' is-off'}` },
     createElement('input', {
       type: 'checkbox', class: 'rule-check', checked: rule.enabled, title: t('popup.ruleToggleTitle'),
+      'aria-label': t('panel.ruleToggleAria', { name: rule.name || rule.match.url }),
       onchange: (e: Event) => void saveRuleEnabled(rule.id, (e.target as HTMLInputElement).checked),
     }),
-    createElement('div', { class: 'grow rule-item-body', title: `${rule.name}\n${rule.match.url}`, onclick: () => void openPanel({ rule: rule.id }) },
+    // <button> (Tab + Enter abrem a regra no painel); o CSS tira a aparência de botão.
+    createElement('button', { type: 'button', class: 'grow rule-item-body', title: `${rule.name}\n${rule.match.url}`, onclick: () => void openPanel({ rule: rule.id }) },
       createElement('span', { class: `rule-method mono ${methodClass}` }, methodLabel),
       createElement('span', { class: 'rule-name mono' }, getRuleLineLabel(rule, methodLabel)),
       isGroupDisabled ? createElement('span', { class: 'rule-group-off' }, t('popup.groupDisabled')) : null,
@@ -706,6 +708,7 @@ async function initPopup(): Promise<void> {
     translateStaticElements(); // também revela a página (sem ela, ficaria escondida)
   }
   insertIconsFromDataAttributes();
+  watchIconOnlyButtonLabels();
   getElementById('made-by').replaceWith(createMadeByCredit());
   [currentTab] = await chrome.tabs.query({ active: true, currentWindow: true });
   await renderPrivacyToggle();

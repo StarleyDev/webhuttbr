@@ -1669,3 +1669,107 @@ details.script-help[open] > summary::before { transform: rotate(90deg); }
 .injection-blocked p { margin: 0; line-height: 1.5; }
 .injection-blocked-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; line-height: 1.5; }
 .popup-injections-count { margin-left: 6px; color: var(--tone-incoming); }
+
+/* ───── Acessibilidade: contraste AA das paletas ───── */
+/*
+ * Ajustes medidos por scripts/contrast-check.mjs (texto normal ≥ 4.5:1 sobre todas as superfícies,
+ * inclusive os 11 px em tons apagados, os selos e os placeholders). A identidade fica: mesma cor de
+ * cada paleta, só um tom mais claro (texto apagado) ou mais escuro (preenchimento com texto branco).
+ */
+/* Capivara: o laranja da marca fica; o texto sobre ele (botão primário, segmentado ativo) vira escuro. */
+:root:not([data-palette]) {
+  --accent-contrast: #1c0d02;
+  --text-faint: #9a948f; --editor-text-subtle: #9a948f; --pp-text-faint: #9a948f; --design-text-faint: #9a948f;
+}
+:root[data-palette='purple'] {
+  --text-muted: #969bae;
+  --text-faint: #979ba7; --editor-text-subtle: #979ba7; --pp-text-faint: #979ba7; --design-text-faint: #979ba7;
+}
+:root[data-palette='ocean'] {
+  --accent: #0278b8;
+  --text-faint: #919ba9; --editor-text-subtle: #919ba9; --pp-text-faint: #919ba9; --design-text-faint: #919ba9;
+}
+:root[data-palette='forest'] {
+  --accent: #04845d; --accent-hover: #036c4d;
+  --text-faint: #8d9d96; --editor-text-subtle: #8d9d96; --pp-text-faint: #8d9d96; --design-text-faint: #8d9d96;
+}
+:root[data-palette='ruby'] {
+  --text-faint: #9e9197; --editor-text-subtle: #9e9197; --pp-text-faint: #9e9197; --design-text-faint: #9e9197;
+}
+:root[data-palette='indigo'] {
+  --accent: #5f62ee;
+  --text-muted: #9297ab;
+  --text-faint: #979ba6; --editor-text-subtle: #979ba6; --pp-text-faint: #979ba6; --design-text-faint: #979ba6;
+}
+/* Claro: os tons de status e métodos (verde, âmbar, vermelho…) descem para o 800 do Tailwind. */
+:root[data-palette='light'] {
+  --text-muted: #4f5566;
+  --text-faint: #545866; --editor-text-subtle: #545866; --pp-text-faint: #545866; --design-text-faint: #545866;
+  --link: #5b21b6; --accent-text: #5b21b6; --selection-text: #3b0764;
+  --ok: #166534; --ok-text: #166534; --warn: #92400e; --danger: #991b1b;
+  --tone-incoming: #6d28d9; --tone-ref: #1e40af;
+  --editor-segment-bg: #e2e5ec;
+  --method-get: #166534; --method-post: #92400e; --method-put: #1e40af; --method-patch: #6b21a8; --method-delete: #991b1b;
+  --design-graphql-text: #6b21a8; --design-title: #3f4350;
+}
+/* Claro: textos com cor fixa pastel (feitos para fundo escuro) passam a usar os tons da paleta. */
+:root[data-palette='light'] .btn-danger, :root[data-palette='light'] .btn-icon.btn-danger:hover,
+:root[data-palette='light'] .group-menu button.is-danger { color: var(--danger); }
+:root[data-palette='light'] .topbar-actions .privacy-toggle.is-on, :root[data-palette='light'] .privacy-toggle.is-on,
+:root[data-palette='light'] .group-add:hover, :root[data-palette='light'] .breakpoint-stage-response { color: var(--ok); }
+:root[data-palette='light'] .badge.badge-delay-ms, :root[data-palette='light'] .popup-hazard-banner,
+:root[data-palette='light'] .popup-page .hazard-action, :root[data-palette='light'] .popup-page .hazard-link,
+:root[data-palette='light'] .hazard-banner > svg.icon, :root[data-palette='light'] .hazard-banner .hazard-rule:hover { color: var(--warn); }
+:root[data-palette='light'] .breakpoint-stage-request { color: var(--tone-ref); }
+:root[data-palette='light'] #listen-view .listen-action-button:hover, :root[data-palette='light'] #listen-view .listen-chip:hover,
+:root[data-palette='light'] #settings-view .settings-button:hover { color: var(--text); }
+
+/* ───── Acessibilidade: foco visível pelo teclado ───── */
+/* Anel na cor de destaque (laranja na Capivara) só no foco por teclado (:focus-visible). */
+button:focus-visible, a:focus-visible, summary:focus-visible, [tabindex]:focus-visible,
+input[type='checkbox']:focus-visible, input[type='radio']:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+.btn:focus-visible, .popup-page .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Linhas e itens de lista: anel por dentro (a lista rola e cortaria o de fora). */
+.rule-row:focus-visible, .listen-item:focus-visible, .session-item:focus-visible, .group-menu button:focus-visible,
+.segmented button:focus-visible, .group-header .caret:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: -2px;
+}
+/* Campo focado pelo Tab não fica escondido sob a barra fixa de Salvar (WCAG 2.4.11). */
+#editor-container, #collection-editor { scroll-padding-bottom: 72px; }
+/* Setas de prioridade aparecem com o foco na linha, não só no hover. */
+.rule-row:focus-visible .order-buttons { opacity: 1; }
+/* Popup: a linha da regra virou <button> (Tab + Enter abrem no painel) sem mudar o visual. */
+.popup-page button.rule-item-body {
+  background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; text-align: left; border-radius: 4px;
+}
+
+/* ───── Acessibilidade: Modo (cartões 2×2) e Body (chips) no editor ───── */
+/* Modo: 4 cartões compactos, título + 1 linha de descrição (data-description); 4 lado a lado se couber. */
+.editor .segmented.mode-cards {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 4px;
+}
+@container editor-column (min-width: 760px) {
+  .editor .segmented.mode-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+.editor .segmented.mode-cards button.mode-card {
+  display: block; min-width: 0; padding: 6px 10px; text-align: left; white-space: normal;
+  color: var(--text); font-weight: 600;
+}
+.editor .segmented.mode-cards button.mode-card::after {
+  content: attr(data-description); display: block; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: 11px; font-weight: 400; color: var(--text-muted);
+}
+.editor .segmented.mode-cards button.mode-card:hover { background: var(--control-hover); }
+.editor .segmented.mode-cards button.mode-card.active { background: var(--accent); color: var(--accent-contrast); }
+.editor .segmented.mode-cards button.mode-card.active::after { color: var(--accent-contrast); }
+/* Body: chips que quebram linha com folga, no lugar do trilho que quebrava no meio. */
+.editor .segmented.body-type-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; background: none; border: 0; }
+.editor .segmented.body-type-chips button {
+  padding: 4px 12px; border: 1px solid var(--control-border); border-radius: 9999px; background: var(--chip-bg);
+  color: var(--text-muted); white-space: nowrap;
+}
+.editor .segmented.body-type-chips button:hover { color: var(--text); border-color: color-mix(in srgb, var(--accent) 50%, var(--control-border)); }
+.editor .segmented.body-type-chips button.active { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }

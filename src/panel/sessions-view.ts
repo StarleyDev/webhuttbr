@@ -131,7 +131,8 @@ function createSessionItem(meta: SessionMeta): HTMLElement {
   const select = () => selectSession(meta.id);
   item.addEventListener('click', select);
   item.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' || event.key === ' ') {
+    // Só no próprio item: Enter no botão de remover (filho) segue com o botão.
+    if (event.target === item && (event.key === 'Enter' || event.key === ' ')) {
       event.preventDefault();
       select();
     }

@@ -140,6 +140,10 @@ lugar certo — o painel que já estiver aberto é reaproveitado, não duplicado
 painel e no popup · **sete paletas de cores**, com a *Capivara*, o laranja do mascote, como
 padrão · uma aba **Ajuda** que explica cada parte e seus limites, a um clique do **?** do popup.
 
+**Teclado e contraste:** toda ação é alcançável pelo Tab com anel de foco visível, ↑/↓ andam pela
+lista de regras, Enter abre a regra, Esc fecha os menus, e as sete paletas passam no contraste
+WCAG AA (conferido por `scripts/contrast-check.mjs` a cada `npm run check`).
+
 ## Seus dados ficam com você
 
 O WebHuttBr não tem backend. Regras, gravações e o log ficam no armazenamento da extensão neste
