@@ -6,6 +6,7 @@ import { encodeBytesToBase64 } from '../shared/base64';
 import { switchBodyActionType } from '../shared/body-action-switch';
 import { createElement } from '../shared/dom';
 import { FILE_BODY_MAX_BYTES, type FileBodyAction, formatByteSize, getBase64ByteLength, getFileBodyContentType } from '../shared/file-body';
+import { showConfirmDialog } from '../shared/app-dialog';
 import { getCurrentLanguage, t } from '../shared/i18n';
 import { createIcon } from '../shared/icons';
 import { type ScriptArgumentsInput, SCRIPT_EXAMPLE, SCRIPT_TIMEOUT_MS } from '../shared/script-action';
@@ -363,8 +364,10 @@ function renderScriptEditor(action: Extract<BodyAction, { type: 'script' }>, opt
   }, createIcon('send'), ` ${t('editor.scriptTest')}`);
   const exampleButton = createElement('button', {
     type: 'button', class: 'btn',
-    onclick: () => {
-      if (action.code.trim() && !confirm(t('editor.scriptExampleConfirm'))) return;
+    onclick: async () => {
+      if (action.code.trim() && !await showConfirmDialog({
+        title: t('dialog.scriptExampleTitle'), message: t('editor.scriptExampleConfirm'), confirmLabel: t('dialog.replaceCode'), tone: 'danger',
+      })) return;
       action.code = SCRIPT_EXAMPLE;
       textarea.value = action.code;
       onValueChanged();

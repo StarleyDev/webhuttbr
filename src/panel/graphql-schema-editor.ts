@@ -4,6 +4,7 @@
  * Os schemas ficam em `STORAGE_KEYS.graphqlSchemas`; este módulo guarda uma cópia em memória para o
  * editor desenhar sem esperar o storage.
  */
+import { showConfirmDialog } from '../shared/app-dialog';
 import { createElement } from '../shared/dom';
 import { GRAPHQL_SCHEMA_MAX_CHARS, type GraphqlSchemaBodyAction, buildGraphqlSchemaMockBody } from '../shared/graphql-mock';
 import { type ParsedGraphqlSchema, convertTextToGraphqlSdl, parseGraphqlSdl } from '../shared/graphql-schema';
@@ -178,7 +179,11 @@ function renderSchemaPicker(key: string, action: GraphqlSchemaBodyAction, callba
       ? createElement('button', {
           type: 'button', class: 'btn btn-icon btn-danger', title: t('graphql.schemaDelete'),
           onclick: async () => {
-            if (!confirm(t('graphql.schemaDeleteConfirm', { name: selected.name }))) return;
+            const isConfirmed = await showConfirmDialog({
+              title: t('graphql.schemaDelete'), message: t('graphql.schemaDeleteConfirm', { name: selected.name }),
+              confirmLabel: t('dialog.delete'), tone: 'danger',
+            });
+            if (!isConfirmed) return;
             await removeGraphqlSchema(selected.id);
             cachedGraphqlSchemas = cachedGraphqlSchemas.filter((s) => s.id !== selected.id);
             action.schemaId = '';
