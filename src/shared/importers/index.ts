@@ -10,6 +10,11 @@ import { convertRequestlyExport, isRequestlyExport } from './requestly';
 
 export type { ExternalImportFormat, ExternalImportResult, ImportSkipReason, ImportSkippedItem } from './import-result';
 export { convertPostmanCollection, isPostmanCollection } from './postman';
+export {
+  convertOpenApiOperations, getOpenApiDocumentInfo, getOpenApiGroupName, isOpenApiDocument,
+  type OpenApiDocumentInfo, type OpenApiHostMode, type OpenApiOperation,
+} from './openapi';
+export { parseYaml, YamlParseError } from './yaml';
 
 export interface ExternalImportOptions {
   /** Nome do arquivo, para os grupos novos (ex.: "Requestly — regras.json"). */

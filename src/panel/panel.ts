@@ -60,6 +60,8 @@ import { initBreakpointView, redrawBreakpointView, setBreakpointViewVisible } fr
 import { flushCollectionsAutoSave, initCollectionsView, redrawCollectionsView } from './collections-view';
 import { openImportReportDialog } from './import-report-dialog';
 import { convertExternalImport, isXmlImportText, type ExternalImportFormat, type ExternalImportResult } from '../shared/importers';
+import { convertOpenApiOperations, getOpenApiDocumentInfo, getOpenApiGroupName, isOpenApiDocument, parseYaml } from '../shared/importers';
+import { openOpenApiImportDialog } from './openapi-import-dialog';
 import { convertImportedDataToApiCollections, isApiCollectionsExport } from '../shared/api-collections';
 import {
   closeInjectionEditor, initInjectionsView, isInjectionEditorOpen, redrawInjectionEditor, renderInjectionSection, saveInjectionDraftNow,
@@ -1056,13 +1058,17 @@ async function importRulesFromFile(file: File): Promise<void> {
       await importExternalResult(result);
       return;
     }
-    const data = JSON.parse(text) as { format?: string; rules?: unknown; groups?: RuleGroup[]; environments?: unknown; injections?: unknown };
+    const data = parseJsonOrYamlText(text, file.name) as { format?: string; rules?: unknown; groups?: RuleGroup[]; environments?: unknown; injections?: unknown };
     if (isHarFile(data)) {
       await importHarFile(data, file.name);
       return;
     }
     if (isApiCollectionsExport(data)) {
       await importApiCollectionsExport(data);
+      return;
+    }
+    if (isOpenApiDocument(data)) {
+      await importOpenApiDocument(data);
       return;
     }
     if (data.format !== EXPORT_FORMAT) {
@@ -1126,6 +1132,42 @@ async function importRulesFromFile(file: File): Promise<void> {
 }
 
 /**
+ * JSON; se não for, YAML (contrato OpenAPI/Swagger em .yaml/.yml). O erro mostrado é o do YAML
+ * só quando o arquivo é .yaml/.yml; nos outros, o do JSON (como antes).
+ */
+function parseJsonOrYamlText(text: string, fileName: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch (jsonError) {
+    const isYamlFile = /\.ya?ml$/i.test(fileName);
+    let data: unknown;
+    try {
+      data = parseYaml(text);
+    } catch (yamlError) {
+      throw isYamlFile ? yamlError : jsonError;
+    }
+    // Texto solto também é YAML válido (um texto); só serve se virou objeto.
+    if (typeof data !== 'object' || data === null) throw isYamlFile ? new Error(t('panel.importNotExport')) : jsonError;
+    return data;
+  }
+}
+
+/**
+ * Contrato OpenAPI/Swagger: o usuário escolhe as operações e o host numa janela; cada operação
+ * escolhida vira um mock num grupo novo DESLIGADO, como o HAR.
+ */
+async function importOpenApiDocument(data: unknown): Promise<void> {
+  const info = getOpenApiDocumentInfo(data);
+  if (info.operations.length === 0) {
+    showToast(t('openapi.noOperations'), 'error');
+    return;
+  }
+  const choice = await openOpenApiImportDialog(info);
+  if (!choice || choice.operationKeys.length === 0) return;
+  await importExternalResult(convertOpenApiOperations(data, { ...choice, groupName: getOpenApiGroupName(info) }));
+}
+
+/**
  * HAR do DevTools: cada chamada fetch/XHR vira um mock, num grupo novo e DESLIGADO. Um HAR
  * costuma ter dezenas de chamadas de vários domínios; ligar o grupo é uma decisão do usuário.
  */
@@ -1143,7 +1185,7 @@ async function importHarFile(data: unknown, fileName: string): Promise<void> {
 
 /** Nome do app de origem no toast e no relatório (nome próprio: não traduz). */
 const EXTERNAL_APP_NAMES: Record<ExternalImportFormat, string> = {
-  requestly: 'Requestly', modheader: 'ModHeader', charles: 'Charles', postman: 'Postman',
+  requestly: 'Requestly', modheader: 'ModHeader', charles: 'Charles', postman: 'Postman', openapi: 'OpenAPI',
 };
 
 /**

@@ -1669,3 +1669,34 @@ details.script-help[open] > summary::before { transform: rotate(90deg); }
 .injection-blocked p { margin: 0; line-height: 1.5; }
 .injection-blocked-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; line-height: 1.5; }
 .popup-injections-count { margin-left: 6px; color: var(--tone-incoming); }
+
+/* ───── Importar OpenAPI / Swagger ───── */
+dialog.openapi-import-dialog {
+  width: min(720px, calc(100vw - 32px)); border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--bg-elevated); color: var(--text); padding: 16px;
+}
+dialog.openapi-import-dialog::backdrop { background: rgb(0 0 0 / 50%); }
+.openapi-import-api { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; }
+.openapi-import-api .badge { text-transform: none; }
+.openapi-import-host { display: flex; flex-direction: column; gap: 6px; margin: 0; }
+.openapi-import-host .segmented { align-self: flex-start; }
+.openapi-import-host .segmented button:disabled { opacity: .45; cursor: not-allowed; }
+.openapi-import-server { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.openapi-import-toolbar { align-items: center; gap: 12px; }
+.openapi-select-all { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.openapi-import-filter { flex: 1; min-width: 0; }
+.openapi-operation-list {
+  display: flex; flex-direction: column; max-height: 340px; overflow: auto;
+  background: var(--bg-input); border: 1px solid var(--border); border-radius: 8px;
+}
+.openapi-operation-row {
+  display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: 12px; cursor: pointer;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+.openapi-operation-row:last-child { border-bottom: 0; }
+.openapi-operation-row:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.openapi-operation-row[hidden] { display: none; }
+.openapi-operation-row .rule-method { width: 52px; flex-shrink: 0; font-size: 11px; }
+.openapi-operation-path { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.openapi-operation-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.openapi-operation-tag { text-transform: none; letter-spacing: 0; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
