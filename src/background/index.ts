@@ -5,9 +5,11 @@ import { getCachedListenState, savePageCapture, setCachedListenState } from './c
 import { getBreakpointPauses } from './breakpoint-pauses';
 import { getCurrentCdpStatus, reconcileCdpAttachments, resolveBreakpointPause, resumeCdpEngine } from './cdp-engine';
 import { executeCurlRequest } from './curl-executor';
+import { runRuleScriptForTab } from './script-runner';
 import { openPanelWithTarget } from './panel-opener';
 import { resetHitCountForTab, saveRuleHit, setGlobalBadgeForSettings } from './hit-log';
 import { addRulesChangeListener, getCachedRules, getCachedSettings } from './rules-cache';
+import './page-injections';
 
 // storage.session (log com URLs de todas as abas, estado do debugger) fica só para as páginas da
 // extensão. Os content scripts recebem o estado da escuta por mensagem (listenStateChanged).
@@ -22,13 +24,15 @@ async function sendListenStateToTabs(state: ListenState): Promise<void> {
     : chrome.tabs.sendMessage(tab.id, message).catch(() => undefined)));
 }
 
-async function getPageRulesForTab(tabId: number): Promise<PageRulesPayload> {
+/** `pageUrl`: URL da página de topo (enviada pelo content script; senão, a da aba). */
+async function getPageRulesForTab(tabId: number, pageUrl: string | undefined): Promise<PageRulesPayload> {
   const [rules, settings, listenState] = await Promise.all([getCachedRules(), getCachedSettings(), getCachedListenState()]);
-  return buildPageRulesPayload(tabId, rules, settings, listenState);
+  return buildPageRulesPayload(tabId, rules, settings, listenState, pageUrl);
 }
 
 /**
- * Regras de aba cuja aba não existe mais: desativa e solta o vínculo (tabId = -1).
+ * Regras de aba cuja aba não existe mais: desativa e solta o vínculo (tabId = -1). Regras de
+ * domínio (e globais) não dependem de uma aba e ficam como estão.
  * Ids de aba recomeçam do zero ao reabrir o navegador; sem isso, a regra passaria a
  * valer para uma aba nova qualquer que recebesse o mesmo id.
  */
@@ -57,7 +61,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
     case 'getPageRulesForSender': {
       const tabId = sender.tab?.id;
       if (tabId === undefined) return false;
-      return respondWith(getPageRulesForTab(tabId));
+      return respondWith(getPageRulesForTab(tabId, message.pageUrl ?? sender.tab?.url));
     }
     case 'reportRuleHit': {
       const tabId = sender.tab?.id;
@@ -72,6 +76,11 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       return respondWith(resumeCdpEngine().then(getCurrentCdpStatus));
     case 'openPanelWithTarget':
       return respondWith(openPanelWithTarget(message.query));
+    case 'runRuleScript': {
+      const tabId = sender.tab?.id;
+      if (tabId === undefined) return false;
+      return respondWith(runRuleScriptForTab(tabId, message.run));
+    }
     case 'saveCapturedExchange': {
       const tabId = sender.tab?.id;
       if (tabId !== undefined) void savePageCapture(tabId, message.capture);

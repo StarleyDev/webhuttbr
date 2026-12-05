@@ -37,7 +37,7 @@ export function getRuleHazards(rules: Rule[], tabId?: number): RuleHazard[] {
       hazards.push({ ruleId: rule.id, ruleName: rule.name, kind: 'networkFailure' });
     }
     const throttleKbps = rule.response.throttleKbps;
-    if (rule.mode !== 'fail' && isThrottleActive(throttleKbps) && throttleKbps < LOW_BANDWIDTH_KBPS) {
+    if ((rule.mode === 'modify' || rule.mode === 'mock') && isThrottleActive(throttleKbps) && throttleKbps < LOW_BANDWIDTH_KBPS) {
       hazards.push({ ruleId: rule.id, ruleName: rule.name, kind: 'lowBandwidth', throttleKbps });
     }
   }

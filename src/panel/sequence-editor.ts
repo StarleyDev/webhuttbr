@@ -7,9 +7,11 @@ import { t, type TranslationKey } from '../shared/i18n';
 import { createIcon } from '../shared/icons';
 import { NETWORK_FAILURE_REASONS, SEQUENCE_STEPS_MAX } from '../shared/rule-validation';
 import type { NetworkFailureReason, ResponseSequenceStep, Rule, RuleMode } from '../shared/types';
+import type { ScriptArgumentsInput } from '../shared/script-action';
 import { renderBodyActionEditor } from './body-action-editor';
 
-const MODE_LABEL_KEYS: Record<RuleMode, TranslationKey> = {
+/** Modos de um passo (WebSocket/SSE não tem sequência). */
+const MODE_LABEL_KEYS: Record<Exclude<RuleMode, 'stream'>, TranslationKey> = {
   modify: 'sequence.modeModify',
   mock: 'sequence.modeMock',
   fail: 'sequence.modeFail',
@@ -32,6 +34,8 @@ export interface SequenceEditorCallbacks {
   onValueChanged: () => void;
   getSampleText: () => string | undefined;
   sampleLabel: string;
+  /** Dados do "Testar" do código JS para a chamada N (o passo i é a chamada i + 2). */
+  getScriptTestInput?: (hitCount: number) => ScriptArgumentsInput | undefined;
 }
 
 function createStep(draft: Rule): ResponseSequenceStep {
@@ -57,7 +61,7 @@ function renderStep(draft: Rule, step: ResponseSequenceStep, index: number, call
       else delete step.failureReason;
       commitDraftChange();
     },
-  }, ...(Object.keys(MODE_LABEL_KEYS) as RuleMode[]).map((mode) =>
+  }, ...(Object.keys(MODE_LABEL_KEYS) as Array<keyof typeof MODE_LABEL_KEYS>).map((mode) =>
     createElement('option', { value: mode, selected: mode === step.mode }, t(MODE_LABEL_KEYS[mode]))));
 
   const delayInput = createElement('input', {
@@ -117,6 +121,8 @@ function renderStep(draft: Rule, step: ResponseSequenceStep, index: number, call
           getSampleText: callbacks.getSampleText,
           sampleLabel: callbacks.sampleLabel,
           areTemplatesEnabled: !!draft.templatesEnabled,
+          isScriptAllowed: true,
+          getScriptTestInput: () => callbacks.getScriptTestInput?.(index + 2),
         })
       : null,
   );

@@ -1,4 +1,4 @@
-import type { Appearance, CdpStatus, EditorDraft, Environment, PrivacySettings, Language, PanelLayout, HitLogEntry, ListenState, Rule, RuleGroup, Settings } from './types';
+import type { Appearance, CdpStatus, EditorDraft, Environment, PrivacySettings, Language, PanelLayout, HitLogEntry, ListenState, PageInjection, Rule, RuleGroup, Settings } from './types';
 
 /**
  * Chaves de storage — cada uma guarda um único tipo de dado.
@@ -18,6 +18,7 @@ export const STORAGE_KEYS = {
   environments: 'webhutt.environments', // local — Environment[] (ambientes cadastrados, na ordem da lista)
   activeEnvironmentId: 'webhutt.activeEnvironmentId', // local — string (id do ambiente ativo; ausente = nenhum)
   privacy: 'webhutt.privacy', // local — PrivacySettings (máscara LGPD)
+  injections: 'webhutt.injections', // local — PageInjection[] (JS/CSS injetados nas páginas, na ordem da lista)
 } as const;
 
 export const DEFAULT_LISTEN_STATE: ListenState = { active: false, scope: { type: 'global' }, engine: 'page' };
@@ -89,11 +90,14 @@ export function createGroup(name: string): RuleGroup {
   return { id: crypto.randomUUID(), name, enabled: true, collapsed: false, createdAt: Date.now() };
 }
 
-/** Exclui o grupo; as regras dele ficam sem grupo (não são apagadas). */
+/** Exclui o grupo; as regras e injeções dele ficam sem grupo (não são apagadas). */
 export async function removeGroup(groupId: string): Promise<void> {
   await runWithRulesLock(async () => {
     const [groups, rules] = await Promise.all([getGroups(), getRules()]);
     await writeRules(rules.map((r) => (r.groupId === groupId ? { ...r, groupId: undefined } : r)));
+    await updateInjections((injections) => (injections.some((i) => i.groupId === groupId)
+      ? injections.map((i) => (i.groupId === groupId ? { ...i, groupId: undefined } : i))
+      : injections));
     await writeGroups(groups.filter((g) => g.id !== groupId));
   });
 }
@@ -264,6 +268,57 @@ export function createEmptyRule(partial: Partial<Rule> = {}): Rule {
     mode: 'modify',
     response: { headers: [], body: { type: 'none' } },
     delayMs: 0,
+    createdAt: now,
+    updatedAt: now,
+    ...partial,
+  };
+}
+
+// ───────────────────────────── injeções de JS/CSS ─────────────────────────────
+
+export async function getInjections(): Promise<PageInjection[]> {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.injections);
+  return (data[STORAGE_KEYS.injections] as PageInjection[] | undefined) ?? [];
+}
+
+/** Trava das injeções: painel e popup podem gravar a lista ao mesmo tempo. */
+const INJECTIONS_LOCK = 'webhutt.injections';
+
+/** Lê as injeções atuais, aplica a alteração e grava, sob a trava. Devolve a lista gravada. */
+export async function updateInjections(changeInjections: (injections: PageInjection[]) => PageInjection[]): Promise<PageInjection[]> {
+  let next: PageInjection[] = [];
+  await navigator.locks.request(INJECTIONS_LOCK, async () => {
+    const current = await getInjections();
+    next = changeInjections(current);
+    if (next !== current) await chrome.storage.local.set({ [STORAGE_KEYS.injections]: next });
+  });
+  return next;
+}
+
+/** Insere ou atualiza uma injeção pelo id, mantendo a posição. */
+export async function saveInjection(injection: PageInjection): Promise<void> {
+  const updated = { ...injection, updatedAt: Date.now() };
+  await updateInjections((injections) => {
+    const index = injections.findIndex((i) => i.id === injection.id);
+    return index >= 0 ? injections.map((i, position) => (position === index ? updated : i)) : [...injections, updated];
+  });
+}
+
+export async function removeInjection(injectionId: string): Promise<void> {
+  await updateInjections((injections) => injections.filter((i) => i.id !== injectionId));
+}
+
+export function createEmptyInjection(partial: Partial<PageInjection> = {}): PageInjection {
+  const now = Date.now();
+  return {
+    id: crypto.randomUUID(),
+    name: '',
+    enabled: true,
+    match: { url: '', matchType: 'contains' },
+    kind: 'css',
+    code: '',
+    // CSS no início do carregamento evita o pisca do estilo original.
+    runAt: 'document_start',
     createdAt: now,
     updatedAt: now,
     ...partial,

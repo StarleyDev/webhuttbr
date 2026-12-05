@@ -14,6 +14,9 @@ const entryPoints = {
   'content-main': 'src/content/main.ts',
   popup: 'src/popup/popup.ts',
   panel: 'src/panel/panel.ts',
+  // Código JS das regras: documento offscreen (embute a sandbox) e a página sandbox.
+  offscreen: 'src/offscreen/offscreen.ts',
+  sandbox: 'src/sandbox/sandbox.ts',
 };
 
 /** @type {esbuild.BuildOptions} */

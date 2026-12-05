@@ -1,7 +1,14 @@
-/** Onde a regra vale: em todas as abas ou só numa aba específica. */
+/**
+ * Onde a regra vale: em todas as abas, só numa aba específica ou nas abas cuja página (documento de
+ * topo) é de um host que casa com `pattern` (`*.meusite.com`, `localhost:3000`; ver domain-scope.ts).
+ */
 export type RuleScope =
   | { type: 'global' }
-  | { type: 'tab'; tabId: number; tabTitle?: string; tabUrl?: string };
+  | { type: 'tab'; tabId: number; tabTitle?: string; tabUrl?: string }
+  | { type: 'domain'; pattern: string };
+
+/** Escopo da escuta: todas as abas ou uma aba (domínio não se aplica à escuta). */
+export type ListenScope = Exclude<RuleScope, { type: 'domain' }>;
 
 /**
  * Motor de interceptação:
@@ -17,8 +24,9 @@ export type UrlMatchType = 'contains' | 'startsWith' | 'equals' | 'wildcard' | '
  * - `modify`: a requisição vai ao servidor e a resposta real é alterada.
  * - `mock`: a requisição não sai; a resposta é montada só com a regra.
  * - `fail`: a requisição falha como numa queda de rede (a página recebe erro, não resposta).
+ * - `stream`: WebSocket ou Server-Sent Events (só motor página): mensagens simuladas ou alteradas (ver `StreamMock`).
  */
-export type RuleMode = 'modify' | 'mock' | 'fail';
+export type RuleMode = 'modify' | 'mock' | 'fail' | 'stream';
 
 /**
  * Como a requisição falha no modo `fail`. No motor CDP vira o `errorReason` do Fetch.failRequest;
@@ -44,7 +52,19 @@ export type BodyAction =
   | { type: 'none' }
   | { type: 'replace'; content: string }
   | { type: 'jsonPatch'; operations: JsonPatchOperation[] }
-  | { type: 'regex'; pattern: string; flags: string; replacement: string };
+  | { type: 'regex'; pattern: string; flags: string; replacement: string }
+  /**
+   * Corpo de uma função `async (request, response, context) => …` que devolve o novo body (ou
+   * `{ status, headers, body }`). Roda na sandbox da extensão (sem rede, DOM do site ou chrome.*).
+   * Só no body da resposta (e nos passos da sequência), não no body da requisição.
+   */
+  | { type: 'script'; code: string }
+  /**
+   * Arquivo do disco servido como body (troca o .js/.json de produção por um local). Guardado em
+   * base64 na regra; o Content-Type da resposta vira `mimeType` (a menos que a regra defina outro).
+   * Só no body da resposta (e nos passos da sequência), não no da requisição.
+   */
+  | { type: 'file'; name: string; mimeType: string; dataBase64: string };
 
 /** Operação sobre uma lista nome/valor (headers ou query da requisição). */
 export interface NameValueOperation {
@@ -64,6 +84,26 @@ export interface RequestChanges {
   headers: NameValueOperation[];
   queryParams: NameValueOperation[];
   body: BodyAction;
+  /**
+   * Cookies enviados (set/remove no header Cookie). No CDP muda o header; no motor página o
+   * navegador proíbe o header, então grava/apaga com `document.cookie` (só do mesmo host, sem HttpOnly).
+   */
+  cookies?: NameValueOperation[];
+  /** Troca o User-Agent (vazio/ausente = o do navegador). Só no motor CDP. */
+  userAgent?: string;
+}
+
+export type CookieSameSite = 'Strict' | 'Lax' | 'None';
+
+/** Cookie gravado pela resposta (header Set-Cookie no CDP; `document.cookie` no motor página). */
+export interface ResponseCookie {
+  name: string;
+  value: string;
+  /** Ausente = `/`. */
+  path?: string;
+  /** Segundos de vida (0 apaga). Ausente = cookie de sessão. */
+  maxAge?: number;
+  sameSite?: CookieSameSite;
 }
 
 /** Requisição importada de um comando cURL (guardada na regra para reexecutar). */
@@ -116,6 +156,32 @@ export interface ResponseSequence {
   steps: ResponseSequenceStep[];
   /** Depois do último passo: true = recomeça da 1ª resposta; false = repete o último. */
   loop: boolean;
+}
+
+/** Mensagem do mock de WebSocket/SSE. */
+export interface StreamMessage {
+  /** Espera antes desta mensagem, contada a partir da anterior (a 1ª conta a partir da conexão). */
+  delayMs: number;
+  data: string;
+  /** Só SSE: nome do evento (`addEventListener(nome)`); vazio/ausente = `message`. */
+  event?: string;
+}
+
+/**
+ * Regra de WebSocket/SSE (modo `stream`, só motor página).
+ * - `mock`: não conecta ao servidor; emite `messages` na ordem, com os atrasos.
+ * - `modify`: conecta de verdade e aplica `incoming` em cada mensagem de texto recebida.
+ */
+export interface StreamMock {
+  protocol: 'websocket' | 'sse';
+  behavior: 'mock' | 'modify';
+  messages: StreamMessage[];
+  /** Mock: depois da última mensagem, recomeça da primeira. */
+  loop: boolean;
+  /** Mock sem loop: fecha a conexão depois da última mensagem. */
+  closeAfter?: boolean;
+  /** Modify: ação sobre o texto de cada mensagem recebida. Ausente = não mexe. */
+  incoming?: BodyAction;
 }
 
 export interface Rule {
@@ -175,10 +241,14 @@ export interface Rule {
      * resposta pelo tempo que ela levaria (o Fetch.fulfillRequest entrega tudo de uma vez).
      */
     throttleKbps?: number;
+    /** Cookies gravados pela resposta. Ausente = nenhum. */
+    setCookies?: ResponseCookie[];
   };
   delayMs: number;
   /** Respostas diferentes a cada chamada (2ª, 3ª…). Ausente = sempre a mesma. */
   sequence?: ResponseSequence;
+  /** Só no modo `stream`: o que fazer com o WebSocket/EventSource. */
+  stream?: StreamMock;
   /**
    * Variáveis do grupo da regra, anexadas pelos motores na hora de aplicar (applyGroupStateToRules).
    * Nunca gravado no storage nem exportado.
@@ -275,6 +345,8 @@ export interface HitChange {
   finalBody?: string;
   /** Algum dos bodies passou do limite e foi cortado. */
   isTruncated?: boolean;
+  /** Erro ou tempo esgotado do código JS da regra (a resposta seguiu como estava). */
+  scriptError?: string;
 }
 
 export interface CurlExecutionResult {
@@ -296,7 +368,8 @@ export interface CurlExecutionResult {
 
 /** Mensagens trocadas entre popup/painel/content scripts e o service worker. */
 export type RuntimeMessage =
-  | { type: 'getPageRulesForSender' }
+  /** `pageUrl`: URL da página de topo vista pelo content script (escopo por domínio). */
+  | { type: 'getPageRulesForSender'; pageUrl?: string }
   | { type: 'reportRuleHit'; hit: Omit<HitLogEntry, 'tabId' | 'at'> }
   | { type: 'executeCurlRequest'; request: CurlRequest }
   | { type: 'getCdpStatus' }
@@ -314,7 +387,59 @@ export type RuntimeMessage =
   /** Painel → service worker: decisão sobre uma pausa (continuar, editar, abortar). */
   | { type: 'resolveBreakpointPause'; pauseId: string; decision: BreakpointDecision }
   /** Service worker → painel/popup: a lista de pausas mudou. */
-  | { type: 'breakpointPausesChanged'; pauses: BreakpointPause[] };
+  | { type: 'breakpointPausesChanged'; pauses: BreakpointPause[] }
+  /** Content script → service worker: rodar o código JS da regra do motor página (o código não passa pela página). */
+  | { type: 'runRuleScript'; run: RuleScriptRunRequest }
+  /** Service worker → documento offscreen: rodar o código na sandbox. */
+  | { type: 'runScriptInOffscreen'; code: string; args: ScriptArguments; timeoutMs: number }
+  /**
+   * Content script (frame principal) → service worker: aplica o CSS das injeções que valem para a
+   * página até o momento `stage`. `insertedStyles` é o que já foi inserido neste documento (para remover
+   * o que deixou de valer). Responde a nova lista inserida.
+   */
+  | { type: 'syncPageInjectionStyles'; stage: InjectionRunAt; insertedStyles: InsertedInjectionStyle[] }
+  /** Service worker → content scripts: injeções, grupos ou o liga/desliga geral mudaram. */
+  | { type: 'pageInjectionsChanged' }
+  /** Painel → service worker: o usuário liberou os scripts de usuário; registra as injeções JS já. */
+  | { type: 'syncUserScripts' };
+
+/**
+ * Pedido do motor página para rodar o código JS de uma regra. Leva o id da regra e a chamada
+ * (para achar o passo da sequência), nunca o código: o service worker lê o código das regras salvas.
+ */
+export interface RuleScriptRunRequest {
+  ruleId: string;
+  hitCount: number;
+  request: { url: string; method: string; headers: HeaderEntry[]; bodyText?: string };
+  /** Ausente no mock (não houve resposta do servidor). */
+  response?: { status: number; headers: HeaderEntry[]; bodyText: string };
+}
+
+/** Argumentos da função do usuário (`request`, `response`, `context`). Só dados: atravessam postMessage. */
+export interface ScriptArguments {
+  request: { url: string; method: string; headers: Record<string, string>; body: string; json: unknown };
+  response: { status: number; headers: Record<string, string>; body: string; json: unknown };
+  context: { hit: number; env: Record<string, string>; vars: Record<string, string> };
+}
+
+/**
+ * O que a sandbox devolve: o valor de retorno serializado (string fica string; o resto vai em JSON)
+ * ou o erro. `isTimeout` = o código passou do tempo e foi interrompido.
+ */
+export type ScriptOutcome =
+  | { ok: true; kind: 'undefined' }
+  | { ok: true; kind: 'string' | 'json'; text: string }
+  | { ok: false; error: string; isTimeout?: boolean };
+
+/** Resposta final do código: body novo (ausente = manter) e, opcionalmente, status e headers. */
+export interface ScriptResult {
+  body?: string;
+  status?: number;
+  headers?: HeaderEntry[];
+}
+
+/** Resposta do service worker ao `runRuleScript`. */
+export type RuleScriptRunResponse = { ok: true; result: ScriptResult } | { ok: false; error: string };
 
 /**
  * O que o motor página recebe de cada regra. Vai para o mundo da página (o JS do site
@@ -325,13 +450,18 @@ export type PageEngineRule = Pick<
   Rule,
   'id' | 'name' | 'enabled' | 'scope' | 'engine' | 'match' | 'mode' | 'response' | 'delayMs'
   | 'failureReason' | 'request' | 'templatesEnabled' | 'updatedAt' | 'sequence' | 'groupVariables'
-  | 'environmentVariables'
+  | 'environmentVariables' | 'stream'
 >;
 
 export interface PageRulesPayload {
   tabId: number;
   enabled: boolean;
   rules: PageEngineRule[];
+  /**
+   * URL da página de topo usada no escopo por domínio (no iframe, a origem do topo, que a página
+   * já enxerga em `location.ancestorOrigins`).
+   */
+  pageUrl?: string;
   /** Escuta ativa pelo motor página nesta aba: o MAIN grava as trocas de fetch/XHR. */
   capture: boolean;
 }
@@ -357,7 +487,7 @@ export interface CdpErrorInfo {
 export interface ListenState {
   active: boolean;
   /** Global = todas as abas; tab = só a aba escolhida. */
-  scope: RuleScope;
+  scope: ListenScope;
   /** page = fetch/XHR sem aviso; cdp = todo o tráfego da aba (barra de depuração). */
   engine: RuleEngine;
   startedAt?: number;
@@ -453,3 +583,37 @@ export type BreakpointDecision =
   | { action: 'abort' }
   | { action: 'editRequest'; request: BreakpointRequestData }
   | { action: 'editResponse'; response: BreakpointResponseData };
+
+// ───────────────────────────── injeções de JS/CSS ─────────────────────────────
+
+/** Quando a injeção entra na página (os mesmos momentos dos content scripts). */
+export type InjectionRunAt = 'document_start' | 'document_end' | 'document_idle';
+
+export type InjectionKind = 'js' | 'css';
+
+/**
+ * Trecho de JavaScript ou CSS que entra nas páginas cuja URL casa com o padrão. Diferente da
+ * regra: casa pela URL da página (frame principal), não pela requisição.
+ * JS: registrado com chrome.userScripts no mundo MAIN (exige "Permitir scripts de usuário").
+ * CSS: chrome.scripting.insertCSS, aplicado ao carregar a página e removido ao desligar.
+ */
+export interface PageInjection {
+  id: string;
+  name: string;
+  /** Só vale se ela E o grupo estiverem ativos. */
+  enabled: boolean;
+  /** Sem grupo = undefined. Os grupos são os mesmos das regras. */
+  groupId?: string;
+  match: { url: string; matchType: UrlMatchType };
+  kind: InjectionKind;
+  code: string;
+  runAt: InjectionRunAt;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** CSS de uma injeção já inserido num documento (para o service worker remover depois). */
+export interface InsertedInjectionStyle {
+  injectionId: string;
+  css: string;
+}

@@ -1,12 +1,18 @@
+import { isDomainPatternValid, normalizeDomainPattern } from './domain-scope';
+import { isCookieNameValid, isCookieValueValid } from './cookies';
+import { FILE_BODY_MAX_BYTES, getBase64ByteLength, isBase64Text } from './file-body';
 import { t } from './i18n';
 import { isUrlMatchType } from './match';
 import { BREAKPOINT_TIMEOUT_MAX_SECONDS } from './breakpoint-edit';
 import { parseStatusFilter } from './response-sequence';
 import { THROTTLE_KBPS_MAX, THROTTLE_KBPS_MIN } from './throttle';
+import { isStreamEventNameValid, STREAM_MESSAGES_MAX } from './stream-mock';
 import type {
-  BodyAction, CurlRequest, HeaderEntry, JsonPatchOperation, NameValueCondition, NameValueOperation, NetworkFailureReason,
-  RequestChanges, ResponseSequence, ResponseSequenceStep, Rule, RuleBreakpoint, RuleMode,
+  BodyAction, CookieSameSite, CurlRequest, HeaderEntry, JsonPatchOperation, NameValueCondition, NameValueOperation, NetworkFailureReason,
+  RequestChanges, ResponseCookie, ResponseSequence, ResponseSequenceStep, Rule, RuleBreakpoint, RuleMode, RuleScope, StreamMessage, StreamMock,
 } from './types';
+
+const COOKIE_SAME_SITE_VALUES: CookieSameSite[] = ['Strict', 'Lax', 'None'];
 
 export const NETWORK_FAILURE_REASONS: NetworkFailureReason[] = ['failed', 'offline', 'timeout', 'refused', 'blocked', 'hang'];
 
@@ -39,6 +45,21 @@ function getBodyActionErrors(body: BodyAction): string[] {
     }
   }
   if (body.type === 'jsonPatch' && body.operations.length === 0) errors.push(t('validation.jsonPatchRequired'));
+  if (body.type === 'script' && !body.code.trim()) errors.push(t('validation.scriptRequired'));
+  if (body.type === 'file') {
+    if (!body.dataBase64) errors.push(t('validation.fileBodyRequired'));
+    else if (getBase64ByteLength(body.dataBase64) > FILE_BODY_MAX_BYTES) {
+      errors.push(t('validation.fileBodyTooLarge', { max: FILE_BODY_MAX_BYTES / (1024 * 1024) }));
+    }
+  }
+  return errors;
+}
+
+function getResponseCookiesErrors(cookies: ResponseCookie[]): string[] {
+  const named = cookies.filter((c) => c.name.trim());
+  const errors: string[] = [];
+  if (named.some((c) => !isCookieNameValid(c.name.trim()) || !isCookieValueValid(c.value))) errors.push(t('validation.cookieInvalid'));
+  if (named.some((c) => c.maxAge !== undefined && (!Number.isInteger(c.maxAge) || c.maxAge < 0))) errors.push(t('validation.cookieMaxAgeInvalid'));
   return errors;
 }
 
@@ -58,6 +79,13 @@ function getRequestChangesErrors(rule: Rule, changes: RequestChanges): string[] 
   if (changes.headers.some((op) => op.name.trim() && !HEADER_NAME_PATTERN.test(op.name.trim()))) {
     errors.push(t('validation.requestHeaderNameInvalid'));
   }
+  // Código JS precisa da resposta (e roda de forma assíncrona): só no body da resposta.
+  if (changes.body.type === 'script') errors.push(t('validation.scriptOnlyResponse'));
+  if (changes.cookies?.some((op) => op.name.trim() && (!isCookieNameValid(op.name.trim()) || (op.op === 'set' && !isCookieValueValid(op.value))))) {
+    errors.push(t('validation.cookieInvalid'));
+  }
+  // O body da requisição é texto (vai como postData/BodyInit): arquivo só no body da resposta.
+  if (changes.body.type === 'file') errors.push(t('validation.fileBodyRequestUnsupported'));
   return [...errors, ...getBodyActionErrors(changes.body)];
 }
 
@@ -71,8 +99,22 @@ function getSequenceErrors(sequence: ResponseSequence): string[] {
     if (step.mode === 'fail' && !NETWORK_FAILURE_REASONS.includes(step.failureReason ?? 'failed')) {
       errors.push(t('validation.failureReasonInvalid'));
     }
+    if (step.mode === 'stream') errors.push(t('validation.sequenceStreamInvalid', { position }));
     errors.push(...getBodyActionErrors(step.body));
   });
+  return errors;
+}
+
+/** Modo `stream`: o WebSocket/SSE precisa estar descrito e as mensagens dentro dos limites. */
+function getStreamErrors(stream: StreamMock | undefined): string[] {
+  if (!stream) return [t('validation.streamRequired')];
+  const errors: string[] = [];
+  if (stream.messages.length > STREAM_MESSAGES_MAX) errors.push(t('validation.streamTooManyMessages', { max: STREAM_MESSAGES_MAX }));
+  stream.messages.forEach((message, index) => {
+    if (!isDelayInRange(message.delayMs)) errors.push(t('validation.streamDelayRange', { position: index + 1 }));
+    if (message.event && !isStreamEventNameValid(message.event)) errors.push(t('validation.streamEventInvalid', { position: index + 1 }));
+  });
+  if (stream.incoming) errors.push(...getBodyActionErrors(stream.incoming));
   return errors;
 }
 
@@ -97,6 +139,7 @@ export function getRuleValidationErrors(rule: Rule): string[] {
     errors.push(t('validation.headerNameInvalid'));
   }
   errors.push(...getBodyActionErrors(rule.response.body));
+  if (rule.response.setCookies) errors.push(...getResponseCookiesErrors(rule.response.setCookies));
 
   const operation = rule.match.graphqlOperation?.trim();
   if (operation && !GRAPHQL_NAME_PATTERN.test(operation)) errors.push(t('validation.graphqlOperationInvalid'));
@@ -108,6 +151,7 @@ export function getRuleValidationErrors(rule: Rule): string[] {
     errors.push(t('validation.failureReasonInvalid'));
   }
   if (rule.mode === 'modify' && rule.request) errors.push(...getRequestChangesErrors(rule, rule.request));
+  if (rule.mode === 'stream') errors.push(...getStreamErrors(rule.stream));
 
   if (rule.match.requestHeaders?.some((c) => c.name.trim() && !HEADER_NAME_PATTERN.test(c.name.trim()))) {
     errors.push(t('validation.conditionHeaderNameInvalid'));
@@ -131,10 +175,28 @@ export function getRuleValidationErrors(rule: Rule): string[] {
   if (rule.scope.type === 'tab' && rule.scope.tabId < 0 && rule.enabled) {
     errors.push(t('validation.tabClosed'));
   }
+  if (rule.scope.type === 'domain' && !isDomainPatternValid(rule.scope.pattern)) {
+    errors.push(t(rule.scope.pattern.trim() ? 'validation.domainPatternInvalid' : 'validation.domainPatternEmpty'));
+  }
   return errors;
 }
 
 // ───────────────────────────── importação de JSON ─────────────────────────────
+
+/**
+ * Escopo importado: aba chega desvinculada (tabId -1); domínio precisa de `pattern` em texto (vazio
+ * ou inválido reprova a regra na validação); o resto vira global. `undefined` = malformado.
+ */
+function convertToRuleScope(value: unknown): RuleScope | undefined {
+  if (!isRecord(value)) return { type: 'global' };
+  if (value.type === 'tab') {
+    return { type: 'tab', tabId: -1, ...(isString(value.tabTitle) ? { tabTitle: value.tabTitle } : {}) };
+  }
+  if (value.type === 'domain') {
+    return isString(value.pattern) ? { type: 'domain', pattern: normalizeDomainPattern(value.pattern) } : undefined;
+  }
+  return { type: 'global' };
+}
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -165,12 +227,18 @@ function convertToBodyAction(value: unknown): BodyAction | undefined {
       return isString(value.pattern) && isString(value.replacement)
         ? { type: 'regex', pattern: value.pattern, flags: isString(value.flags) ? value.flags : 'g', replacement: value.replacement }
         : undefined;
+    case 'file':
+      return isString(value.name) && isString(value.mimeType) && isString(value.dataBase64) && isBase64Text(value.dataBase64)
+        ? { type: 'file', name: value.name, mimeType: value.mimeType, dataBase64: value.dataBase64 }
+        : undefined;
     case 'jsonPatch': {
       if (!Array.isArray(value.operations)) return undefined;
       const operations = value.operations.filter((op): op is JsonPatchOperation =>
         isRecord(op) && (op.op === 'set' || op.op === 'remove') && isString(op.path) && (op.value === undefined || isString(op.value)));
       return operations.length === value.operations.length ? { type: 'jsonPatch', operations } : undefined;
     }
+    case 'script':
+      return isString(value.code) ? { type: 'script', code: value.code } : undefined;
     default:
       return undefined;
   }
@@ -186,8 +254,13 @@ function convertToNameValueOperations(value: unknown): NameValueOperation[] | un
     : undefined;
 }
 
-function isRuleMode(value: unknown): value is RuleMode {
+/** Modos de um passo da sequência (`stream` não tem sequência). */
+function isSequenceStepMode(value: unknown): value is ResponseSequenceStep['mode'] {
   return value === 'modify' || value === 'mock' || value === 'fail';
+}
+
+function isRuleMode(value: unknown): value is RuleMode {
+  return isSequenceStepMode(value) || value === 'stream';
 }
 
 /** undefined = ausente; null = malformado (a regra é recusada). */
@@ -206,7 +279,7 @@ function convertToResponseSequence(value: unknown): ResponseSequence | undefined
   if (!isRecord(value) || !Array.isArray(value.steps)) return null;
   const steps: ResponseSequenceStep[] = [];
   for (const raw of value.steps) {
-    if (!isRecord(raw) || !isRuleMode(raw.mode)) return null;
+    if (!isRecord(raw) || !isSequenceStepMode(raw.mode)) return null;
     const body = convertToBodyAction(raw.body);
     if (!body) return null;
     if ((raw.status !== undefined && typeof raw.status !== 'number') || (raw.delayMs !== undefined && typeof raw.delayMs !== 'number')) return null;
@@ -230,7 +303,65 @@ function convertToRequestChanges(value: unknown): RequestChanges | undefined | n
   const queryParams = convertToNameValueOperations(value.queryParams);
   const body = convertToBodyAction(value.body);
   if (!headers || !queryParams || !body || (value.redirectUrl !== undefined && !isString(value.redirectUrl))) return null;
-  return { redirectUrl: isString(value.redirectUrl) ? value.redirectUrl : '', headers, queryParams, body };
+  const cookies = value.cookies === undefined ? undefined : convertToNameValueOperations(value.cookies);
+  if ((value.cookies !== undefined && !cookies) || (value.userAgent !== undefined && !isString(value.userAgent))) return null;
+  return {
+    redirectUrl: isString(value.redirectUrl) ? value.redirectUrl : '', headers, queryParams, body,
+    ...(cookies?.length ? { cookies } : {}),
+    ...(isString(value.userAgent) && value.userAgent.trim() ? { userAgent: value.userAgent.trim() } : {}),
+  };
+}
+
+/** undefined = ausente; null = malformado (a regra é recusada). */
+function convertToResponseCookies(value: unknown): ResponseCookie[] | undefined | null {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) return null;
+  const cookies: ResponseCookie[] = [];
+  for (const raw of value) {
+    if (!isRecord(raw) || !isString(raw.name) || !isString(raw.value)) return null;
+    if ((raw.path !== undefined && !isString(raw.path))
+      || (raw.maxAge !== undefined && typeof raw.maxAge !== 'number')
+      || (raw.sameSite !== undefined && !COOKIE_SAME_SITE_VALUES.includes(raw.sameSite as CookieSameSite))) return null;
+    if (!raw.name.trim()) continue;
+    cookies.push({
+      name: raw.name.trim(),
+      value: raw.value,
+      ...(isString(raw.path) && raw.path.trim() ? { path: raw.path.trim() } : {}),
+      ...(typeof raw.maxAge === 'number' ? { maxAge: raw.maxAge } : {}),
+      ...(raw.sameSite !== undefined ? { sameSite: raw.sameSite as CookieSameSite } : {}),
+    });
+  }
+  return cookies.length ? cookies : undefined;
+}
+
+/** undefined = ausente; null = malformado (a regra é recusada). */
+function convertToStreamMock(value: unknown): StreamMock | undefined | null {
+  if (value === undefined) return undefined;
+  if (!isRecord(value) || (value.protocol !== 'websocket' && value.protocol !== 'sse')) return null;
+  const behavior = value.behavior ?? 'mock';
+  if (behavior !== 'mock' && behavior !== 'modify') return null;
+  const rawMessages = value.messages ?? [];
+  if (!Array.isArray(rawMessages)) return null;
+  const messages: StreamMessage[] = [];
+  for (const raw of rawMessages) {
+    if (!isRecord(raw) || !isString(raw.data)) return null;
+    if ((raw.delayMs !== undefined && typeof raw.delayMs !== 'number') || (raw.event !== undefined && !isString(raw.event))) return null;
+    messages.push({
+      delayMs: typeof raw.delayMs === 'number' ? raw.delayMs : 0,
+      data: raw.data,
+      ...(value.protocol === 'sse' && isString(raw.event) && raw.event.trim() ? { event: raw.event.trim() } : {}),
+    });
+  }
+  const incoming = value.incoming === undefined ? undefined : convertToBodyAction(value.incoming);
+  if (value.incoming !== undefined && !incoming) return null;
+  return {
+    protocol: value.protocol,
+    behavior,
+    messages,
+    loop: value.loop === true,
+    ...(value.closeAfter === true ? { closeAfter: true } : {}),
+    ...(incoming && incoming.type !== 'none' ? { incoming } : {}),
+  };
 }
 
 /** undefined = ausente ou sem nenhuma pausa marcada; null = malformado (a regra é recusada). */
@@ -290,14 +421,16 @@ export function convertImportedDataToRule(data: unknown): Rule | undefined {
   const queryParams = convertToNameValueConditions(match.queryParams);
   const sequence = convertToResponseSequence(data.sequence);
   const breakpoint = convertToRuleBreakpoint(data.breakpoint);
-  if (requestHeaders === null || queryParams === null || sequence === null || breakpoint === null) return undefined;
+  const stream = convertToStreamMock(data.stream);
+  const setCookies = convertToResponseCookies(response.setCookies);
+  if (requestHeaders === null || queryParams === null || sequence === null || stream === null || setCookies === null
+    || breakpoint === null) return undefined;
   if (response.throttleKbps !== undefined && typeof response.throttleKbps !== 'number') return undefined;
   if ((match.probability !== undefined && typeof match.probability !== 'number')
     || (response.whenStatus !== undefined && !isString(response.whenStatus))) return undefined;
 
-  const scope = isRecord(data.scope) && data.scope.type === 'tab'
-    ? { type: 'tab' as const, tabId: -1, ...(isString(data.scope.tabTitle) ? { tabTitle: data.scope.tabTitle } : {}) }
-    : { type: 'global' as const };
+  const scope = convertToRuleScope(data.scope);
+  if (!scope) return undefined;
   const now = Date.now();
   const rule: Rule = {
     id: crypto.randomUUID(),
@@ -327,10 +460,14 @@ export function convertImportedDataToRule(data: unknown): Rule | undefined {
       headers,
       body,
       ...(mode === 'modify' && isString(response.whenStatus) && response.whenStatus.trim() ? { whenStatus: response.whenStatus.trim() } : {}),
-      ...(mode !== 'fail' && typeof response.throttleKbps === 'number' && response.throttleKbps > 0 ? { throttleKbps: response.throttleKbps } : {}),
+      ...(setCookies ? { setCookies } : {}),
+      // Limite de banda só onde há resposta HTTP (modify/mock).
+      ...((mode === 'modify' || mode === 'mock') && typeof response.throttleKbps === 'number' && response.throttleKbps > 0
+        ? { throttleKbps: response.throttleKbps } : {}),
     },
     delayMs,
-    ...(sequence ? { sequence } : {}),
+    ...(sequence && mode !== 'stream' ? { sequence } : {}),
+    ...(stream && mode === 'stream' ? { stream } : {}),
     ...(breakpoint ? { breakpoint } : {}),
     ...(convertToCurlRequest(data.curl) ? { curl: convertToCurlRequest(data.curl) } : {}),
     createdAt: typeof data.createdAt === 'number' ? data.createdAt : now,

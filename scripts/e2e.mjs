@@ -1,5 +1,6 @@
 // Teste ponta a ponta: carrega dist/ num Chromium (Brave/Chrome) real e confere os motores.
 // Uso: npm run build && node scripts/e2e.mjs [caminho-do-navegador]
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -40,6 +41,16 @@ const server = http.createServer((req, res) => {
     const code = Number(url.searchParams.get('code') ?? 200);
     res.writeHead(code, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ code }));
+  } else if (url.pathname === '/sse-real') {
+    // SSE de verdade para o modify de stream: uma mensagem padrão e uma com evento nomeado.
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+    res.write('data: tick 1\n\n');
+    res.write('event: preco\ndata: {"price":1}\n\n');
+    setTimeout(() => res.end(), 5000);
+
+  } else if (url.pathname === '/api/products') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ items: [{ id: 1, stock: 0, price: 10 }, { id: 2, stock: 3, price: 5 }, { id: 3, stock: 1, price: 7 }] }));
   } else if (url.pathname === '/api/big') {
     // ~20 KB para o limite de banda (a 50 kbps leva ~3,2 s).
     res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
@@ -47,10 +58,38 @@ const server = http.createServer((req, res) => {
   } else if (url.pathname === '/api/echo') {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ cookie: req.headers.cookie ?? null, ua: req.headers['user-agent'], method: req.method }));
+  } else if (url.pathname === '/script-page') {
+    // Documento que carrega um .js e uma imagem (resposta com arquivo local no motor CDP).
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end('<!doctype html><title>script</title><div id="v">PRODUCAO</div><img id="logo" src="/static/logo.png"><script src="/static/app.js"></script>');
+  } else if (url.pathname === '/static/app.js') {
+    res.writeHead(200, { 'content-type': 'application/javascript' });
+    res.end('window.__appVersion = "producao";');
   } else {
     res.writeHead(404);
     res.end('not found');
   }
+});
+// WebSocket de verdade (handshake manual, sem dependência) para o modify de stream.
+function sendWebSocketText(socket, text) {
+  const payload = Buffer.from(text);
+  const header = payload.length < 126 ? Buffer.from([0x81, payload.length]) : Buffer.from([0x81, 126, payload.length >> 8, payload.length & 255]);
+  socket.write(Buffer.concat([header, payload]));
+}
+server.on('upgrade', (req, socket) => {
+  socket.on('error', () => undefined);
+  if (new URL(req.url, 'http://localhost').pathname !== '/ws-real') {
+    socket.destroy();
+    return;
+  }
+  const accept = createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  sendWebSocketText(socket, JSON.stringify({ price: 1, item: 'a' }));
+  sendWebSocketText(socket, 'tick 2');
+  // Frame de fechamento do cliente: responde e encerra.
+  socket.on('data', (data) => {
+    if ((data[0] & 0x0f) === 0x8) socket.end(Buffer.from([0x88, 0]));
+  });
 });
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
@@ -656,7 +695,12 @@ try {
     textarea.focus();
     textarea.setSelectionRange(8, 8);
   });
-  const chipIndex = await chipsPanel.$$eval('.template-chip', (chips) => chips.findIndex((chip) => chip.textContent === '{{uuid}}'));
+  // Centraliza o chip: no fim da tela ele fica embaixo da barra fixa de Salvar e o clique cai nela.
+  const chipIndex = await chipsPanel.$$eval('.template-chip', (chips) => {
+    const index = chips.findIndex((chip) => chip.textContent === '{{uuid}}');
+    chips[index]?.scrollIntoView({ block: 'center' });
+    return index;
+  });
   await (await chipsPanel.$$('.template-chip'))[chipIndex].click();
   await delay(100);
   const chipsState = await chipsPanel.evaluate(() => ({
@@ -791,6 +835,621 @@ try {
     if (!tabPopup.isClosed()) await tabPopup.close();
     await setRules([]);
     await worker.evaluate(() => chrome.storage.local.remove('webhutt.environments'));
+  }
+
+  // ── Cookies, User-Agent e resposta com arquivo local ──
+  {
+    const toBase64 = (text) => Buffer.from(text).toString('base64');
+    const appJs = 'window.__appVersion = "local"; document.getElementById("v").textContent = "LOCAL";';
+    // PNG 1×1: binário de verdade (bytes fora do ASCII), servido pelo CDP no lugar de um 404.
+    const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const binaryBytes = [0, 255, 128, 10, 13, 200, 1];
+    const requestChanges = (extra) => ({ redirectUrl: '', headers: [], queryParams: [], body: { type: 'none' }, ...extra });
+    await setRules([
+      makeRule({
+        name: 'cdp cookie+ua', engine: 'cdp', match: { url: '/api/echo?cdp=1', matchType: 'contains', methods: [] },
+        request: requestChanges({
+          cookies: [{ op: 'set', name: 'injetado', value: 'cdp' }, { op: 'remove', name: 'remover', value: '' }],
+          userAgent: 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+        }),
+      }),
+      makeRule({
+        name: 'cdp set-cookie', engine: 'cdp', mode: 'mock', match: { url: '/api/login-cdp', matchType: 'contains', methods: [] },
+        response: { headers: [], body: { type: 'replace', content: '{"ok":true}' }, setCookies: [{ name: 'sessaocdp', value: 'cdp42', maxAge: 600 }] },
+      }),
+      makeRule({
+        name: 'cdp js local', engine: 'cdp', match: { url: '/static/app.js', matchType: 'contains', methods: [] },
+        response: { headers: [], body: { type: 'file', name: 'app.js', mimeType: 'text/javascript', dataBase64: toBase64(appJs) } },
+      }),
+      makeRule({
+        name: 'cdp png local', engine: 'cdp', mode: 'mock', match: { url: '/static/logo.png', matchType: 'contains', methods: [] },
+        response: { headers: [], body: { type: 'file', name: 'logo.png', mimeType: 'image/png', dataBase64: pngBase64 } },
+      }),
+      makeRule({
+        name: 'page json local', match: { url: '/api/data?arquivo=1', matchType: 'contains', methods: [] },
+        response: { headers: [], body: { type: 'file', name: 'data.json', mimeType: 'application/json', dataBase64: toBase64('{"local":true,"acento":"ção"}') } },
+      }),
+      makeRule({
+        name: 'page binário', mode: 'mock', match: { url: '/api/binario', matchType: 'contains', methods: [] },
+        response: { headers: [], body: { type: 'file', name: 'dados.bin', mimeType: 'application/octet-stream', dataBase64: Buffer.from(binaryBytes).toString('base64') } },
+      }),
+      makeRule({
+        name: 'page cookie', match: { url: '/api/echo?pagina=1', matchType: 'contains', methods: [] },
+        request: requestChanges({ cookies: [{ op: 'set', name: 'docpagina', value: '1' }, { op: 'remove', name: 'remover', value: '' }] }),
+      }),
+      makeRule({
+        name: 'page set-cookie', mode: 'mock', match: { url: '/api/login-page', matchType: 'contains', methods: [] },
+        response: { headers: [], body: { type: 'replace', content: '{"ok":true}' }, setCookies: [{ name: 'sessaopg', value: '7', sameSite: 'Lax' }] },
+      }),
+    ]);
+    const filePage = await browser.newPage();
+    await filePage.goto(`${origin}/page?arquivos=1`);
+    await delay(900); // debugger conecta na aba nova
+    await filePage.goto(`${origin}/script-page`);
+    await filePage.waitForFunction(() => document.getElementById('logo').complete, { timeout: 3000 }).catch(() => undefined);
+    const scriptResult = await filePage.evaluate(() => ({
+      version: window.__appVersion, text: document.getElementById('v').textContent,
+      imageWidth: document.getElementById('logo').naturalWidth,
+    }));
+    check('cdp: .js de produção trocado pelo arquivo local (documento carrega o script local)',
+      scriptResult.version === 'local' && scriptResult.text === 'LOCAL', JSON.stringify(scriptResult));
+    check('cdp: imagem binária servida do arquivo local', scriptResult.imageWidth === 1, JSON.stringify(scriptResult));
+
+    const cdpCookies = await filePage.evaluate(async () => {
+      document.cookie = 'remover=sim; path=/';
+      document.cookie = 'manter=sim; path=/';
+      const echo = await fetch('/api/echo?cdp=1').then((r) => r.json());
+      const plain = await fetch('/api/echo?sem=1').then((r) => r.json());
+      await fetch('/api/login-cdp');
+      return { echo, plain, documentCookie: document.cookie };
+    });
+    const sentCookies = (cdpCookies.echo.cookie ?? '').split('; ');
+    check('cdp: cookie enviado definido e removido (os outros ficam)',
+      sentCookies.includes('injetado=cdp') && sentCookies.includes('manter=sim') && !sentCookies.some((c) => c.startsWith('remover=')),
+      cdpCookies.echo.cookie);
+    check('cdp: User-Agent trocado só na requisição da regra',
+      cdpCookies.echo.ua.includes('Googlebot') && !cdpCookies.plain.ua.includes('Googlebot'), `${cdpCookies.echo.ua} | ${cdpCookies.plain.ua}`);
+    check('cdp: Set-Cookie da regra aparece em document.cookie', cdpCookies.documentCookie.includes('sessaocdp=cdp42'), cdpCookies.documentCookie);
+
+    const pageFiles = await filePage.evaluate(async () => {
+      const response = await fetch('/api/data?arquivo=1');
+      const json = { type: response.headers.get('content-type'), body: await response.json() };
+      const bytes = [...new Uint8Array(await fetch('/api/binario').then((r) => r.arrayBuffer()))];
+      const xhrBytes = await new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('GET', '/api/binario');
+        xhr.responseType = 'arraybuffer';
+        xhr.onload = () => resolve([...new Uint8Array(xhr.response)]);
+        xhr.onerror = reject;
+        xhr.send();
+      });
+      document.cookie = 'remover=sim; path=/';
+      const echo = await fetch('/api/echo?pagina=1').then((r) => r.json());
+      await fetch('/api/login-page');
+      return { json, bytes, xhrBytes, echo, documentCookie: document.cookie };
+    });
+    check('page: JSON servido do arquivo local, com o Content-Type do arquivo',
+      pageFiles.json.body.local === true && pageFiles.json.body.acento === 'ção' && pageFiles.json.type === 'application/json', JSON.stringify(pageFiles.json));
+    check('page: arquivo binário via fetch arrayBuffer e XHR arraybuffer',
+      pageFiles.bytes.join() === binaryBytes.join() && pageFiles.xhrBytes.join() === binaryBytes.join(), JSON.stringify([pageFiles.bytes, pageFiles.xhrBytes]));
+    const pageSent = (pageFiles.echo.cookie ?? '').split('; ');
+    check('page: cookie enviado via document.cookie (definido e removido)',
+      pageSent.includes('docpagina=1') && !pageSent.some((c) => c.startsWith('remover=')), pageFiles.echo.cookie);
+    check('page: cookie da resposta gravado via document.cookie', pageFiles.documentCookie.includes('sessaopg=7'), pageFiles.documentCookie);
+
+    await delay(300);
+    const fileHits = await worker.evaluate(async () => (await chrome.storage.session.get('webhutt.hitLog'))['webhutt.hitLog'] ?? []);
+    const pngHit = fileHits.find((hit) => hit.ruleName === 'cdp png local');
+    check('log: arquivo binário aparece com nome e tamanho, não como texto', pngHit?.change?.finalBody === '[logo.png · 70 bytes · image/png]',
+      JSON.stringify(pngHit?.change));
+
+    // Interface: seletor "Arquivo" mostra nome/tamanho/tipo e troca o arquivo; cookies e User-Agent no editor.
+    const uiRule = makeRule({
+      name: 'ui arquivo', engine: 'cdp', match: { url: '/static/app.js', matchType: 'contains', methods: [] },
+      request: requestChanges({ cookies: [{ op: 'set', name: 'sid', value: 'x' }], userAgent: 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)' }),
+      response: { headers: [], body: { type: 'file', name: 'app.js', mimeType: 'text/javascript', dataBase64: toBase64(appJs) }, setCookies: [{ name: 'sessao', value: '1', sameSite: 'Lax' }] },
+    });
+    await setRules([uiRule]);
+    const filePanel = await browser.newPage();
+    await filePanel.setViewport({ width: 1400, height: 1400 });
+    const filePanelErrors = [];
+    filePanel.on('pageerror', (e) => filePanelErrors.push(e.message));
+    await filePanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${uiRule.id}`);
+    await delay(500);
+    const readFileUi = () => filePanel.evaluate(() => ({
+      name: document.querySelector('.file-body-name')?.textContent,
+      meta: document.querySelector('.file-body-meta .muted')?.textContent,
+      button: [...document.querySelectorAll('.file-body-row button')].map((b) => b.textContent.trim()).join(),
+      activeType: [...document.querySelectorAll('.segmented button.active')].map((b) => b.textContent).join(),
+      userAgent: document.querySelector('.user-agent-select')?.value,
+      setCookieRows: document.querySelectorAll('.set-cookie-row').length,
+      notes: document.querySelectorAll('.engine-note').length,
+    }));
+    const fileUi = await readFileUi();
+    check('UI/editor: body "Arquivo" mostra nome, tamanho, tipo e "Trocar arquivo"',
+      fileUi.name === 'app.js' && /B · text\/javascript$/.test(fileUi.meta ?? '') && fileUi.button === 'Trocar arquivo' && fileUi.activeType.includes('Arquivo'),
+      JSON.stringify(fileUi));
+    check('UI/editor: User-Agent no preset, Set-Cookie e notas de motor', fileUi.userAgent === 'googlebot' && fileUi.setCookieRows === 1 && fileUi.notes === 3,
+      JSON.stringify(fileUi));
+    const localJsonPath = path.join(userDataDir, 'local.json');
+    await writeFile(localJsonPath, '{"trocado":true}');
+    const fileInput = await filePanel.$('.file-body-input');
+    await fileInput.uploadFile(localJsonPath);
+    await delay(1500); // leitura + salvamento automático
+    const swapped = await readFileUi();
+    const [savedUiRule] = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules']);
+    check('UI/editor: "Trocar arquivo" lê o arquivo e grava na regra',
+      swapped.name === 'local.json' && savedUiRule.response.body.name === 'local.json'
+        && Buffer.from(savedUiRule.response.body.dataBase64, 'base64').toString() === '{"trocado":true}',
+      JSON.stringify({ ui: swapped, body: savedUiRule.response.body }));
+    await filePanel.evaluate(() => document.querySelector('.file-body-editor')?.scrollIntoView({ block: 'center' }));
+    await filePanel.screenshot({ path: path.join(screenshotDir, 'file-body-editor.png') });
+    await filePanel.evaluate(() => document.querySelector('.user-agent-select')?.scrollIntoView({ block: 'center' }));
+    await filePanel.screenshot({ path: path.join(screenshotDir, 'cookies-user-agent-editor.png') });
+    check('UI/editor: arquivo, cookies e User-Agent sem erros de JavaScript', filePanelErrors.length === 0, filePanelErrors.join(' | '));
+    await filePanel.close();
+
+    // Limpa os cookies do 127.0.0.1 para não vazar nas seções seguintes.
+    await filePage.evaluate(() => {
+      for (const name of ['manter', 'injetado', 'sessaocdp', 'docpagina', 'sessaopg', 'remover']) document.cookie = `${name}=; path=/; max-age=0`;
+    });
+    await filePage.close();
+    await setRules([]);
+  }
+
+  // ── Escopo por domínio: vale pela página de topo da aba (127.0.0.1 × localhost na mesma porta) ──
+  {
+    const port = server.address().port;
+    const localOrigin = `http://localhost:${port}`;
+    const fetchText = (page, url) => page.evaluate(async (u) => (await fetch(u)).text(), url);
+    const getCdpAttachedTabIds = async () =>
+      (await worker.evaluate(async () => (await chrome.storage.session.get('webhutt.cdpStatus'))['webhutt.cdpStatus']))?.attachedTabIds ?? [];
+    const pageIp = await browser.newPage();
+    await pageIp.goto(`${origin}/page?dominio=ip`);
+    const pageLocal = await browser.newPage();
+    await pageLocal.goto(`${localOrigin}/page?dominio=local`);
+    const ipTabId = await getTabId('dominio=ip');
+    const localTabId = await getTabId('dominio=local');
+
+    // Motor página: a requisição vai para 127.0.0.1 nas duas abas; só a página em localhost casa.
+    await setRules([makeRule({
+      name: 'domínio página', mode: 'mock', scope: { type: 'domain', pattern: `localhost:${port}` },
+      match: { url: '/api/dominio-page', matchType: 'contains', methods: [] },
+      response: { headers: [{ name: 'Access-Control-Allow-Origin', value: '*' }], body: { type: 'replace', content: '{"dominio":"page"}' } },
+    })]);
+    await delay(300);
+    const pageOnLocal = await fetchText(pageLocal, `${origin}/api/dominio-page`);
+    const pageOnIp = await fetchText(pageIp, `${origin}/api/dominio-page`);
+    check('domínio/página: vale na página do host (requisição para outro host)', pageOnLocal.includes('"page"'), pageOnLocal);
+    check('domínio/página: não vale na página de outro host', pageOnIp === 'not found', pageOnIp);
+
+    // Motor CDP: debugger só na aba do domínio; navegar para o host liga e passa a valer.
+    await setRules([makeRule({
+      name: 'domínio cdp', engine: 'cdp', mode: 'mock', scope: { type: 'domain', pattern: '*.localhost' },
+      match: { url: '/api/dominio-cdp', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'replace', content: '{"dominio":"cdp"}' } },
+    })]);
+    await delay(800);
+    const attached = await getCdpAttachedTabIds();
+    check('domínio/cdp: debugger só na aba do domínio', attached.includes(localTabId) && !attached.includes(ipTabId), JSON.stringify({ attached, localTabId, ipTabId }));
+    const cdpOnLocal = await fetchText(pageLocal, '/api/dominio-cdp');
+    const cdpOnIp = await fetchText(pageIp, '/api/dominio-cdp');
+    check('domínio/cdp: vale na página do host', cdpOnLocal.includes('"cdp"'), cdpOnLocal);
+    check('domínio/cdp: não vale na página de outro host', cdpOnIp === 'not found', cdpOnIp);
+    await pageIp.goto(`${localOrigin}/page?dominio=navegou`);
+    await delay(800);
+    const cdpAfterNavigation = await fetchText(pageIp, '/api/dominio-cdp');
+    check('domínio/cdp: aba que navega para o host passa a valer', cdpAfterNavigation.includes('"cdp"'), cdpAfterNavigation);
+    await pageIp.goto(`${origin}/page?dominio=voltou`);
+    await delay(800);
+    const attachedBack = await getCdpAttachedTabIds();
+    check('domínio/cdp: aba que sai do host perde o debugger', !attachedBack.includes(ipTabId), JSON.stringify(attachedBack));
+
+    // Painel: selo com o padrão, filtro "Só de domínio" e editor com o campo e as sugestões.
+    const domainRule = makeRule({
+      name: 'regra de domínio', scope: { type: 'domain', pattern: '*.meusite.com' },
+      match: { url: 'https://api.meusite.com/v1/itens', matchType: 'startsWith', methods: [] },
+    });
+    await setRules([domainRule, makeRule({ name: 'regra global' })]);
+    const domainPanel = await browser.newPage();
+    await domainPanel.setViewport({ width: 1400, height: 900 });
+    const domainPanelErrors = [];
+    domainPanel.on('pageerror', (e) => domainPanelErrors.push(e.message));
+    await domainPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${domainRule.id}`);
+    await delay(500);
+    const badgeText = await domainPanel.$eval('#rule-list .badge-domain', (el) => el.textContent).catch(() => '');
+    check('domínio/UI: selo da lista mostra o padrão', badgeText === '*.meusite.com', badgeText);
+    await domainPanel.select('#scope-filter', 'domain');
+    await delay(200);
+    const filtered = await domainPanel.$$eval('#rule-list .rule-title', (titles) => titles.map((title) => title.textContent));
+    check('domínio/UI: filtro "Só de domínio"', filtered.join() === 'regra de domínio', JSON.stringify(filtered));
+    await domainPanel.select('#scope-filter', 'all');
+    const editorState = await domainPanel.evaluate(() => ({
+      pattern: document.querySelector('.domain-scope-input')?.value,
+      suggestions: [...document.querySelectorAll('.domain-scope-suggestion')].map((b) => b.textContent),
+    }));
+    check('domínio/UI: editor mostra o padrão e sugere o host da URL',
+      editorState.pattern === '*.meusite.com' && editorState.suggestions.includes('api.meusite.com'), JSON.stringify(editorState));
+    await domainPanel.$eval('.domain-scope-editor', (el) => el.scrollIntoView({ block: 'center' })).catch(() => undefined);
+    await domainPanel.screenshot({ path: path.join(screenshotDir, 'escopo-dominio.png') });
+    check('domínio/UI: sem erros de JavaScript', domainPanelErrors.length === 0, domainPanelErrors.join(' | '));
+    await domainPanel.close();
+    await pageIp.close();
+    await pageLocal.close();
+    await setRules([]);
+  }
+
+  // ── WebSocket e SSE: mock sem servidor, evento nomeado, modify sobre servidor real e editor ──
+  const wsMockRule = makeRule({
+    name: 'ws mock', mode: 'stream', match: { url: '/ws-mock', matchType: 'contains', methods: [] },
+    stream: { protocol: 'websocket', behavior: 'mock', loop: false, closeAfter: true, messages: [{ delayMs: 0, data: '{"n":1}' }, { delayMs: 50, data: '{"n":2}' }] },
+  });
+  const sseMockRule = makeRule({
+    name: 'sse mock', mode: 'stream', match: { url: '/sse-mock', matchType: 'contains', methods: [] },
+    stream: { protocol: 'sse', behavior: 'mock', loop: false, closeAfter: true, messages: [{ delayMs: 0, data: 'geral' }, { delayMs: 20, data: '{"preco":5}', event: 'preco' }] },
+  });
+  await setRules([
+    wsMockRule,
+    sseMockRule,
+    makeRule({
+      name: 'ws modify', mode: 'stream', match: { url: '/ws-real', matchType: 'contains', methods: [] },
+      stream: { protocol: 'websocket', behavior: 'modify', loop: false, messages: [], incoming: { type: 'jsonPatch', operations: [{ op: 'set', path: 'price', value: '99' }] } },
+    }),
+    makeRule({
+      name: 'sse modify', mode: 'stream', match: { url: '/sse-real', matchType: 'contains', methods: [] },
+      stream: { protocol: 'sse', behavior: 'modify', loop: false, messages: [], incoming: { type: 'regex', pattern: 'tick|1', flags: 'g', replacement: 'X' } },
+    }),
+    // Regra de mock HTTP na mesma URL não pega o WebSocket (e a stream não pega o fetch).
+    makeRule({ name: 'http na url do ws', mode: 'mock', match: { url: '/ws-mock', matchType: 'contains', methods: [] }, response: { headers: [], body: { type: 'replace', content: '{"http":true}' } } }),
+  ]);
+  const streamPage = await browser.newPage();
+  const streamPageErrors = [];
+  streamPage.on('pageerror', (e) => streamPageErrors.push(e.message));
+  await streamPage.goto(`${origin}/page?aba=stream`);
+  await delay(300);
+  const streams = await streamPage.evaluate(async (port) => {
+    const wsMock = await new Promise((resolve) => {
+      const events = [];
+      const socket = new WebSocket(`ws://127.0.0.1:${port}/ws-mock`);
+      events.push(`state:${socket.readyState}`);
+      socket.onopen = () => { events.push(`open:${socket.readyState}`); socket.send('ignorado'); };
+      socket.addEventListener('message', (e) => events.push(`msg:${e.data}`));
+      socket.onclose = (e) => resolve({
+        events: [...events, `close:${e.code}:${socket.readyState}`],
+        isInstance: socket instanceof WebSocket, name: WebSocket.name, open: WebSocket.OPEN, url: socket.url,
+      });
+      setTimeout(() => resolve({ events, timeout: true }), 3000);
+    });
+    const sseMock = await new Promise((resolve) => {
+      const events = [];
+      const source = new EventSource('/sse-mock');
+      source.onopen = () => events.push('open');
+      source.onmessage = (e) => events.push(`message:${e.data}`);
+      source.addEventListener('preco', (e) => events.push(`preco:${e.data}`));
+      source.onerror = () => resolve({ events: [...events, `error:${source.readyState}`], isInstance: source instanceof EventSource });
+      setTimeout(() => resolve({ events, timeout: true }), 3000);
+    });
+    const wsReal = await new Promise((resolve) => {
+      const messages = [];
+      // URL relativa: o navegador (e o motor) trocam http por ws.
+      const socket = new WebSocket('/ws-real');
+      socket.onmessage = (e) => {
+        messages.push(e.data);
+        if (messages.length === 2) { socket.close(); resolve(messages); }
+      };
+      socket.onerror = () => resolve([...messages, 'erro']);
+      setTimeout(() => resolve(messages), 3000);
+    });
+    const sseReal = await new Promise((resolve) => {
+      const messages = [];
+      const source = new EventSource('/sse-real');
+      const collect = (e) => {
+        messages.push(`${e.type}:${e.data}`);
+        if (messages.length === 2) { source.close(); resolve(messages); }
+      };
+      source.onmessage = collect;
+      source.addEventListener('preco', collect);
+      setTimeout(() => resolve(messages), 3000);
+    });
+    const native = new WebSocket(`ws://127.0.0.1:${port}/sem-regra`);
+    native.onerror = () => undefined;
+    const isNative = native instanceof WebSocket && Object.getPrototypeOf(native) !== WebSocket.prototype;
+    native.close();
+    const httpOnWsUrl = await fetch('/ws-mock').then((r) => r.json());
+    return { wsMock, sseMock, wsReal, sseReal, isNative, httpOnWsUrl };
+  }, new URL(origin).port);
+  check('page/WebSocket: mock sem servidor (open, mensagens na ordem, send ignorado, close no fim)',
+    streams.wsMock.events?.join() === 'state:0,open:1,msg:{"n":1},msg:{"n":2},close:1000:3' && streams.wsMock.isInstance
+      && streams.wsMock.name === 'WebSocket' && streams.wsMock.open === 1, JSON.stringify(streams.wsMock));
+  check('page/SSE: mock com evento nomeado e encerramento no fim',
+    streams.sseMock.events?.join() === 'open,message:geral,preco:{"preco":5},error:2' && streams.sseMock.isInstance, JSON.stringify(streams.sseMock));
+  check('page/WebSocket: modify altera a mensagem do servidor real (a que não é JSON passa igual)',
+    streams.wsReal.join('|') === '{"price":99,"item":"a"}|tick 2', JSON.stringify(streams.wsReal));
+  check('page/SSE: modify aplica regex nas mensagens do servidor real, inclusive no evento nomeado',
+    streams.sseReal.join('|') === 'message:X X|preco:{"price":X}', JSON.stringify(streams.sseReal));
+  check('page/stream: sem regra, WebSocket nativo; regra HTTP e regra stream não se misturam',
+    streams.isNative && streams.httpOnWsUrl.http === true, JSON.stringify({ isNative: streams.isNative, http: streams.httpOnWsUrl }));
+  await delay(300);
+  const streamHits = await worker.evaluate(async () => (await chrome.storage.session.get('webhutt.hitLog'))['webhutt.hitLog'] ?? []);
+  const streamHitNames = new Set(streamHits.map((hit) => hit.ruleName).filter((name) => ['ws mock', 'sse mock', 'ws modify', 'sse modify'].includes(name)));
+  check('log: conexões WebSocket/SSE aparecem no log', streamHitNames.size === 4, [...streamHitNames].join());
+  check('page/stream: sem erros de JavaScript na página', streamPageErrors.length === 0, streamPageErrors.join(' | '));
+  await streamPage.close();
+  const streamPanel = await browser.newPage();
+  await streamPanel.setViewport({ width: 1400, height: 1000 });
+  const streamPanelErrors = [];
+  streamPanel.on('pageerror', (e) => streamPanelErrors.push(e.message));
+  await streamPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${sseMockRule.id}`);
+  await delay(500);
+  const streamEditor = await streamPanel.evaluate(() => ({
+    activeMode: document.querySelector('.editor-mode .segmented button.active')?.textContent,
+    messages: document.querySelectorAll('.stream-message').length,
+    events: [...document.querySelectorAll('.stream-message-event')].map((input) => input.value),
+    data: [...document.querySelectorAll('.stream-message-data')].map((input) => input.value),
+    hasSequence: !!document.querySelector('details.sequence'),
+  }));
+  check('UI/editor: modo WebSocket/SSE mostra as mensagens com atraso, evento e conteúdo',
+    streamEditor.activeMode === 'WebSocket / SSE' && streamEditor.messages === 2 && streamEditor.events.join() === ',preco'
+      && streamEditor.data[1] === '{"preco":5}' && !streamEditor.hasSequence, JSON.stringify(streamEditor));
+  await streamPanel.click('.stream-add-message');
+  await delay(200);
+  const messagesAfterAdd = await streamPanel.$$eval('.stream-message', (items) => items.length);
+  check('UI/editor: adicionar mensagem no stream', messagesAfterAdd === 3, String(messagesAfterAdd));
+  await streamPanel.screenshot({ path: path.join(screenshotDir, 'editor-stream.png'), fullPage: true });
+  const cdpStreamRule = makeRule({ ...wsMockRule, id: crypto.randomUUID(), name: 'ws no cdp', engine: 'cdp' });
+  await setRules([cdpStreamRule]);
+  // A mensagem nova deixou o rascunho alterado: fecha sem o aviso de sair e abre outra aba.
+  await streamPanel.close();
+  const cdpStreamPanel = await browser.newPage();
+  cdpStreamPanel.on('pageerror', (e) => streamPanelErrors.push(e.message));
+  await cdpStreamPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${cdpStreamRule.id}`);
+  await delay(500);
+  const cdpStreamWarning = await cdpStreamPanel.$('.stream-cdp-warning');
+  check('UI/editor: regra stream no motor CDP mostra o aviso de que é ignorada', !!cdpStreamWarning);
+  check('UI/stream: sem erros de JavaScript', streamPanelErrors.length === 0, streamPanelErrors.join(' | '));
+  await cdpStreamPanel.close();
+  await worker.evaluate(() => chrome.storage.session.remove('webhutt.editorDraft'));
+  await setRules([]);
+
+  // ── Código JS na resposta: sandbox (offscreen) nos dois motores, erro e tempo esgotado ──
+  {
+    const filterCode = [
+      'const items = response.json.items.filter((i) => i.stock > 0);',
+      "return { status: 202, headers: { 'X-Script': 'sim' }, body: { items, total: items.reduce((s, i) => s + i.price, 0), hit: context.hit, method: request.method } };",
+    ].join('\n');
+    const makeScriptRules = (engine) => [
+      makeRule({ name: `script filtra ${engine}`, engine, match: { url: '/api/products', matchType: 'contains', methods: [] },
+        response: { headers: [], body: { type: 'script', code: filterCode } } }),
+      makeRule({ name: `script mock ${engine}`, engine, mode: 'mock', match: { url: '/api/script-mock', matchType: 'contains', methods: [] },
+        response: { headers: [], body: { type: 'script', code: "return { mock: true, q: new URL(request.url).searchParams.get('q'), fetchType: typeof fetch, xhrType: typeof XMLHttpRequest, docType: typeof document, body: response.body }" } } }),
+      makeRule({ name: `script erro ${engine}`, engine, match: { url: '/api/data?script=erro', matchType: 'contains', methods: [] },
+        response: { headers: [], body: { type: 'script', code: "throw new Error('falhou de propósito')" } } }),
+      makeRule({ name: `script loop ${engine}`, engine, match: { url: '/api/status?code=200&script=loop', matchType: 'contains', methods: [] },
+        response: { headers: [], body: { type: 'script', code: 'while (true) {}' } } }),
+    ];
+    const runScriptCases = (page) => page.evaluate(async () => {
+      const filtered = await fetch('/api/products').then(async (r) => ({ status: r.status, header: r.headers.get('x-script'), body: await r.json() }));
+      const mocked = await fetch('/api/script-mock?q=abc').then((r) => r.json());
+      const failed = await fetch('/api/data?script=erro').then((r) => r.json());
+      // Durante o while(true) a página precisa continuar viva: o contador do setInterval tem que andar.
+      let ticks = 0;
+      const interval = setInterval(() => { ticks++; }, 50);
+      const startedAt = performance.now();
+      const looped = await fetch('/api/status?code=200&script=loop').then(async (r) => ({ status: r.status, body: await r.json() }));
+      clearInterval(interval);
+      return { filtered, mocked, failed, looped, loopMs: Math.round(performance.now() - startedAt), ticks };
+    });
+    const checkScriptCases = (engine, cases) => {
+      check(`${engine}: código JS filtra itens, soma o total e troca status/header`,
+        cases.filtered.status === 202 && cases.filtered.header === 'sim' && cases.filtered.body.items.map((i) => i.id).join() === '2,3'
+          && cases.filtered.body.total === 12 && cases.filtered.body.hit === 1 && cases.filtered.body.method === 'GET',
+        JSON.stringify(cases.filtered));
+      check(`${engine}: código JS no mock, sem rede nem DOM na sandbox`,
+        cases.mocked.mock === true && cases.mocked.q === 'abc' && cases.mocked.fetchType === 'undefined'
+          && cases.mocked.xhrType === 'undefined' && cases.mocked.docType === 'undefined' && cases.mocked.body === '',
+        JSON.stringify(cases.mocked));
+      check(`${engine}: código com erro segue com a resposta original`, cases.failed.user?.name === 'Ana' && cases.failed.price === 10, JSON.stringify(cases.failed));
+      check(`${engine}: while(true) cai no tempo esgotado sem travar a página`,
+        cases.looped.status === 200 && cases.looped.body.code === 200 && cases.loopMs >= 1800 && cases.loopMs < 8000 && cases.ticks >= 15,
+        JSON.stringify({ loopMs: cases.loopMs, ticks: cases.ticks, body: cases.looped.body }));
+    };
+    const readScriptErrors = async (engine) => {
+      const hits = await worker.evaluate(async () => (await chrome.storage.session.get('webhutt.hitLog'))['webhutt.hitLog'] ?? []);
+      return {
+        error: hits.find((hit) => hit.ruleName === `script erro ${engine}`)?.change?.scriptError ?? '',
+        timeout: hits.find((hit) => hit.ruleName === `script loop ${engine}`)?.change?.scriptError ?? '',
+      };
+    };
+
+    await setRules(makeScriptRules('page'));
+    await pageB.reload();
+    await delay(300);
+    const pageScript = await runScriptCases(pageB);
+    checkScriptCases('page', pageScript);
+    const pageXhr = await xhrJson(pageB, '/api/products');
+    check('page/XHR: código JS aplicado', pageXhr.status === 202 && pageXhr.body?.total === 12, JSON.stringify(pageXhr));
+    await delay(300);
+    const pageScriptErrors = await readScriptErrors('page');
+    check('page: erro e tempo esgotado do código vão para o Log',
+      pageScriptErrors.error.includes('falhou de propósito') && pageScriptErrors.timeout.includes('2000'), JSON.stringify(pageScriptErrors));
+
+    await setRules(makeScriptRules('cdp'));
+    await delay(800);
+    const cdpScript = await runScriptCases(pageB);
+    checkScriptCases('cdp', cdpScript);
+    await delay(300);
+    const cdpScriptErrors = await readScriptErrors('cdp');
+    check('cdp: erro e tempo esgotado do código vão para o Log',
+      cdpScriptErrors.error.includes('falhou de propósito') && cdpScriptErrors.timeout.includes('2000'), JSON.stringify(cdpScriptErrors));
+
+    // Editor: opção "Código JS", Testar com a resposta do Enviar e a prévia "Comparar".
+    const scriptRule = makeRule({
+      name: 'código JS no editor', match: { url: '/api/products', matchType: 'contains', methods: [] },
+      curl: { url: `${origin}/api/products`, method: 'GET', headers: [] },
+      response: { headers: [], body: { type: 'script', code: filterCode } },
+    });
+    await setRules([scriptRule]);
+    const scriptPanel = await browser.newPage();
+    await scriptPanel.setViewport({ width: 1400, height: 1100 });
+    const scriptPanelErrors = [];
+    scriptPanel.on('pageerror', (e) => scriptPanelErrors.push(e.message));
+    await scriptPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${scriptRule.id}`);
+    await delay(500);
+    const scriptOption = await scriptPanel.evaluate(() => [...document.querySelectorAll('.segmented button.active')].some((b) => b.textContent === 'Código JS'));
+    await scriptPanel.click('.pm-send');
+    await delay(800);
+    await scriptPanel.click('.script-test-button');
+    await delay(800);
+    const scriptTest = await scriptPanel.evaluate(() => ({
+      status: document.querySelector('.script-test-status')?.textContent ?? '',
+      output: document.querySelector('.script-test-output')?.textContent ?? '',
+    }));
+    check('UI/código JS: opção ativa e "Testar" mostra o resultado da sandbox',
+      scriptOption && scriptTest.output.includes('Status: 202') && scriptTest.output.includes('"total": 12'), JSON.stringify({ scriptOption, ...scriptTest }));
+    await scriptPanel.evaluate(() => {
+      [...document.querySelectorAll('.pm-response .pm-tabs button')].find((button) => button.textContent === 'Com a regra aplicada')?.click();
+    });
+    await delay(800);
+    const scriptPreview = await scriptPanel.evaluate(() => ({
+      summary: document.querySelector('.rule-preview-summary')?.textContent ?? '',
+      lines: [...document.querySelectorAll('.rule-preview pre.diff > div')].map((line) => `${line.className}|${line.textContent}`),
+    }));
+    check('UI/código JS: "Comparar" roda o código (200 → 202, total no diff)',
+      scriptPreview.summary.includes('200 → 202') && scriptPreview.lines.some((line) => line.startsWith('diff-added') && line.includes('"total": 12')),
+      JSON.stringify(scriptPreview));
+    // Erro no código: o Testar mostra a mensagem.
+    await scriptPanel.evaluate(() => {
+      const textarea = document.querySelector('textarea.script-code');
+      textarea.value = 'return response.json.naoExiste.campo';
+      textarea.dispatchEvent(new Event('input'));
+    });
+    await scriptPanel.click('.script-test-button');
+    await delay(800);
+    const scriptTestError = await scriptPanel.$eval('.script-test-status', (el) => ({ text: el.textContent, isError: el.classList.contains('status-error') }));
+    check('UI/código JS: erro do código aparece no Testar', scriptTestError.isError && scriptTestError.text.includes('TypeError'), JSON.stringify(scriptTestError));
+    await scriptPanel.evaluate(() => {
+      const textarea = document.querySelector('textarea.script-code');
+      textarea.value = textarea.placeholder;
+      textarea.dispatchEvent(new Event('input'));
+      document.querySelector('details.script-help').open = true;
+    });
+    await scriptPanel.click('.script-test-button');
+    await delay(800);
+    const scriptEditorSection = await scriptPanel.evaluateHandle(() => document.querySelector('.script-editor').closest('.editor-subsection'));
+    await scriptEditorSection.screenshot({ path: path.join(screenshotDir, 'editor-codigo-js.png') });
+    check('UI/código JS: sem erros de JavaScript', scriptPanelErrors.length === 0, scriptPanelErrors.join(' | '));
+    await scriptPanel.close();
+    await setRules([]);
+  }
+
+  // ── Injeções de JS/CSS: CSS criado pelo editor muda a cor ao vivo; JS pelo chrome.userScripts grava no localStorage ──
+  {
+    const getInjections = () => worker.evaluate(async () => (await chrome.storage.local.get('webhutt.injections'))['webhutt.injections'] ?? []);
+    const setInjections = (list) => worker.evaluate((l) => chrome.storage.local.set({ 'webhutt.injections': l }), list);
+    const injPanel = await browser.newPage();
+    await injPanel.setViewport({ width: 1400, height: 900 });
+    const injPanelErrors = [];
+    injPanel.on('pageerror', (e) => injPanelErrors.push(e.message));
+    await injPanel.goto(`chrome-extension://${extensionId}/panel.html`);
+    await delay(500);
+    // Injeção CSS criada pelo editor (salvamento automático ao sair do campo).
+    await injPanel.click('#new-injection');
+    await injPanel.waitForSelector('.injection-editor', { timeout: 3000 });
+    await injPanel.click('.injection-editor .editor-title-input', { clickCount: 3 });
+    await injPanel.keyboard.type('Título vermelho');
+    await injPanel.type('.injection-pattern', '/page?inj=');
+    await injPanel.type('.injection-code', '#t { color: rgb(255, 0, 0) !important; }');
+    await injPanel.click('.injection-editor h3');
+    await delay(1600);
+    const [cssInjection] = await getInjections();
+    check('injeção/editor: CSS novo salvo sozinho ao sair do campo', cssInjection?.kind === 'css' && cssInjection.name === 'Título vermelho'
+      && cssInjection.match.url === '/page?inj=' && cssInjection.code.includes('rgb(255, 0, 0)'), JSON.stringify(cssInjection));
+    const sectionRows = await injPanel.$$eval('.injection-section .injection-row .rule-title', (titles) => titles.map((title) => title.textContent));
+    check('injeção/lista: aparece na seção "Injeções" da lista lateral', sectionRows.join() === 'Título vermelho', JSON.stringify(sectionRows));
+    await injPanel.screenshot({ path: path.join(screenshotDir, 'painel-injecao-css.png') });
+
+    const injPage = await browser.newPage();
+    const readTitleColor = () => injPage.$eval('#t', (el) => getComputedStyle(el).color);
+    await injPage.goto(`${origin}/page?inj=1`);
+    await delay(400);
+    check('injeção/CSS: muda a cor do elemento na página que casa', (await readTitleColor()) === 'rgb(255, 0, 0)', await readTitleColor());
+    await injPage.goto(`${origin}/page?outra=1`);
+    await delay(400);
+    check('injeção/CSS: página que não casa fica como está', (await readTitleColor()) !== 'rgb(255, 0, 0)', await readTitleColor());
+    await injPage.goto(`${origin}/page?inj=1`);
+    await delay(400);
+    await injPanel.bringToFront(); // aba em segundo plano não processa o clique
+    await injPanel.click('.injection-row .switch');
+    await delay(700);
+    const colorWhenOff = await readTitleColor();
+    await injPanel.click('.injection-row .switch');
+    await delay(700);
+    const colorWhenOnAgain = await readTitleColor();
+    check('injeção/CSS: desligar remove o CSS da aba aberta e religar devolve', colorWhenOff !== 'rgb(255, 0, 0)' && colorWhenOnAgain === 'rgb(255, 0, 0)',
+      JSON.stringify({ colorWhenOff, colorWhenOnAgain }));
+    const previousGroups = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.groups'))['webhutt.groups']);
+    await worker.evaluate((groups) => chrome.storage.local.set({ 'webhutt.groups': [...(groups ?? []), {
+      id: 'grupo-injecao', name: 'Grupo da injeção', enabled: false, collapsed: false, createdAt: Date.now(),
+    }] }), previousGroups);
+    await setInjections([{ ...(await getInjections())[0], groupId: 'grupo-injecao' }]);
+    await delay(700);
+    check('injeção/grupo: grupo desligado tira o CSS da página', (await readTitleColor()) !== 'rgb(255, 0, 0)', await readTitleColor());
+    await worker.evaluate((groups) => (groups ? chrome.storage.local.set({ 'webhutt.groups': groups }) : chrome.storage.local.remove('webhutt.groups')), previousGroups);
+
+    // JS: fica parado (com aviso no editor) até liberar os scripts de usuário.
+    const now = Date.now();
+    const jsInjection = {
+      id: 'injecao-js', name: 'Flag no localStorage', enabled: true, match: { url: '/page?inj=', matchType: 'contains' }, kind: 'js',
+      code: "localStorage.setItem('webhuttbr-flag', 'ligada');\nwindow.__webhuttbrInjected = (window.__webhuttbrInjected ?? 0) + 1; // comentário na última linha",
+      runAt: 'document_start', createdAt: now, updatedAt: now,
+    };
+    const brokenInjection = { ...jsInjection, id: 'injecao-com-erro', name: 'Com erro', code: "throw new Error('boom');" };
+    await setInjections([jsInjection, brokenInjection]);
+    await delay(400);
+    await injPanel.evaluate(() => [...document.querySelectorAll('.injection-row')].find((row) => row.textContent.includes('Flag no localStorage'))?.click());
+    await delay(300);
+    const isNoticeShown = await injPanel.$('.injection-blocked') !== null;
+    check('injeção/JS: sem "Permitir scripts de usuário", o editor mostra o aviso com o passo a passo', isNoticeShown);
+    await injPanel.screenshot({ path: path.join(screenshotDir, 'painel-injecao-js-bloqueada.png') });
+    // Liga a chave "Permitir scripts de usuário" como o usuário faria em chrome://extensions.
+    const extensionsPage = await browser.newPage();
+    await extensionsPage.goto(`chrome://extensions/?id=${extensionId}`);
+    await delay(500);
+    const allowResult = await extensionsPage.evaluate((id) => chrome.developerPrivate.updateExtensionConfiguration({ extensionId: id, userScriptsAccess: true })
+      .then(() => 'ok', (error) => String(error)), extensionId).catch((error) => String(error));
+    await extensionsPage.close();
+    if (allowResult !== 'ok') {
+      check('injeção/JS: liberar scripts de usuário no headless', false, allowResult);
+    } else {
+      await injPanel.bringToFront();
+      await injPanel.evaluate(() => [...document.querySelectorAll('.injection-blocked .btn')].at(-1)?.click()); // "Verificar de novo"
+      await delay(600);
+      const isNoticeGone = await injPanel.$('.injection-blocked') === null;
+      const registeredIds = await worker.evaluate(async () => (await chrome.userScripts.getScripts()).map((script) => script.id));
+      check('injeção/JS: "Verificar de novo" some com o aviso e registra os scripts', isNoticeGone
+        && registeredIds.includes('webhuttbr-injection-injecao-js'), JSON.stringify({ isNoticeGone, registeredIds }));
+      await injPage.bringToFront();
+      await injPage.goto(`${origin}/page?inj=2`);
+      await delay(300);
+      const jsResult = await injPage.evaluate(() => ({
+        flag: localStorage.getItem('webhuttbr-flag'), runs: window.__webhuttbrInjected, title: document.querySelector('#t')?.textContent,
+      }));
+      check('injeção/JS: grava no localStorage da página, uma vez, e o erro de outra injeção não quebra a página',
+        jsResult.flag === 'ligada' && jsResult.runs === 1 && jsResult.title === 'ORIGINAL', JSON.stringify(jsResult));
+      await injPage.evaluate(() => localStorage.removeItem('webhuttbr-flag'));
+      await injPage.goto(`${origin}/page?outra=2`);
+      await delay(300);
+      const jsOutside = await injPage.evaluate(() => ({ flag: localStorage.getItem('webhuttbr-flag'), runs: window.__webhuttbrInjected ?? null }));
+      check('injeção/JS: página que não casa não roda o script', jsOutside.flag === null && jsOutside.runs === null, JSON.stringify(jsOutside));
+      await setInjections([{ ...jsInjection, enabled: false }]);
+      await delay(500);
+      const idsAfterOff = await worker.evaluate(async () => (await chrome.userScripts.getScripts()).map((script) => script.id));
+      check('injeção/JS: desligar tira o registro do chrome.userScripts', idsAfterOff.length === 0, JSON.stringify(idsAfterOff));
+    }
+    check('injeção/painel: sem erros de JavaScript', injPanelErrors.length === 0, injPanelErrors.join(' | '));
+    await setInjections([]);
+    await injPage.close();
+    await injPanel.close();
   }
 
   // ── Breakpoint (pausar e editar, motor CDP) e limite de banda (os dois motores) ──

@@ -1,0 +1,97 @@
+/**
+ * Código JS das regras ("Código JS" no body): o service worker não pode usar eval no MV3, então
+ * manda o código para a sandbox, embutida num documento offscreen criado sob demanda.
+ * Serve aos dois motores: o CDP chama direto; o motor página pede pelo content script
+ * (`runRuleScript`), mandando só o id da regra: o código não passa pelo mundo da página.
+ */
+import { t } from '../shared/i18n';
+import { buildPageRulesPayload } from '../shared/page-rules';
+import { resolveRuleForHit } from '../shared/response-sequence';
+import { type ScriptArgumentsInput, SCRIPT_TIMEOUT_MS, buildScriptArguments, convertScriptOutcome } from '../shared/script-action';
+import type { RuleScriptRunRequest, RuleScriptRunResponse, RuntimeMessage, ScriptOutcome, ScriptResult } from '../shared/types';
+import { getCachedListenState } from './capture-recorder';
+import { getCachedRules, getCachedSettings } from './rules-cache';
+
+const OFFSCREEN_URL = 'offscreen.html';
+/** Folga além do tempo do código para a resposta do offscreen chegar. */
+const OFFSCREEN_RESPONSE_GRACE_MS = 3000;
+
+let offscreenCreation: Promise<void> | undefined;
+
+async function hasOffscreenDocument(): Promise<boolean> {
+  const contexts = await chrome.runtime.getContexts({
+    contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
+    documentUrls: [chrome.runtime.getURL(OFFSCREEN_URL)],
+  });
+  return contexts.length > 0;
+}
+
+/** Cria o documento offscreen se ainda não existe (um pedido por vez: criar dois dá erro). */
+function ensureOffscreenDocument(): Promise<void> {
+  offscreenCreation ??= (async () => {
+    if (await hasOffscreenDocument()) return;
+    await chrome.offscreen.createDocument({
+      url: OFFSCREEN_URL,
+      reasons: [chrome.offscreen.Reason.IFRAME_SCRIPTING],
+      justification: 'Roda o código JS das regras numa página sandbox (eval é proibido no service worker).',
+    });
+  })().finally(() => { offscreenCreation = undefined; });
+  return offscreenCreation;
+}
+
+/** Fecha o offscreen que não respondeu; o próximo pedido cria outro. */
+async function closeUnresponsiveOffscreenDocument(): Promise<void> {
+  try {
+    if (await hasOffscreenDocument()) await chrome.offscreen.closeDocument();
+  } catch {
+    // Já fechado.
+  }
+}
+
+async function runScriptInOffscreen(code: string, input: ScriptArgumentsInput): Promise<ScriptOutcome> {
+  await ensureOffscreenDocument();
+  const message: RuntimeMessage = { type: 'runScriptInOffscreen', code, args: buildScriptArguments(input), timeoutMs: SCRIPT_TIMEOUT_MS };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<ScriptOutcome>((resolve) => {
+    timer = setTimeout(() => {
+      void closeUnresponsiveOffscreenDocument();
+      resolve({ ok: false, error: 'timeout', isTimeout: true });
+    }, SCRIPT_TIMEOUT_MS + OFFSCREEN_RESPONSE_GRACE_MS);
+  });
+  try {
+    const response = chrome.runtime.sendMessage(message) as Promise<ScriptOutcome | undefined>;
+    const outcome = await Promise.race([response, timeout]);
+    return outcome ?? { ok: false, error: t('script.errorUnavailable') };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Roda o código e devolve body/status/headers. Lança erro (do código, do retorno inválido ou do
+ * tempo esgotado): quem chama segue com a resposta original.
+ */
+export async function runBodyScript(code: string, input: ScriptArgumentsInput): Promise<ScriptResult> {
+  return convertScriptOutcome(await runScriptInOffscreen(code, input));
+}
+
+/**
+ * Pedido do motor página. Só roda regra que vale para a aba que pediu (a mesma lista que a aba
+ * recebe), no passo da sequência da chamada informada.
+ */
+export async function runRuleScriptForTab(tabId: number, run: RuleScriptRunRequest): Promise<RuleScriptRunResponse> {
+  try {
+    const [rules, settings, listenState] = await Promise.all([getCachedRules(), getCachedSettings(), getCachedListenState()]);
+    const isRuleForTab = buildPageRulesPayload(tabId, rules, settings, listenState).rules.some((r) => r.id === run.ruleId);
+    const rule = isRuleForTab ? rules.find((r) => r.id === run.ruleId) : undefined;
+    if (!rule) return { ok: false, error: t('script.errorRuleNotFound') };
+    const resolved = resolveRuleForHit(rule, Math.max(1, Math.floor(run.hitCount)));
+    if (resolved.response.body.type !== 'script') return { ok: false, error: t('script.errorRuleNotFound') };
+    const result = await runBodyScript(resolved.response.body.code, {
+      request: run.request, response: run.response, hitCount: run.hitCount, rule: resolved,
+    });
+    return { ok: true, result };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}

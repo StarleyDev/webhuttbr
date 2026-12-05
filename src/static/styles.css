@@ -1483,3 +1483,71 @@ a.popup-icon-btn { display: inline-flex; align-items: center; justify-content: c
 .editor .throttle-field { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--text-muted); }
 .editor label.field.breakpoint-timeout-field { flex-direction: row; align-items: center; gap: 8px; }
 .help.breakpoint-rule-note { color: var(--warn); }
+
+/* ───── escopo por domínio ───── */
+.badge-domain { text-transform: none; letter-spacing: 0; background: rgb(20 184 166 / .15); color: #5eead4; border-color: rgb(20 184 166 / .3); max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-palette='light'] .badge-domain { background: #ccfbf1; color: #115e59; }
+.domain-scope-editor { gap: 6px; margin-top: 6px; }
+.domain-scope-suggestions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.domain-scope-suggestion {
+  border: 1px dashed var(--border); background: transparent; color: var(--text-muted); border-radius: 999px;
+  padding: 1px 8px; font-size: 11px; cursor: pointer;
+}
+.domain-scope-suggestion:hover { color: var(--text); border-color: var(--accent); }
+/* ───── WebSocket / SSE (modo stream) ───── */
+.editor .stream-cdp-warning { display: flex; align-items: center; gap: 6px; }
+.editor .stream-message { border: 1px solid var(--border); border-radius: 8px; padding: 10px; background: var(--bg-sunken); gap: 8px; }
+.editor .stream-message-head { align-items: flex-end; gap: 8px; }
+.editor .stream-message-number { align-self: center; min-width: 28px; font-size: 11px; color: var(--text-muted); }
+.editor .stream-message-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.editor .stream-message-delay { width: 110px; }
+.editor .stream-message-event { width: 100%; }
+.editor .stream-message-data { width: 100%; min-height: 56px; resize: vertical; }
+.editor .stream-options { gap: 16px; }
+/* ───── Código JS na resposta ───── */
+textarea.script-code { min-height: 180px; tab-size: 2; white-space: pre; overflow-wrap: normal; overflow-x: auto; font: 12px/1.55 var(--mono); }
+.script-test-output { white-space: pre-wrap; word-break: break-word; }
+details.script-help > summary { cursor: pointer; list-style: none; color: var(--text-muted); }
+details.script-help > summary::-webkit-details-marker { display: none; }
+details.script-help > summary::before { content: '▸'; display: inline-block; margin-right: 6px; transition: transform .12s; }
+details.script-help[open] > summary::before { transform: rotate(90deg); }
+.script-help-list { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.log-script-error { word-break: break-word; }
+/* ───── Cookies, User-Agent e resposta com arquivo local ───── */
+/* Duas linhas: nome, valor (largo) e remover; embaixo path, validade e SameSite. */
+.editor .list-row.set-cookie-row {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto; padding-bottom: 8px; border-bottom: 1px dashed var(--border);
+}
+.set-cookie-row > :nth-child(2) { grid-column: span 2; }
+.set-cookie-row > .kv-remove-button { grid-column: 4; grid-row: 1; }
+.user-agent-select { max-width: 320px; }
+.engine-note { display: flex; gap: 6px; align-items: flex-start; }
+.engine-note svg { flex: none; margin-top: 2px; }
+.file-body-row { align-items: center; gap: 12px; }
+.file-body-info {
+  display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0;
+  padding: 10px 12px; border-radius: var(--radius); background: var(--bg-sunken); border: 1px solid var(--border);
+}
+.file-body-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.file-body-name { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* ───── Injeções de JS/CSS (src/panel/injections-view.ts) ───── */
+.injection-section .group-header { cursor: pointer; }
+.injection-section .group-name svg.icon { width: 14px; height: 14px; flex-shrink: 0; color: var(--tone-incoming); }
+.injection-section .group-add { margin-left: 2px; }
+.injection-blocked-icon { display: flex; }
+.injection-kind {
+  display: inline-block; padding: 0 4px; border-radius: 4px; font: 700 10px/14px var(--mono);
+  background: color-mix(in srgb, var(--tone-incoming) 18%, transparent); color: var(--tone-incoming);
+}
+.injection-kind-css { background: color-mix(in srgb, var(--tone-ref) 18%, transparent); color: var(--tone-ref); }
+.badge.badge-injection-group, .badge.badge-injection-run-at { text-transform: none; letter-spacing: 0; }
+.injection-pattern-row { display: flex; gap: 8px; align-items: center; }
+.editor .injection-pattern-row select { width: auto; flex-shrink: 0; }
+.editor .injection-pattern-row input { flex: 1; min-width: 0; }
+.editor textarea.injection-code { min-height: 260px; tab-size: 2; white-space: pre; overflow-wrap: normal; overflow-x: auto; }
+.injection-options-grid { align-items: start; }
+.injection-blocked { border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: color-mix(in srgb, var(--warn) 8%, var(--bg-elevated)); }
+.injection-blocked-title { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--warn); }
+.injection-blocked p { margin: 0; line-height: 1.5; }
+.injection-blocked-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; line-height: 1.5; }
+.popup-injections-count { margin-left: 6px; color: var(--tone-incoming); }

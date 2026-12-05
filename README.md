@@ -59,21 +59,26 @@ Everything below is built, tested end to end in a real browser, and in the exten
 | **Responses in sequence** | The 1st call gets one response, the 2nd another, the 3rd another: *fail, fail, succeed* in a single rule, repeating the last one or starting over. |
 | **Only when the server responds** | In change mode, touch only `5xx` responses (or `500, 502-504`) and swap the error for a friendly message; everything else arrives as it came. |
 | **Change, mock or fail** | *Change the real response*: the request goes to the server and what comes back is changed. *Mock*: the request never leaves the browser and the rule is the answer. *Network failure*: offline, timeout, connection refused, or a request that never answers. |
+| **WebSocket / SSE** | *WebSocket / SSE* mode (Page engine): simulate a WebSocket or EventSource with no server (messages with delays, named SSE events, loop, close at the end) or connect for real and change each incoming message (replace, JSON fields, regex). |
 | **Change the request** | Before it leaves: **redirect** to another URL (production → `localhost`; with *starts with* only the prefix is swapped, regex groups keep the path), set or remove headers and query params, rewrite the body. |
 | **Dynamic mocks** | Turn on variables and the rule fills `{{now}}`, `{{date +1d}}`, `{{uuid}}`, `{{randomName}}`, `{{randomEmail}}`, `{{query.id}}`, `{{header.authorization}}`, `{{body.user.id}}`, `{{hit}}` or `{{vars.baseUrl}}` (from the group) on every request. |
 | **Body** | Keep it, replace it all, **change JSON fields by path** (`data.items[0].price`, `$` for the whole document), or swap with a regex. With the *Send* response, the regex shows its matches and the result live, and **Pick a field** builds the JSON path in one click. Switching between the options keeps what you typed. In *Replace*, shortcuts insert `{{…}}` variables at the cursor and a badge tells you live whether the JSON is valid. |
+| **JS code on the response** | A body option where you write a function `async (request, response, context)` that returns the new body (or `{ status, headers, body }`), to paginate, filter, sum or generate data with logic. It runs in an extension sandbox (offscreen document), never in the page: no network, no site DOM and no `chrome.*`; an error or more than 2 s keeps the original response and logs the error. **Test with the Send response** shows the result before saving. |
 | **Status, headers, delay** | Turn a 200 into a 401, add or override headers, or hold the response for a few seconds to see your spinners. |
 | **Pause to edit, slow connection** | *Pause to edit* (CDP engine) stops the request on the way out and/or back so you change method, URL, headers, body or status live in the **Paused** tab — then continue, continue unchanged or abort (it continues by itself after 60 s). A **bandwidth limit** (slow 3G 50 kbps, 3G 200, 4G 1500) makes the body arrive bit by bit. |
+| **Cookies, User-Agent, local file** | Set or remove the **cookies sent** and set **cookies on the response** (path, max-age, SameSite); swap the **User-Agent** with a preset (iPhone, Android, Googlebot, IE11) or your own; serve a **file from disk** (up to 2 MB) as the response, with its Content-Type — a local `.js` or `.json` in place of production. With the Full engine all of it is real headers and works for scripts, images and fonts; with Page the browser only allows `document.cookie` (same host, no HttpOnly), no User-Agent, and files on fetch/XHR. |
 | **Preview before saving** | *With the rule applied* compares the real response with what the page will receive: original status → new, delay and the body line by line (honors the sequence and *Only when the server responds*). Closed the panel without saving? The draft comes back when you reopen it. `Ctrl+S` saves, `Ctrl+Enter` sends. |
 | **Rules that fail safe** | A rule that cannot be applied lets the original response through — a broken rule never breaks the site. |
+| **Inject JS and CSS into pages** | Snippets that run on every page whose URL matches a pattern — turn on a `localStorage` feature flag, hide a banner, fill in a test form. CSS applies to open tabs right away and leaves when turned off; JavaScript runs in the page through Chrome's user scripts API (turn on *Allow User Scripts* in the extension details — the editor shows how). Same groups, exported with the rules. |
 
-### Two engines, two scopes
+### Two engines, three scopes
 
 | | |
 |---|---|
 | **Page (fetch/XHR)** | Swaps the site's JavaScript calls inside the page. No warning, nothing to attach. |
 | **Full (CDP)** | Uses the DevTools protocol: HTML, scripts, CSS, images and fetch/XHR. The browser shows its debugging bar while it is on; closing the bar pauses it, and the popup offers *Resume*. |
 | **Global or one tab** | A rule applies to every tab, or only to the tab you picked. When that tab closes, the rule turns itself off and can be linked to another tab. |
+| **Page domain** | A rule applies only while the tab's open page is on a host such as `*.mysite.com` or `localhost:3000`, in any tab, whatever host the request goes to. |
 
 ### Listen, then click
 
