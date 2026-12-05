@@ -12,6 +12,7 @@ import {
 import { buildRulePartialFromExchange, convertExchangeToCurlRequest } from '../shared/capture-to-rule';
 import { buildCurlCommand } from '../shared/curl-parser';
 import { createElement, downloadJsonFile, formatTime, getElementById, showToast } from '../shared/dom';
+import { focusElementByKey, getFocusedElementKey, moveFocusBetweenItems } from '../shared/dom';
 import { buildHarFromExchanges } from '../shared/har-export';
 import { maskCapturedExchange, maskCapturedExchangeBodies, maskCurlRequest, maskSensitiveText } from '../shared/sensitive-data';
 import { createIcon } from '../shared/icons';
@@ -423,12 +424,17 @@ function renderExchangeItem(exchange: CapturedExchange): HTMLElement {
     role: 'button',
     tabindex: '0',
     'data-exchange-id': exchange.id,
+    'data-focus-key': `exchange:${exchange.id}`,
+    'aria-current': exchange.id === selectedExchangeId ? 'true' : undefined,
     title: [exchange.resourceType, size].filter(Boolean).join(' · '),
     onclick: () => selectExchange(exchange.id),
     onkeydown: (e: Event) => {
       if (e instanceof KeyboardEvent && (e.key === 'Enter' || e.key === ' ')) {
         e.preventDefault();
         selectExchange(exchange.id);
+      } else if (e instanceof KeyboardEvent) {
+        // Setas ↑/↓ andam pela lista (Enter abre o detalhe).
+        moveFocusBetweenItems(getElementById('listen-list'), '.listen-item', e);
       }
     },
   },
@@ -471,12 +477,15 @@ function renderExchangeList(): void {
   }
 
   const visible = filtered.slice(-MAX_VISIBLE_ROWS).reverse();
+  // O redesenho (seleção ou chegada de requisições) não tira o foco do item em que o teclado estava.
+  const focusKey = getFocusedElementKey(container);
   container.replaceChildren(
     ...visible.map(renderExchangeItem),
     ...(filtered.length > MAX_VISIBLE_ROWS
       ? [createElement('div', { class: 'muted small', style: 'padding: 8px 12px' }, t('listen.showingRecent', { count: MAX_VISIBLE_ROWS }))]
       : []),
   );
+  focusElementByKey(container, focusKey);
 }
 
 let detailRenderScheduled = false;

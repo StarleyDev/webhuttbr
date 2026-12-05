@@ -55,10 +55,34 @@ function renderSegmented<T extends string>(
       createElement('button', {
         type: 'button',
         class: option.value === current ? 'active' : '',
+        'aria-pressed': String(option.value === current),
         title: option.title,
         onclick: () => onSelect(option.value),
       }, option.label),
     ),
+  );
+}
+
+/**
+ * Modo da regra: grade 2×2 de cartões (título + 1 linha de descrição), que cabe na coluna estreita
+ * do editor sem quebrar os rótulos. A descrição vai em `data-description` (desenhada pelo CSS): o
+ * texto do botão continua só o título. Mantém `.segmented` e `button.active`.
+ */
+function renderModeCards(
+  options: Array<{ value: RuleMode; label: string; description: string; title: string }>,
+  current: RuleMode,
+  onSelect: (value: RuleMode) => void,
+): HTMLElement {
+  return createElement('div', { class: 'segmented mode-cards', role: 'group', 'aria-label': t('editor.mode') },
+    ...options.map((option) => createElement('button', {
+      type: 'button',
+      class: `mode-card ${option.value === current ? 'active' : ''}`,
+      'aria-pressed': String(option.value === current),
+      'data-mode': option.value,
+      'data-description': option.description,
+      title: option.title,
+      onclick: () => onSelect(option.value),
+    }, option.label)),
   );
 }
 
@@ -378,12 +402,12 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
     ),
     createElement('div', { class: 'stack editor-mode' },
       createElement('span', { class: 'editor-label' }, t('editor.mode')),
-      renderSegmented<RuleMode>(
+      renderModeCards(
         [
-          { value: 'modify', label: t('editor.modeModify') },
-          { value: 'mock', label: t('editor.modeMock') },
-          { value: 'fail', label: t('editor.modeFail') },
-          { value: 'stream', label: t('editor.modeStream'), title: t('editor.modeStreamTitle') },
+          { value: 'modify', label: t('editor.modeModify'), description: t('editor.modeModifyShort'), title: modeHelp.modify },
+          { value: 'mock', label: t('editor.modeMock'), description: t('editor.modeMockShort'), title: modeHelp.mock },
+          { value: 'fail', label: t('editor.modeFail'), description: t('editor.modeFailShort'), title: modeHelp.fail },
+          { value: 'stream', label: t('editor.modeStream'), description: t('editor.modeStreamShort'), title: t('editor.modeStreamTitle') },
         ],
         draft.mode,
         (mode) => {
@@ -392,7 +416,6 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
           if (mode === 'stream') draft.stream ??= createEmptyStreamMock();
           commitDraftChange();
         },
-        true,
       ),
       createElement('span', { class: 'help' }, modeHelp[draft.mode]),
     ),

@@ -15,7 +15,7 @@ export interface WelcomeActions {
 }
 
 function renderWelcomeDialog(actions: WelcomeActions, onClosed: () => void): void {
-  const dialog = createElement('dialog', { class: 'welcome-dialog', 'aria-labelledby': 'welcome-title' });
+  const dialog = createElement('dialog', { class: 'welcome-dialog', 'aria-labelledby': 'welcome-title', 'aria-describedby': 'welcome-points' });
   /** Grava que foi vista e tira do DOM. Também no evento `close` (Esc), que chega depois, numa outra tarefa. */
   const dismissWelcome = () => {
     if (!dialog.isConnected) return;
@@ -38,7 +38,7 @@ function renderWelcomeDialog(actions: WelcomeActions, onClosed: () => void): voi
         createElement('button', { class: 'icon-button', type: 'button', id: 'welcome-close', title: t('welcome.close'), 'aria-label': t('welcome.close'), onclick: closeAndRun() },
           createIcon('x', { size: 16 })),
       ),
-      createElement('ul', { class: 'welcome-points' },
+      createElement('ul', { class: 'welcome-points', id: 'welcome-points' },
         createElement('li', {}, t('welcome.point1')),
         createElement('li', {}, t('welcome.point2')),
         createElement('li', {}, t('welcome.point3')),
@@ -54,8 +54,9 @@ function renderWelcomeDialog(actions: WelcomeActions, onClosed: () => void): voi
           createIcon('layout-template'), t('welcome.startWithScenario')),
         createElement('button', { class: 'btn', type: 'button', id: 'welcome-record', onclick: closeAndRun(actions.onRecordTraffic) },
           createIcon('radio', { tone: 'incoming' }), t('welcome.recordTraffic')),
+        // Ação (abre a aba Ajuda), não navegação: papel de botão para o leitor de tela.
         createElement('a', {
-          href: '#', class: 'welcome-help-link', id: 'welcome-help',
+          href: '#', class: 'welcome-help-link', id: 'welcome-help', role: 'button',
           onclick: (e: Event) => { e.preventDefault(); closeAndRun(actions.onOpenHelp)(); },
         }, createIcon('help', { size: 12 }), t('welcome.openHelp')),
       ),

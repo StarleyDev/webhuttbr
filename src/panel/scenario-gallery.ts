@@ -3,7 +3,7 @@
  * URL/API e o painel cria um grupo ligado com as regras do cenário, no topo da lista (prioridade).
  */
 import { runInDialogQueue } from '../shared/app-dialog';
-import { createElement } from '../shared/dom';
+import { createElement, moveFocusBetweenItems } from '../shared/dom';
 import { t, type TranslationKey } from '../shared/i18n';
 import { createIcon } from '../shared/icons';
 import { createRuleBehaviorBadges } from '../shared/rule-badges';
@@ -64,9 +64,15 @@ export function openScenarioGallery(options: ScenarioGalleryOptions): Promise<vo
 }
 
 function renderScenarioGallery(options: ScenarioGalleryOptions, onClosed: () => void): void {
-  const dialog = createElement('dialog', { class: 'scenario-gallery-dialog', 'aria-labelledby': 'scenario-gallery-title' });
+  const dialog = createElement('dialog', {
+    class: 'scenario-gallery-dialog', 'aria-labelledby': 'scenario-gallery-title', 'aria-describedby': 'scenario-gallery-subtitle',
+  });
   const details = createElement('div', { class: 'scenario-details stack hidden' });
-  const grid = createElement('div', { class: 'scenario-grid' });
+  // Setas ↑/↓ (e Home/End) andam pelos cartões; Enter/Espaço escolhem (são <button>).
+  const grid = createElement('div', {
+    class: 'scenario-grid', role: 'group', 'aria-labelledby': 'scenario-gallery-title',
+    onkeydown: (e: Event) => moveFocusBetweenItems(grid, '.scenario-card', e as KeyboardEvent),
+  });
   const closed = new Promise<void>((resolve) => {
     dialog.addEventListener('close', () => {
       dialog.remove();
@@ -153,8 +159,11 @@ function renderScenarioGallery(options: ScenarioGalleryOptions, onClosed: () => 
     renderDetails();
   };
 
-  grid.append(...SCENARIO_TEMPLATES.map((template) => {
-    const card = createElement('button', { class: 'scenario-card', type: 'button', 'data-scenario': template.id, 'aria-pressed': 'false' },
+  grid.append(...SCENARIO_TEMPLATES.map((template, index) => {
+    // O foco abre no 1º cartão (não no X): quem usa teclado já começa escolhendo.
+    const card = createElement('button', {
+      class: 'scenario-card', type: 'button', 'data-scenario': template.id, 'aria-pressed': 'false', autofocus: index === 0,
+    },
       createElement('span', { class: 'scenario-card-icon' }, createIcon(template.icon, { size: 16, tone: template.tone })),
       createElement('span', { class: 'scenario-card-text' },
         createElement('span', { class: 'scenario-card-title' }, t(template.titleKey)),
@@ -172,7 +181,7 @@ function renderScenarioGallery(options: ScenarioGalleryOptions, onClosed: () => 
         createElement('button', { class: 'icon-button', type: 'button', title: t('scenarios.close'), 'aria-label': t('scenarios.close'), onclick: () => dialog.close() },
           createIcon('x', { size: 16 })),
       ),
-      createElement('div', { class: 'help' }, t('scenarios.subtitle')),
+      createElement('div', { class: 'help', id: 'scenario-gallery-subtitle' }, t('scenarios.subtitle')),
       grid,
       details,
     ),

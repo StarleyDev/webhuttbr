@@ -145,6 +145,10 @@ at the right place — the panel you already have open is reused, not duplicated
 the panel and popup · **seven color palettes**, with *Capybara*, the mascot's orange, as the
 default · a **Help** tab that explains every part and its limits, one click from the **?** in the popup.
 
+**Keyboard and contrast:** every action is reachable with Tab and a visible focus ring, ↑/↓ walk the
+rule list, Enter opens a rule, Esc closes menus, and all seven palettes pass WCAG AA contrast
+(checked by `scripts/contrast-check.mjs` on every `npm run check`).
+
 ## Your data stays yours
 
 WebHuttBr has no backend. Rules, recordings and the log live in this browser's extension storage

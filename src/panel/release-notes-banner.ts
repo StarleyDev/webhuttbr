@@ -21,7 +21,10 @@ export async function renderReleaseNotesBanner(): Promise<void> {
   banner.replaceChildren(
     createIcon('wand', { size: 14, tone: 'outgoing' }),
     createElement('span', {}, t('releaseNotes.title', { version })),
-    createElement('a', { href: CHANGELOG_URL, target: '_blank', rel: 'noopener', class: 'release-notes-link' }, t('releaseNotes.link')),
+    createElement('a', {
+      href: CHANGELOG_URL, target: '_blank', rel: 'noopener', class: 'release-notes-link',
+      'aria-label': `${t('releaseNotes.link')} — ${t('releaseNotes.title', { version })}`,
+    }, t('releaseNotes.link')),
     createElement('button', {
       class: 'icon-button release-notes-dismiss', type: 'button', title: t('releaseNotes.dismiss'), 'aria-label': t('releaseNotes.dismiss'),
       onclick: () => void removePendingReleaseNotesVersion(),

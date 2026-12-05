@@ -14,6 +14,7 @@ import { type ScriptArgumentsInput, SCRIPT_TIMEOUT_MS, buildScriptArguments, con
 import type { RuleScriptRunRequest, RuleScriptRunResponse, RuntimeMessage, ScriptOutcome, ScriptResult } from '../shared/types';
 import { getCachedListenState } from './capture-recorder';
 import { getCachedRules, getCachedSettings } from './rules-cache';
+import { waitForSavedLanguage } from './service-worker-language';
 
 const OFFSCREEN_URL = 'offscreen.html';
 /** Folga além do tempo do código para a resposta do offscreen chegar. */
@@ -52,7 +53,7 @@ async function closeOffscreenDocument(): Promise<void> {
 }
 
 async function runScriptInOffscreen(code: string, input: ScriptArgumentsInput): Promise<ScriptOutcome> {
-  await ensureOffscreenDocument();
+  await Promise.all([ensureOffscreenDocument(), waitForSavedLanguage()]);
   const message: RuntimeMessage = { type: 'runScriptInOffscreen', code, args: buildScriptArguments(input), timeoutMs: SCRIPT_TIMEOUT_MS };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<ScriptOutcome>((resolve) => {
@@ -76,6 +77,7 @@ async function runScriptInOffscreen(code: string, input: ScriptArgumentsInput): 
  */
 export async function runBodyScript(code: string, input: ScriptArgumentsInput): Promise<ScriptResult> {
   if (!(await hasOptionalPermission('offscreen'))) throw new Error(t('permissions.scriptMissingError'));
+  // runScriptInOffscreen espera o idioma salvo: o erro (tempo esgotado, retorno inválido) sai nele.
   return convertScriptOutcome(await runScriptInOffscreen(code, input));
 }
 
@@ -85,7 +87,9 @@ export async function runBodyScript(code: string, input: ScriptArgumentsInput): 
  */
 export async function runRuleScriptForTab(tabId: number, run: RuleScriptRunRequest): Promise<RuleScriptRunResponse> {
   try {
-    const [rules, settings, listenState] = await Promise.all([getCachedRules(), getCachedSettings(), getCachedListenState()]);
+    const [rules, settings, listenState] = await Promise.all([
+      getCachedRules(), getCachedSettings(), getCachedListenState(), waitForSavedLanguage(),
+    ]);
     const isRuleForTab = buildPageRulesPayload(tabId, rules, settings, listenState).rules.some((r) => r.id === run.ruleId);
     const rule = isRuleForTab ? rules.find((r) => r.id === run.ruleId) : undefined;
     if (!rule) return { ok: false, error: t('script.errorRuleNotFound') };

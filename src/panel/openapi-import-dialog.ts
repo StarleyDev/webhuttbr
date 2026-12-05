@@ -5,7 +5,7 @@
  * confirmação: acima de OPENAPI_PRESELECT_LIMIT operações, a lista começa sem nenhuma marcada.
  */
 import { runInDialogQueue } from '../shared/app-dialog';
-import { createElement } from '../shared/dom';
+import { createElement, moveFocusBetweenItems } from '../shared/dom';
 import { t } from '../shared/i18n';
 import type { OpenApiDocumentInfo, OpenApiHostMode } from '../shared/importers';
 
@@ -31,10 +31,10 @@ function createOpenApiImportDialog(info: OpenApiDocumentInfo): Promise<OpenApiIm
     let hostMode: OpenApiHostMode = info.serverUrl ? 'server' : 'any';
     let choice: OpenApiImportChoice | undefined;
 
-    const dialog = createElement('dialog', { class: 'openapi-import-dialog' });
+    const dialog = createElement('dialog', { class: 'openapi-import-dialog', 'aria-labelledby': 'openapi-import-title' });
     const counter = createElement('div', { class: 'small muted openapi-import-counter' });
     const confirmButton = createElement('button', {
-      class: 'btn btn-primary', 'data-action': 'confirm-openapi-import',
+      class: 'btn btn-primary', type: 'button', 'data-action': 'confirm-openapi-import',
       onclick: () => {
         choice = { operationKeys: info.operations.map((op) => op.key).filter((key) => selected.has(key)), hostMode };
         dialog.close();
@@ -46,7 +46,10 @@ function createOpenApiImportDialog(info: OpenApiDocumentInfo): Promise<OpenApiIm
     });
 
     const rows = info.operations.map((operation) => {
-      const checkbox = createElement('input', { type: 'checkbox', checked: selected.has(operation.key), 'data-operation-key': operation.key });
+      const checkbox = createElement('input', {
+        type: 'checkbox', checked: selected.has(operation.key), 'data-operation-key': operation.key,
+        'aria-label': `${operation.method} ${operation.path}`,
+      });
       checkbox.addEventListener('change', () => {
         if (checkbox.checked) selected.add(operation.key);
         else selected.delete(operation.key);
@@ -92,18 +95,22 @@ function createOpenApiImportDialog(info: OpenApiDocumentInfo): Promise<OpenApiIm
     const hostButtons = (['server', 'any'] as const).map((mode) => createElement('button', {
       type: 'button',
       class: mode === hostMode ? 'active' : '',
+      'aria-pressed': String(mode === hostMode),
       'data-host-mode': mode,
       disabled: mode === 'server' && !info.serverUrl,
       title: mode === 'server' ? (info.serverUrl ?? t('openapi.hostServerMissing')) : t('openapi.hostAnyHelp'),
       onclick: () => {
         hostMode = mode;
-        hostButtons.forEach((button) => button.classList.toggle('active', button.dataset.hostMode === mode));
+        hostButtons.forEach((button) => {
+          button.classList.toggle('active', button.dataset.hostMode === mode);
+          button.setAttribute('aria-pressed', String(button.dataset.hostMode === mode));
+        });
       },
     }, mode === 'server' ? t('openapi.hostServer') : t('openapi.hostAny')));
 
     dialog.append(
       createElement('div', { class: 'stack' },
-        createElement('h3', {}, t('openapi.dialogTitle')),
+        createElement('h3', { id: 'openapi-import-title' }, t('openapi.dialogTitle')),
         createElement('div', { class: 'openapi-import-api' },
           createElement('strong', {}, info.title || 'OpenAPI'),
           info.version ? createElement('span', { class: 'badge' }, info.version) : null,
@@ -112,18 +119,22 @@ function createOpenApiImportDialog(info: OpenApiDocumentInfo): Promise<OpenApiIm
         createElement('div', { class: 'help' }, t('openapi.dialogHelp', { count: info.operations.length })),
         createElement('div', { class: 'field openapi-import-host' },
           createElement('span', { class: 'small' }, t('openapi.hostLabel')),
-          createElement('div', { class: 'segmented' }, ...hostButtons),
+          createElement('div', { class: 'segmented', role: 'group', 'aria-label': t('openapi.hostLabel') }, ...hostButtons),
           createElement('div', { class: 'help mono openapi-import-server' }, info.serverUrl ?? t('openapi.hostServerMissing')),
         ),
         createElement('div', { class: 'row openapi-import-toolbar' },
           createElement('label', { class: 'openapi-select-all' }, selectAll, t('openapi.selectAll')),
           filter,
         ),
-        createElement('div', { class: 'openapi-operation-list' }, ...rows.map((item) => item.row)),
+        // Setas ↑/↓ andam pelas operações visíveis (Espaço marca/desmarca).
+        createElement('div', {
+          class: 'openapi-operation-list', role: 'group', 'aria-label': t('openapi.dialogTitle'),
+          onkeydown: (e: Event) => moveFocusBetweenItems(e.currentTarget as HTMLElement, 'input[data-operation-key]', e as KeyboardEvent),
+        }, ...rows.map((item) => item.row)),
         counter,
         createElement('div', { class: 'row' },
           confirmButton,
-          createElement('button', { class: 'btn', 'data-action': 'cancel-openapi-import', onclick: () => dialog.close() }, t('common.cancel')),
+          createElement('button', { class: 'btn', type: 'button', 'data-action': 'cancel-openapi-import', onclick: () => dialog.close() }, t('common.cancel')),
         ),
       ),
     );

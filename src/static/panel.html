@@ -90,14 +90,14 @@
       <a class="icon-button brand-share" id="share-app" href="https://web.huttbr.com/" target="_blank" rel="noopener" title="Compartilhar o WebHuttBr" data-i18n-title="brand.shareTitle" data-icon="share" data-tone="ref"></a>
     </div>
     <nav class="view-tabs" role="tablist">
-      <button class="btn active" data-view="rules" data-icon="clipboard" data-i18n="tab.rules">Regras</button>
-      <button class="btn" data-view="listen" data-icon="radio" data-i18n="tab.listen">Escuta</button>
-      <button class="btn" data-view="collections" data-icon="folder" data-i18n="tab.collections">Coleções</button>
-      <button class="btn" data-view="sessions" data-icon="video" data-i18n="tab.sessions">Sessões</button>
-      <button class="btn" data-view="log" data-icon="clock" data-i18n="tab.log">Log</button>
-      <button class="btn hidden" data-view="pauses" data-icon="pause" data-i18n="tab.pauses">Pausas</button>
-      <button class="btn" data-view="settings" data-icon="settings" data-i18n="tab.settings">Configurações</button>
-      <button class="btn" data-view="help" data-icon="help" data-i18n="tab.help">Ajuda</button>
+      <button class="btn active" data-view="rules" role="tab" aria-selected="true" data-icon="clipboard" data-i18n="tab.rules">Regras</button>
+      <button class="btn" data-view="listen" role="tab" aria-selected="false" data-icon="radio" data-i18n="tab.listen">Escuta</button>
+      <button class="btn" data-view="collections" role="tab" aria-selected="false" data-icon="folder" data-i18n="tab.collections">Coleções</button>
+      <button class="btn" data-view="sessions" role="tab" aria-selected="false" data-icon="video" data-i18n="tab.sessions">Sessões</button>
+      <button class="btn" data-view="log" role="tab" aria-selected="false" data-icon="clock" data-i18n="tab.log">Log</button>
+      <button class="btn hidden" data-view="pauses" role="tab" aria-selected="false" data-icon="pause" data-i18n="tab.pauses">Pausas</button>
+      <button class="btn" data-view="settings" role="tab" aria-selected="false" data-icon="settings" data-i18n="tab.settings">Configurações</button>
+      <button class="btn" data-view="help" role="tab" aria-selected="false" data-icon="help" data-i18n="tab.help">Ajuda</button>
     </nav>
     <div class="grow"></div>
     <div class="topbar-actions">
@@ -109,7 +109,7 @@
       <div class="topbar-power">
         <span id="global-label"></span>
         <label class="switch switch-lg" title="Liga/desliga a extensão em todas as abas" data-i18n-title="common.globalToggleTitle">
-          <input type="checkbox" id="global-toggle" /><span></span>
+          <input type="checkbox" id="global-toggle" data-i18n-aria-label="common.globalToggleTitle" /><span></span>
         </label>
       </div>
     </div>
