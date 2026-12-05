@@ -5,6 +5,7 @@ All notable changes to WebHuttBr. Versions follow the `version` in `src/static/m
 ## Unreleased
 
 - **Inspection:** WebHuttBr tab inside DevTools (Listen and rules bound to the inspected tab), analytics inspector in Listen (GA4, Universal Analytics, GTM, Meta Pixel, Segment, TikTok, LinkedIn, Mixpanel, Amplitude) and JWT decoding with expired / other-claim / unsigned token rules.
+- **Rules as code and sync:** connect the project folder (Settings → Project folder) to keep rules, groups and environments as stable JSON in `.webhutt/` (one file per group, pull/write with preview, conflicts, auto-write and periodic re-read), and sync between your computers through the browser account (`chrome.storage.sync`, off by default, quota-aware, last change per group wins). Secrets stay out.
 
 ## 0.4.0 — 2026-12-05
 

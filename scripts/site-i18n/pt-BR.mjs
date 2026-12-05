@@ -114,6 +114,7 @@ export default {
       '<strong>Regras, grupos e configurações</strong> (paleta, idioma, largura da lista): no armazenamento local da extensão (<code>chrome.storage.local</code>), até você apagar ou remover a extensão.',
       '<strong>Requisições gravadas</strong> (Escuta): no IndexedDB da extensão, até 2000 requisições e 1 MB por body, até você limpar ou remover a extensão.',
       '<strong>O log de respostas alteradas e o estado da escuta</strong>: no armazenamento da sessão (<code>chrome.storage.session</code>), apagado quando o navegador fecha.',
+      '<strong>Sincronização opcional</strong>, só se você ligar: "Sincronizar entre computadores" copia regras, grupos, ambientes (sem variáveis secretas) e a paleta para o <code>chrome.storage.sync</code>, que o navegador sincroniza pela sua própria conta do navegador (Google, Brave Sync); "Pasta do projeto" grava tudo como arquivos JSON numa pasta que você escolhe. Nenhum dos dois passa por servidor do WebHuttBr.',
       '<strong>Um cURL salvo numa regra</strong> pode incluir os headers Cookie e Authorization que você colou. Ele fica dentro da extensão e nunca é entregue às páginas que você visita.',
     ] },
     { title: 'Requisições de rede', paragraphs: ['A extensão só faz uma requisição por conta própria quando você clica em <strong>Enviar</strong> num card de requisição, para o endereço que você digitou, com os headers que você informou. Ela não contata nenhum servidor do WebHuttBr — não existe nenhum.'] },

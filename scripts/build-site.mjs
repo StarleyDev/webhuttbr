@@ -21,7 +21,7 @@ const SPONSOR_URL = 'https://github.com/sponsors/StarleyDev';
 const AUTHOR_URL = 'https://github.com/StarleyDev';
 const AUTHOR_NAME = 'Starley - Mestre Jedi';
 /** Data da política de privacidade: mude quando o texto dela mudar. */
-const PRIVACY_UPDATED = '2026-12-04';
+const PRIVACY_UPDATED = '2026-12-05';
 
 const OUT = path.resolve('dist-site');
 const { version } = JSON.parse(await readFile('package.json', 'utf8'));

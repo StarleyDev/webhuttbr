@@ -5784,6 +5784,270 @@ try {
     await otherPage.close();
   }
 
+  // ── Regras como código (.webhutt/ numa pasta do OPFS) e sincronizar entre computadores (chrome.storage.sync) ──
+  // No headless não há janela de seleção de pasta: o showDirectoryPicker devolve uma pasta do OPFS (mesma API de
+  // handle; a autorização do usuário e o "Autorizar de novo" só dão para testar à mão). O "outro computador" do
+  // sync é simulado gravando itens no chrome.storage.sync, que dispara o storage.onChanged (área sync) no SW.
+  {
+    const syncPanel = await browser.newPage();
+    await syncPanel.setViewport({ width: 1400, height: 1000 });
+    const syncErrors = [];
+    syncPanel.on('pageerror', (e) => syncErrors.push(e.message));
+    await syncPanel.evaluateOnNewDocument(() => {
+      window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('projeto-e2e', { create: true });
+    });
+    const syncGroup = {
+      id: crypto.randomUUID(), name: 'Pagamentos PIX', enabled: true, collapsed: true, createdAt: Date.now(),
+      variables: [{ name: 'baseUrl', value: 'http://x' }, { name: 'apiToken', value: 'segredo-123' }],
+    };
+    const folderPageRule = makeRule({
+      name: 'pasta página', groupId: syncGroup.id, mode: 'mock', match: { url: '/api/pasta-pagina', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'replace', content: '{"origem":"local"}' } },
+      curl: { url: 'http://x/api', method: 'GET', headers: [{ name: 'Cookie', value: 'sid=segredo-curl' }] },
+    });
+    const folderCdpRule = makeRule({
+      name: 'pasta cdp', groupId: syncGroup.id, engine: 'cdp', mode: 'mock', match: { url: '/api/pasta-cdp', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'replace', content: '{"origem":"local-cdp"}' } },
+    });
+    await worker.evaluate((groups, environments) => chrome.storage.local.set({ 'webhutt.groups': groups, 'webhutt.environments': environments }),
+      [syncGroup], [{ id: 'dev', name: 'Dev', variables: [{ name: 'baseUrl', value: 'http://dev' }, { name: 'senha', value: 's3cr3t-env' }] }]);
+    await setRules([folderPageRule, folderCdpRule]);
+    await syncPanel.goto(`chrome-extension://${extensionId}/panel.html?view=settings`);
+    await syncPanel.waitForSelector('#project-folder-connect', { timeout: 5000 });
+    const readFolderStatus = () => syncPanel.$eval('#project-folder-status', (el) => el.textContent.trim()).catch(() => '');
+    const readOpfsFiles = () => syncPanel.evaluate(async () => {
+      const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('projeto-e2e');
+      const folder = await root.getDirectoryHandle('.webhutt');
+      const files = {};
+      for await (const entry of folder.values()) files[entry.name] = await (await entry.getFile()).text();
+      return files;
+    });
+    const writeOpfsFile = (name, text) => syncPanel.evaluate(async (fileName, content) => {
+      const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('projeto-e2e');
+      const folder = await root.getDirectoryHandle('.webhutt');
+      const writable = await (await folder.getFileHandle(fileName, { create: true })).createWritable();
+      await writable.write(content);
+      await writable.close();
+    }, name, text);
+    const confirmAppDialog = async () => {
+      await syncPanel.waitForSelector('dialog.app-dialog[open] [data-dialog-action="confirm"]', { timeout: 3000 });
+      await syncPanel.click('dialog.app-dialog[open] [data-dialog-action="confirm"]');
+      await delay(500);
+    };
+
+    await syncPanel.click('#project-folder-connect');
+    await syncPanel.waitForSelector('#project-folder-push', { timeout: 5000 });
+    await delay(300);
+    const statusConnected = await readFolderStatus();
+    await syncPanel.click('#project-folder-push');
+    await syncPanel.waitForSelector('dialog.app-dialog[open] .folder-preview-list', { timeout: 3000 });
+    const pushPreview = await syncPanel.$$eval('dialog.app-dialog[open] .folder-preview-item', (items) => items.map((li) => li.dataset.change + ':' + li.querySelector('strong').textContent));
+    await syncPanel.screenshot({ path: path.join(screenshotDir, 'sync-previa-enviar.png') });
+    await confirmAppDialog();
+    const filesAfterPush = await readOpfsFiles();
+    const groupFileName = 'grupo-pagamentos-pix.json';
+    const groupFile = JSON.parse(filesAfterPush[groupFileName] ?? '{}');
+    const allText = Object.values(filesAfterPush).join('\n');
+    const isSorted = (object) => JSON.stringify(Object.keys(object)) === JSON.stringify(Object.keys(object).sort());
+    check('pasta do projeto: conectar (OPFS) e "Enviar" com prévia grava um arquivo por grupo, ambientes.json e README.md',
+      statusConnected.includes('para enviar') && pushPreview.length === 2 && pushPreview.every((item) => item.startsWith('added:'))
+        && Object.keys(filesAfterPush).sort().join(',') === `README.md,ambientes.json,${groupFileName}`
+        && groupFile.format === 'webhuttbr-folder' && groupFile.rules?.length === 2 && (await readFolderStatus()).includes('Sincronizado'),
+      JSON.stringify({ statusConnected, pushPreview, files: Object.keys(filesAfterPush) }));
+    check('pasta do projeto: JSON estável (chaves em ordem, 2 espaços, quebra de linha no fim) e sem segredos (token, senha, cURL)',
+      isSorted(groupFile) && isSorted(groupFile.rules[0]) && isSorted(groupFile.rules[0].match) && filesAfterPush[groupFileName].endsWith('}\n')
+        && filesAfterPush[groupFileName].includes('\n  "format"') && !/segredo-123|s3cr3t-env|sid=segredo-curl|"collapsed"/.test(allText)
+        && allText.includes('http://dev'),
+      allText.slice(0, 200));
+
+    // Um colega mudou os arquivos (git pull): o mock da página e o do CDP mudam e chega um grupo novo, escrito à mão.
+    const editedGroup = JSON.parse(filesAfterPush[groupFileName]);
+    editedGroup.rules[0].response.body.content = '{"origem":"disco"}';
+    editedGroup.rules[1].response.body.content = '{"origem":"disco-cdp"}';
+    await writeOpfsFile(groupFileName, `${JSON.stringify(editedGroup, null, 2)}\n`);
+    await writeOpfsFile('grupo-time.json', JSON.stringify({ format: 'webhuttbr-folder', version: 1, group: { name: 'Do time' }, rules: [
+      { name: 'do time', mode: 'mock', match: { url: '/api/pasta-time', matchType: 'contains' }, response: { headers: [], body: { type: 'replace', content: '{"time":true}' } } },
+      { name: 'quebrada', match: { url: 42 }, response: {} },
+    ] }));
+    await syncPanel.click('#project-folder-reread');
+    await delay(400);
+    const statusDisk = await readFolderStatus();
+    await syncPanel.click('#project-folder-pull');
+    await syncPanel.waitForSelector('dialog.app-dialog[open] .folder-preview-list', { timeout: 3000 });
+    const pullPreview = await syncPanel.evaluate(() => ({
+      items: [...document.querySelectorAll('dialog.app-dialog[open] .folder-preview-item')].map((li) => li.textContent),
+      warnings: document.querySelector('dialog.app-dialog[open] .folder-preview-warnings')?.textContent ?? '',
+    }));
+    await syncPanel.screenshot({ path: path.join(screenshotDir, 'sync-previa-puxar.png') });
+    await confirmAppDialog();
+    await delay(800);
+    const pulled = await worker.evaluate(async () => {
+      const data = await chrome.storage.local.get(['webhutt.rules', 'webhutt.groups']);
+      return { rules: data['webhutt.rules'], groups: data['webhutt.groups'] };
+    });
+    const pulledPage = await fetchJson(pageF, '/api/pasta-pagina');
+    const pulledCdp = await fetchJson(pageB, '/api/pasta-cdp');
+    const pulledTeam = await fetchJson(pageF, '/api/pasta-time');
+    const localGroup = pulled.groups.find((g) => g.id === syncGroup.id);
+    check('pasta do projeto: "Puxar" mostra a prévia (alterado/adicionado e regra inválida ignorada) e aplica nos motores página e CDP',
+      statusDisk.includes('no disco para puxar') && pullPreview.items.length === 2 && pullPreview.warnings.includes('1 regra')
+        && pulledPage.origem === 'disco' && pulledCdp.origem === 'disco-cdp' && pulledTeam.time === true,
+      JSON.stringify({ statusDisk, pullPreview, pulledPage, pulledCdp, pulledTeam }));
+    check('pasta do projeto: o que é só local fica (cURL da regra, "recolhido" e a variável secreta do grupo)',
+      pulled.rules.find((r) => r.id === folderPageRule.id)?.curl?.headers?.[0]?.value === 'sid=segredo-curl'
+        && localGroup?.collapsed === true && localGroup?.variables?.some((v) => v.name === 'apiToken' && v.value === 'segredo-123'),
+      JSON.stringify(localGroup));
+
+    // Conflito: muda a mesma regra aqui e no disco desde a última sincronização.
+    await worker.evaluate(async (ruleId) => {
+      const rules = (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'];
+      await chrome.storage.local.set({ 'webhutt.rules': rules.map((r) => (r.id === ruleId ? { ...r, name: 'mudou aqui', updatedAt: Date.now() } : r)) });
+    }, folderPageRule.id);
+    const conflictGroup = JSON.parse((await readOpfsFiles())[groupFileName]);
+    conflictGroup.rules[0].name = 'mudou no disco';
+    await writeOpfsFile(groupFileName, `${JSON.stringify(conflictGroup, null, 2)}\n`);
+    await delay(1900);
+    await syncPanel.click('#project-folder-reread');
+    await delay(400);
+    const statusConflict = await readFolderStatus();
+    await syncPanel.click('#project-folder-pull');
+    await syncPanel.waitForSelector('dialog.app-dialog[open] [data-conflict-key]', { timeout: 3000 });
+    await syncPanel.click('dialog.app-dialog[open] [data-conflict-key]');
+    await confirmAppDialog();
+    await delay(500);
+    const afterConflict = await worker.evaluate(async (ruleId) => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'].find((r) => r.id === ruleId)?.name, folderPageRule.id);
+    check('pasta do projeto: mudou dos dois lados = conflito; marcar "usar a versão do disco" resolve',
+      statusConflict.includes('conflito') && afterConflict === 'mudou no disco' && (await readFolderStatus()).includes('Sincronizado'),
+      JSON.stringify({ statusConflict, afterConflict }));
+
+    // Arquivo quebrado (conflito do git não resolvido): erro na tela e nada é puxado nem enviado até corrigir.
+    const goodGroupText = (await readOpfsFiles())[groupFileName];
+    await writeOpfsFile(groupFileName, '<<<<<<< HEAD\n{}\n');
+    await syncPanel.click('#project-folder-reread');
+    await delay(400);
+    const brokenState = await syncPanel.evaluate(() => ({
+      status: document.getElementById('project-folder-status')?.textContent ?? '',
+      errors: document.querySelector('.folder-file-errors')?.textContent ?? '',
+    }));
+    await syncPanel.click('#project-folder-pull');
+    await delay(400);
+    const blockedDialog = await syncPanel.$eval('dialog.app-dialog[open] .app-dialog-title', (el) => el.textContent).catch(() => '');
+    await confirmAppDialog();
+    const groupsAfterBroken = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.groups'))['webhutt.groups'].length);
+    check('pasta do projeto: JSON quebrado mostra o erro do arquivo e bloqueia o "Puxar" (não apaga o grupo)',
+      brokenState.status.includes('com problema') && brokenState.errors.includes(groupFileName) && blockedDialog.includes('problema') && groupsAfterBroken === 2,
+      JSON.stringify({ brokenState, blockedDialog, groupsAfterBroken }));
+
+    // Envio automático: corrigido o arquivo, muda uma regra aqui e, depois da espera, o arquivo é regravado.
+    await writeOpfsFile(groupFileName, goodGroupText);
+    await syncPanel.click('#project-folder-reread');
+    await delay(400);
+    await syncPanel.click('#project-folder-auto-write');
+    await delay(200);
+    await worker.evaluate(async (ruleId) => {
+      const rules = (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'];
+      await chrome.storage.local.set({ 'webhutt.rules': rules.map((r) => (r.id === ruleId ? { ...r, name: 'automático', updatedAt: Date.now() } : r)) });
+    }, folderCdpRule.id);
+    await delay(3000);
+    const autoFile = JSON.parse((await readOpfsFiles())[groupFileName] ?? '{}');
+    // A pasta continua conectada depois de recarregar (handle no IndexedDB).
+    await syncPanel.reload();
+    await syncPanel.waitForSelector('#project-folder-pull', { timeout: 5000 });
+    await delay(300);
+    const reloadedStatus = await readFolderStatus();
+    await syncPanel.screenshot({ path: path.join(screenshotDir, 'sync-pasta-projeto.png'), fullPage: true });
+    check('pasta do projeto: "Enviar sozinho ao mudar" regrava o arquivo e a pasta continua conectada ao recarregar',
+      autoFile.rules?.some((r) => r.name === 'automático') && reloadedStatus.includes('Sincronizado'),
+      JSON.stringify({ names: autoFile.rules?.map((r) => r.name), reloadedStatus }));
+
+    // ── Sincronizar entre computadores ──
+    const readSyncState = () => worker.evaluate(async () => {
+      const items = await chrome.storage.sync.get(null);
+      const metas = Object.keys(items).filter((key) => key.startsWith('webhutt.sync.meta.'));
+      // Junta e descomprime cada entidade (base64 + gzip) para conferir o conteúdo.
+      const texts = [];
+      for (const metaKey of metas) {
+        const entityKey = metaKey.slice('webhutt.sync.meta.'.length);
+        const meta = items[metaKey];
+        if (meta.deleted) continue;
+        const base64 = Array.from({ length: meta.chunks }, (_, i) => items[`webhutt.sync.data.${entityKey}.${i}`]).join('');
+        const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+        const stream = meta.encoding === 'gzip' ? new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')) : new Blob([bytes]).stream();
+        texts.push(await new Response(stream).text());
+      }
+      const status = (await chrome.storage.local.get('webhutt.browserSyncStatus'))['webhutt.browserSyncStatus'];
+      return { metas, text: texts.join('\n'), status };
+    });
+    const syncOff = await readSyncState();
+    await syncPanel.click('#browser-sync-enabled');
+    await delay(2500);
+    const syncOn = await readSyncState();
+    const usageText = await syncPanel.$eval('#browser-sync-usage', (el) => el.textContent).catch(() => '');
+    check('sync: desligado por padrão; ligar publica grupos, ambientes e configurações no chrome.storage.sync, sem segredos',
+      syncOff.metas.length === 0 && syncOn.metas.length >= 3 && syncOn.status?.state === 'synced' && syncOn.text.includes('Pagamentos PIX')
+        && !/segredo-123|s3cr3t-env|sid=segredo-curl/.test(syncOn.text) && /KB de 100 KB/.test(usageText),
+      JSON.stringify({ metas: syncOn.metas, status: syncOn.status, usageText }));
+
+    // Outro computador publica um grupo novo (com regras dos dois motores): chega pelo storage.onChanged (sync) e é aplicado.
+    await worker.evaluate(async () => {
+      const entity = { kind: 'group', group: { id: 'grupo-remoto', name: 'Do outro computador', enabled: true, createdAt: 1 }, rules: [
+        { id: 'remota-pagina', name: 'remota página', enabled: true, scope: { type: 'global' }, engine: 'page', mode: 'mock',
+          match: { url: '/api/sync-pagina', matchType: 'contains', methods: [] }, response: { headers: [], body: { type: 'replace', content: '{"sync":"pagina"}' } },
+          delayMs: 0, createdAt: 1, updatedAt: 1 },
+        { id: 'remota-cdp', name: 'remota cdp', enabled: true, scope: { type: 'global' }, engine: 'cdp', mode: 'mock',
+          match: { url: '/api/sync-cdp', matchType: 'contains', methods: [] }, response: { headers: [], body: { type: 'replace', content: '{"sync":"cdp"}' } },
+          delayMs: 0, createdAt: 1, updatedAt: 1 },
+      ] };
+      const bytes = new TextEncoder().encode(JSON.stringify(entity));
+      const base64 = btoa(String.fromCharCode(...bytes));
+      await chrome.storage.sync.set({
+        'webhutt.sync.meta.group:grupo-remoto': { hash: 'do-outro-computador', updatedAt: Date.now(), chunks: 1, encoding: 'plain' },
+        'webhutt.sync.data.group:grupo-remoto.0': base64,
+      });
+    });
+    await delay(2500);
+    const remoteApplied = await worker.evaluate(async () => {
+      const data = await chrome.storage.local.get(['webhutt.rules', 'webhutt.groups']);
+      return { group: data['webhutt.groups'].find((g) => g.id === 'grupo-remoto')?.name, rules: data['webhutt.rules'].filter((r) => r.groupId === 'grupo-remoto').map((r) => r.name) };
+    });
+    const remotePage = await fetchJson(pageF, '/api/sync-pagina');
+    const remoteCdp = await fetchJson(pageB, '/api/sync-cdp');
+    check('sync: mudança vinda de outro computador (storage.onChanged, área sync) é aplicada e age nos motores página e CDP',
+      remoteApplied.group === 'Do outro computador' && remoteApplied.rules.length === 2 && remotePage.sync === 'pagina' && remoteCdp.sync === 'cdp',
+      JSON.stringify({ remoteApplied, remotePage, remoteCdp }));
+
+    // Item corrompido vindo do sync: nada local é apagado; o estado fica "pendente".
+    await worker.evaluate(() => chrome.storage.sync.set({
+      'webhutt.sync.meta.group:grupo-remoto': { hash: 'corrompido', updatedAt: Date.now(), chunks: 2, encoding: 'gzip' },
+      'webhutt.sync.data.group:grupo-remoto.0': '%%%',
+    }));
+    await delay(2000);
+    const corrupted = await worker.evaluate(async () => {
+      const data = await chrome.storage.local.get(['webhutt.groups', 'webhutt.browserSyncStatus']);
+      return { hasGroup: data['webhutt.groups'].some((g) => g.id === 'grupo-remoto'), status: data['webhutt.browserSyncStatus'] };
+    });
+    await delay(300);
+    const syncStatusText = await syncPanel.$eval('#browser-sync-status', (el) => el.textContent).catch(() => '');
+    await syncPanel.screenshot({ path: path.join(screenshotDir, 'sync-computadores.png'), fullPage: true });
+    check('sync: item corrompido não apaga dado local e o indicador mostra "Pendente"',
+      corrupted.hasGroup && corrupted.status?.state === 'pending' && corrupted.status?.unreadableCount === 1 && syncStatusText.includes('Pendente'),
+      JSON.stringify({ corrupted, syncStatusText }));
+    check('pasta do projeto e sync: sem erros de JavaScript', syncErrors.length === 0, syncErrors.join(' | '));
+
+    // Limpa: desliga o sync, desconecta a pasta e apaga o que ficou.
+    await syncPanel.click('#browser-sync-enabled');
+    await delay(500);
+    await syncPanel.click('#project-folder-disconnect');
+    await delay(300);
+    await worker.evaluate(() => Promise.all([
+      chrome.storage.sync.clear(),
+      chrome.storage.local.remove(['webhutt.groups', 'webhutt.environments', 'webhutt.browserSyncSettings', 'webhutt.browserSyncStatus',
+        'webhutt.browserSyncBase', 'webhutt.projectFolderSettings', 'webhutt.projectFolderBase']),
+    ]));
+    await syncPanel.close();
+    await setRules([]);
+  }
+
   // HAR do DevTools → mocks num grupo novo desligado; editor com lista longa rola depois de 6 linhas.
   const harPath = path.join(userDataDir, 'tela.har');
   await writeFile(harPath, JSON.stringify({ log: { entries: [

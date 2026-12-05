@@ -20,6 +20,7 @@ import './first-run';
 import { startServiceWorkerLanguageSync } from './service-worker-language';
 import { getCrudResourceItems, resetCrudResource, runCrudRequestForTab, saveCrudResourceItems } from './crud-store';
 import { checkRuleRateLimitForTab } from './rate-limiter';
+import { startBrowserSync } from './browser-sync';
 
 // storage.session (log com URLs de todas as abas, estado do debugger) fica só para as páginas da
 // extensão. Os content scripts recebem o estado da escuta por mensagem (listenStateChanged).
@@ -27,6 +28,8 @@ void chrome.storage.session.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
 
 // Mensagens de erro do SW (código JS, sandbox…) no idioma escolhido, não no do navegador.
 startServiceWorkerLanguageSync();
+// Sincronizar entre computadores (chrome.storage.sync): só age com a opção ligada nas Configurações.
+startBrowserSync();
 
 /** Avisa os content scripts de todas as abas que a escuta mudou. */
 async function sendListenStateToTabs(state: ListenState): Promise<void> {
