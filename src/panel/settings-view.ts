@@ -127,6 +127,7 @@ const PERMISSION_TEXT_KEYS: Record<OptionalPermission, { name: TranslationKey; d
   offscreen: { name: 'permissions.offscreenName', description: 'permissions.offscreenDescription' },
   userScripts: { name: 'permissions.userScriptsName', description: 'permissions.userScriptsDescription' },
   cookies: { name: 'permissions.cookiesName', description: 'permissions.cookiesDescription' },
+  webRequestAuthProvider: { name: 'permissions.proxyAuthName', description: 'permissions.proxyAuthDescription' },
 };
 
 /**

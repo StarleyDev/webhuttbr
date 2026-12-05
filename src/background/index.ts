@@ -17,6 +17,7 @@ import './page-injections';
 import { getPageTimeTravelForTab } from './time-travel';
 import './commands';
 import './first-run';
+import './proxy-manager';
 import { startServiceWorkerLanguageSync } from './service-worker-language';
 import { getCrudResourceItems, resetCrudResource, runCrudRequestForTab, saveCrudResourceItems } from './crud-store';
 import { checkRuleRateLimitForTab } from './rate-limiter';

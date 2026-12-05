@@ -52,6 +52,10 @@ export const STORAGE_KEYS = {
   browserSyncSettings: 'webhutt.browserSyncSettings', // local — BrowserSyncSettings (sincronizar entre computadores pelo chrome.storage.sync; ausente = desligado)
   browserSyncBase: 'webhutt.browserSyncBase', // local — BrowserSyncBase (hash e data de cada entidade na última sincronização pelo chrome.storage.sync)
   browserSyncStatus: 'webhutt.browserSyncStatus', // local — BrowserSyncStatus (indicador: sincronizado, pendente, erro, cota)
+  proxyConfig: 'webhutt.proxyConfig', // local — ProxyConfig (perfis, regras de roteamento, regra padrão, exceções e modo do proxy; ver proxy-config.ts)
+  proxyCredentials: 'webhutt.proxyCredentials', // local — ProxyCredentialsByProfile (usuário e senha dos perfis HTTP/HTTPS, por id do perfil)
+  proxyLastError: 'webhutt.proxyLastError', // session — ProxyLastError (último erro do proxy avisado pelo navegador; só o service worker grava)
+  mapRemotes: 'webhutt.mapRemotes', // local — MapRemote[] (Map Remote: host de origem → servidor de destino, na ordem da lista; ver map-remote.ts)
 } as const;
 
 export const DEFAULT_LISTEN_STATE: ListenState = { active: false, scope: { type: 'global' }, engine: 'page' };

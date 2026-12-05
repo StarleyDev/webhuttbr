@@ -29,6 +29,8 @@ import {
   PanelLeftClose, PanelLeftOpen,
   // Inspetor de analytics da Escuta (analytics-panel.ts)
   Activity,
+  // Proxy e Map Remote (proxy-view.ts)
+  Network,
 } from 'lucide';
 
 const ICONS = {
@@ -102,6 +104,7 @@ const ICONS = {
   'panel-left-close': PanelLeftClose,
   'panel-left-open': PanelLeftOpen,
   activity: Activity,
+  network: Network,
 } satisfies Record<string, IconNode>;
 
 export type IconName = keyof typeof ICONS;
