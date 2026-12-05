@@ -4,7 +4,6 @@ import { createMadeByCredit, redrawMadeByCredit } from '../shared/brand';
 import { CAPTURE_CHANNEL_NAME, getCapturedExchanges, type CaptureChannelMessage } from '../shared/capture-db';
 import { createIcon, insertIconsFromDataAttributes } from '../shared/icons';
 import { showConfirmDialog } from '../shared/app-dialog';
-import { mountPopupPersonas, redrawPopupPersonas } from './popup-personas';
 import { getCurrentLanguage, loadSavedLanguage, t, translateStaticElements, watchLanguageChanges } from '../shared/i18n';
 import { getEffectiveInjections, getInjectionsForPageUrl } from '../shared/injections';
 import { openBugReportWindow } from '../shared/bug-report-window';
@@ -40,7 +39,8 @@ import {
   updateGroups,
   updateRules,
 } from '../shared/storage';
-import { mountTimeTravelCard } from './time-travel-card';
+import { describeTimeTravel } from '../shared/time-travel';
+import { getTimeTravelForTab, saveTimeTravelForTab } from '../shared/time-travel-store';
 import type { BreakpointPause, CdpErrorInfo, CdpStatus, CapturedExchange, ListenState, Rule, RuleGroup, RuntimeMessage } from '../shared/types';
 
 let currentTab: chrome.tabs.Tab | undefined;
@@ -57,6 +57,8 @@ let listenClockTimer: number | undefined;
 let sessionRecording: SessionRecordingState | undefined;
 let latestTabSession: SessionMeta | undefined;
 let sessionClockTimer: number | undefined;
+/** Último estado do motor CDP lido do service worker (linha de estado da aba). */
+let cdpStatus: CdpStatus | undefined;
 
 /** Página que aceita extensões (http, https, file)? chrome://, Web Store e afins não. */
 function isCurrentTabAllowed(): boolean {
@@ -219,17 +221,11 @@ function renderTabSummary(): void {
   const title = currentTab?.title || currentTab?.url || t('popup.tabWithoutAccess');
   getElementById('tab-title').textContent = getMaskedText(title);
   getElementById('tab-title').title = getMaskedText(title);
-  // Página restrita (chrome://, Web Store): no lugar da URL, o aviso; sem #id nem "Recarregar sem cache".
   const isAllowed = isCurrentTabAllowed();
-  const url = currentTab?.url ?? '';
-  const urlLine = getElementById('tab-url');
-  urlLine.textContent = isAllowed ? getMaskedText(url) : t('popup.pageNotAllowed');
-  urlLine.title = isAllowed ? getMaskedText(url) : url;
-  urlLine.classList.toggle('mono', isAllowed);
-  urlLine.classList.toggle('is-restricted', !isAllowed);
   const tabIdPill = getElementById('tab-id');
   tabIdPill.textContent = currentTab?.id !== undefined ? `#${currentTab.id}` : '';
   tabIdPill.classList.toggle('hidden', currentTab?.id === undefined || !isAllowed);
+  renderTabStatusLine();
 
   getElementById<HTMLButtonElement>('listen-toggle').disabled = !isAllowed;
   getElementById<HTMLButtonElement>('session-toggle').disabled = !isAllowed && !sessionRecording;
@@ -243,22 +239,30 @@ function formatCdpError(error: CdpErrorInfo | string): string {
   return error.tabId === undefined ? error.message : t('cdp.tabError', { tabId: error.tabId, error: error.message });
 }
 
-/** Linha do motor: ponto + qual motor age nesta aba + pílula "Discreto"/"CDP" (estado real do service worker). */
-async function renderCdpStatus(): Promise<void> {
-  const container = getElementById('cdp-status');
-  const message: RuntimeMessage = { type: 'getCdpStatus' };
-  const status = (await chrome.runtime.sendMessage(message)) as CdpStatus;
-  container.replaceChildren();
-  const errorLine = getElementById('cdp-error');
-  errorLine.textContent = status.lastError ? formatCdpError(status.lastError) : '';
-  errorLine.classList.toggle('hidden', !status.lastError);
+/**
+ * Linha de estado da aba, numa linha só: ponto do motor + URL + selo "Discreto"/"CDP" (o que cada
+ * motor faz fica no title do selo). Página restrita (chrome://, Web Store): o aviso no lugar da URL,
+ * sem selo. CDP pausado pelo usuário: selo de aviso + "Reativar".
+ */
+function renderTabStatusLine(): void {
+  const isAllowed = isCurrentTabAllowed();
+  const url = currentTab?.url ?? '';
+  const urlText = getElementById('tab-url');
+  urlText.textContent = isAllowed ? getMaskedText(url) : t('popup.pageNotAllowed');
+  urlText.title = isAllowed ? getMaskedText(url) : url;
+  urlText.classList.toggle('mono', isAllowed);
+  urlText.classList.toggle('is-restricted', !isAllowed);
 
-  if (status.suspendedByUser) {
-    container.append(
-      createElement('span', { class: 'engine-dot is-warn' }),
-      createElement('span', { class: 'status-warn grow' }, t('popup.cdpPaused')),
+  const dot = getElementById('engine-dot');
+  const slot = getElementById('cdp-status');
+  slot.replaceChildren();
+  const isAttached = currentTab?.id !== undefined && !!cdpStatus?.attachedTabIds.includes(currentTab.id);
+  dot.className = `engine-dot${!isAllowed || cdpStatus?.suspendedByUser ? ' is-warn' : isAttached ? ' is-cdp' : ''}`;
+  if (cdpStatus?.suspendedByUser) {
+    slot.append(
+      createElement('span', { class: 'popup-engine-pill mono is-warn', title: t('popup.cdpPaused') }, t('popup.engineCdpPausedShort')),
       createElement('a', {
-        href: '#',
+        href: '#', class: 'popup-engine-resume', title: t('popup.cdpPaused'),
         onclick: async (e: Event) => {
           e.preventDefault();
           const resume: RuntimeMessage = { type: 'resumeCdpEngine' };
@@ -269,14 +273,20 @@ async function renderCdpStatus(): Promise<void> {
     );
     return;
   }
-  const isAttached = currentTab?.id !== undefined && status.attachedTabIds.includes(currentTab.id);
-  container.append(
-    createElement('span', { class: `engine-dot${isAttached ? ' is-cdp' : ''}` }),
-    createElement('span', { class: 'grow engine-label' }, isAttached ? t('popup.cdpActive') : t('popup.pageEngineOnly')),
-    isAttached
-      ? createElement('span', { class: 'popup-engine-pill mono is-cdp', title: t('popup.engineCdpTitle') }, t('popup.engineCdp'))
-      : createElement('span', { class: 'popup-engine-pill mono', title: t('popup.engineDiscreetTitle') }, t('popup.engineDiscreet')),
-  );
+  if (!isAllowed) return;
+  slot.append(isAttached
+    ? createElement('span', { class: 'popup-engine-pill mono is-cdp', title: `${t('popup.cdpActive')} — ${t('popup.engineCdpTitle')}` }, t('popup.engineCdp'))
+    : createElement('span', { class: 'popup-engine-pill mono', title: `${t('popup.pageEngineOnly')} — ${t('popup.engineDiscreetTitle')}` }, t('popup.engineDiscreet')));
+}
+
+/** Lê o estado real do CDP no service worker e redesenha a linha de estado (e o último erro). */
+async function renderCdpStatus(): Promise<void> {
+  const message: RuntimeMessage = { type: 'getCdpStatus' };
+  cdpStatus = (await chrome.runtime.sendMessage(message)) as CdpStatus;
+  const errorLine = getElementById('cdp-error');
+  errorLine.textContent = cdpStatus.lastError ? formatCdpError(cdpStatus.lastError) : '';
+  errorLine.classList.toggle('hidden', !cdpStatus.lastError);
+  renderTabStatusLine();
 }
 
 /** Content script vivo na aba? Sem ele o motor página não age (aba aberta antes da extensão). */
@@ -318,20 +328,24 @@ function isListeningOnCurrentTab(state: ListenState): boolean {
   return state.active && (state.scope.type === 'global' || state.scope.tabId === currentTab?.id);
 }
 
-/** Botão e descrição da escuta (o relógio chama de novo a cada segundo enquanto grava). */
+/**
+ * Botão da escuta (o relógio chama de novo a cada segundo enquanto grava): "Escutar esta aba" ou
+ * ponto pulsando + "Parar (mm:ss)". A explicação fica no title/aria-describedby; a linha de estado
+ * só aparece com algo a dizer (capturadas nesta escuta, escuta em outra aba).
+ */
 function renderListenControls(): void {
   const state = listenState;
   if (!state) return;
   const button = getElementById<HTMLButtonElement>('listen-toggle');
   const status = getElementById('listen-status');
   const elapsed = formatElapsedClock(Date.now() - (state.startedAt ?? Date.now()));
-  button.replaceChildren(
-    createIcon(state.active ? 'square' : 'radio', { size: 14 }),
-    ` ${state.active ? t('popup.listenStopWithTime', { time: elapsed }) : t('popup.listenThisTab')}`,
-  );
+  button.replaceChildren(...createCaptureButtonContent(state.active, 'radio',
+    state.active ? t('popup.listenStopWithTime', { time: elapsed }) : t('popup.listenThisTab')));
   button.classList.toggle('is-recording', state.active);
   button.classList.toggle('btn-primary', !state.active);
-  status.className = `listen-status${state.active && isListeningOnCurrentTab(state) ? ' is-capturing mono' : ''}`;
+  button.setAttribute('aria-pressed', String(state.active));
+  button.title = state.active ? t('popup.listenStopTitle') : t('popup.listenHint');
+  status.className = `listen-status popup-capture-status${state.active && isListeningOnCurrentTab(state) ? ' is-capturing mono' : ''}${state.active ? '' : ' hidden'}`;
   status.textContent = !state.active
     ? t('popup.listenHint')
     : isListeningOnCurrentTab(state)
@@ -342,6 +356,14 @@ function renderListenControls(): void {
     createElement('span', { class: 'popup-recordings-text' }, t('popup.viewRecordings')),
     createElement('span', { class: 'popup-recordings-count mono' }, `(${capturedTotalCount})`),
   );
+}
+
+/** Conteúdo dos dois botões de captura: ícone (parado) ou ponto pulsando (gravando) + rótulo curto. */
+function createCaptureButtonContent(isRecording: boolean, idleIcon: Parameters<typeof createIcon>[0], label: string): Node[] {
+  return [
+    isRecording ? createElement('span', { class: 'popup-rec-dot', 'aria-hidden': 'true' }) : createIcon(idleIcon, { size: 14 }),
+    createElement('span', { class: 'popup-capture-label' }, label),
+  ];
 }
 
 /** Lê a escuta e reconta as gravações (total e desta escuta). */
@@ -392,33 +414,41 @@ function formatSessionSize(bytes: number): string {
   return bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(0)} kB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-/** Botão "Gravar sessão" / "Parar (mm:ss)" e a linha de estado (o relógio chama de novo a cada segundo). */
+/**
+ * Botão "Gravar sessão" / ponto pulsando + "Parar (mm:ss)" (o relógio chama de novo a cada segundo).
+ * A explicação fica no title/aria-describedby; a linha de estado só aparece gravando ou quando a
+ * última sessão desta aba parou sozinha no limite.
+ */
 function renderSessionControls(): void {
   const button = getElementById<HTMLButtonElement>('session-toggle');
   const status = getElementById('session-status');
   const recording = sessionRecording;
   const isThisTab = !!recording && recording.tabId === currentTab?.id;
   const elapsedMs = recording ? Date.now() - recording.startedAt : 0;
-  button.replaceChildren(
-    createIcon(recording ? 'square' : 'video', { size: 14 }),
-    ` ${recording ? t('popup.sessionStopWithTime', { time: formatElapsedClock(elapsedMs) }) : t('popup.sessionRecord')}`,
-  );
+  button.replaceChildren(...createCaptureButtonContent(!!recording, 'video',
+    recording ? t('popup.sessionStopWithTime', { time: formatElapsedClock(elapsedMs) }) : t('popup.sessionRecord')));
   button.classList.toggle('is-recording', !!recording);
+  button.setAttribute('aria-pressed', String(!!recording));
+  button.title = recording ? t('popup.sessionStopTitle') : t('popup.sessionHint');
   button.disabled = !recording && !isCurrentTabAllowed();
   const sizeBytes = recording && latestTabSession?.id === recording.sessionId ? latestTabSession.sizeBytes : 0;
   const isNearLimit = !!recording && isSessionNearLimit(elapsedMs, sizeBytes);
-  status.className = `listen-status${isThisTab ? ' is-capturing mono' : ''}${isNearLimit ? ' is-near-limit' : ''}`;
+  status.className = `listen-status popup-capture-status${isThisTab ? ' is-capturing mono' : ''}${isNearLimit ? ' is-near-limit' : ''}`;
+  status.title = '';
   if (recording && !isThisTab) {
     status.textContent = t('popup.sessionOtherTab', { tabId: recording.tabId });
   } else if (recording) {
     status.textContent = isNearLimit
       ? t('popup.sessionNearLimit', { max: formatElapsedClock(SESSION_MAX_DURATION_MS), size: formatSessionSize(SESSION_MAX_BYTES) })
-      : t('popup.sessionRecordingStatus', { max: formatElapsedClock(SESSION_MAX_DURATION_MS), size: formatSessionSize(sizeBytes) });
+      : t('popup.sessionRecordingShort', { size: formatSessionSize(sizeBytes) });
+    if (!isNearLimit) status.title = t('popup.sessionRecordingStatus', { max: formatElapsedClock(SESSION_MAX_DURATION_MS), size: formatSessionSize(sizeBytes) });
   } else if (latestTabSession?.stopReason === 'duration' || latestTabSession?.stopReason === 'size') {
     // A última sessão desta aba parou sozinha no limite: avisa (some quando começar outra).
-    status.className = 'listen-status is-near-limit';
+    status.className = 'listen-status popup-capture-status is-near-limit';
     status.textContent = t(latestTabSession.stopReason === 'duration' ? 'popup.sessionStoppedDuration' : 'popup.sessionStoppedSize');
   } else {
+    // Parado: o texto fica só para o aria-describedby do botão.
+    status.classList.add('hidden');
     status.textContent = t('popup.sessionHint');
   }
   getElementById('open-sessions').replaceChildren(
@@ -617,10 +647,11 @@ async function renderHits(): Promise<void> {
   const hits = currentTab?.id === undefined ? [] : getRecentTabHits(hitLog, currentTab.id, 6);
   const ruleById = new Map(rules.map((rule) => [rule.id, rule]));
   container.replaceChildren();
-  if (hits.length === 0) {
-    container.append(createElement('div', { class: 'muted small popup-empty' }, t('popup.noHits')));
-    return;
-  }
+  // Sem entradas: a seção vira só o título com "nenhuma ainda" ao lado (sem linha vazia embaixo).
+  getElementById('hits-empty').classList.toggle('hidden', hits.length > 0);
+  getElementById('hits-section').classList.toggle('is-empty', hits.length === 0);
+  container.classList.toggle('hidden', hits.length === 0);
+  if (hits.length === 0) return;
   for (const hit of hits) {
     const url = getMaskedText(hit.url);
     container.append(
@@ -634,13 +665,49 @@ async function renderHits(): Promise<void> {
   }
 }
 
+// ───────────── Viagem no tempo (só o aviso; a configuração fica no painel) ─────────────
+
+/**
+ * Aviso de uma linha quando a viagem no tempo está ATIVA nesta aba ("⏱ Viagem ativa 15/01/2030
+ * 08:00 · America/Manaus · Desligar"): ela altera a página, então o usuário precisa ver. Desligada, some.
+ */
+async function renderTimeTravelNotice(): Promise<void> {
+  const notice = getElementById('time-travel-notice');
+  const tabId = currentTab?.id;
+  const travel = tabId === undefined || !isCurrentTabAllowed() ? undefined : await getTimeTravelForTab(tabId);
+  notice.classList.toggle('hidden', !travel);
+  if (!travel || tabId === undefined) {
+    notice.replaceChildren();
+    return;
+  }
+  const summary = describeTimeTravel(travel, getCurrentLanguage()) || t('timeTravel.activeNoChanges');
+  notice.title = t('popup.timeTravelActiveTitle', { summary });
+  notice.replaceChildren(
+    createIcon('clock', { size: 13 }),
+    createElement('span', { class: 'grow popup-travel-text' },
+      createElement('span', { class: 'popup-travel-label' }, t('popup.timeTravelActive')),
+      ` ${summary}`),
+    createElement('button', {
+      type: 'button', class: 'popup-travel-off', id: 'time-travel-turn-off', 'aria-label': t('timeTravel.turnOffLabel', { tabId }),
+      onclick: () => void saveTimeTravelForTab(tabId, undefined),
+    }, t('timeTravel.turnOff')),
+  );
+}
+
+/** Atalhos "Personas · Viagem no tempo": abrem o painel nessas telas, já na aba atual. */
+function openPanelViewForCurrentTab(view: 'personas' | 'timeTravel'): void {
+  const query: Record<string, string> = { view };
+  if (currentTab?.id !== undefined && isCurrentTabAllowed()) query.tab = String(currentTab.id);
+  void openPanel(query);
+}
+
 // ───────────── Montagem ─────────────
 
 async function renderPopupContent(): Promise<void> {
   renderTabSummary();
   await Promise.all([
     renderGlobalToggle(), renderEnvironmentPill(), refreshListenState(), refreshSessionRecording(), renderRulesByGroup(), renderInjectionsCount(), renderHits(),
-    renderCdpStatus(), renderPageEngineStatus(), renderHazardBanner(),
+    renderCdpStatus(), renderPageEngineStatus(), renderHazardBanner(), renderTimeTravelNotice(),
   ]);
 }
 
@@ -667,6 +734,14 @@ function addPopupEventListeners(): void {
   getElementById('open-listen').addEventListener('click', (e) => {
     e.preventDefault();
     void openPanel({ view: 'listen' });
+  });
+  getElementById('open-personas').addEventListener('click', (e) => {
+    e.preventDefault();
+    openPanelViewForCurrentTab('personas');
+  });
+  getElementById('open-time-travel').addEventListener('click', (e) => {
+    e.preventDefault();
+    openPanelViewForCurrentTab('timeTravel');
   });
   // Galeria de cenários prontos, com a URL desta aba como sugestão.
   getElementById('open-scenarios').addEventListener('click', (e) => {
@@ -713,6 +788,7 @@ function watchStorageChanges(): void {
     if (has(STORAGE_KEYS.sessionRecording)) void refreshSessionRecording();
     if (has(STORAGE_KEYS.hitLog)) void renderHits();
     if (has(STORAGE_KEYS.cdpStatus)) void renderCdpStatus();
+    if (has(STORAGE_KEYS.timeTravelByTab)) void renderTimeTravelNotice();
   });
 }
 
@@ -735,16 +811,12 @@ async function initPopup(): Promise<void> {
   watchCapturedExchanges();
   watchSessionChannel();
   await renderPopupContent();
-  void mountPopupPersonas(getElementById('personas-section'), currentTab);
-  void mountTimeTravelCard(getElementById('time-travel-card'), currentTab, isCurrentTabAllowed());
   // Idioma trocado nas Configurações com o popup aberto: redesenha no idioma novo.
   watchLanguageChanges(() => {
     translateStaticElements();
     redrawMadeByCredit();
-    void mountTimeTravelCard(getElementById('time-travel-card'), currentTab, isCurrentTabAllowed());
     void renderPrivacyToggle();
     void renderPopupContent();
-    redrawPopupPersonas();
   });
 }
 

@@ -28,8 +28,10 @@ async function refreshWebTabs(): Promise<void> {
   if (!webTabs.some((tab) => tab.id === selectedTabId)) selectedTabId = webTabs[0]?.id;
 }
 
-/** Aba aberta no site da persona (a usada por último). */
+/** Aba aberta no site da persona: a escolhida (ex.: a que veio do popup) ou a usada por último. */
 function findTabForOrigin(origin: string): chrome.tabs.Tab | undefined {
+  const selectedTab = webTabs.find((tab) => tab.id === selectedTabId);
+  if (selectedTab && getPersonaOrigin(selectedTab.url) === origin) return selectedTab;
   return webTabs.find((tab) => getPersonaOrigin(tab.url) === origin);
 }
 
@@ -126,7 +128,10 @@ function renderPersonaItem(persona: SitePersona): HTMLElement {
 
 function renderPersonaList(): HTMLElement {
   if (personas.length === 0) return createElement('div', { class: 'empty persona-empty' }, t('personas.empty'));
-  const origins = [...new Set(personas.map((persona) => persona.origin))].sort();
+  // O site da aba escolhida vem primeiro (quem abre pelo popup quer as personas daquele site).
+  const selectedOrigin = getPersonaOrigin(webTabs.find((tab) => tab.id === selectedTabId)?.url);
+  const origins = [...new Set(personas.map((persona) => persona.origin))].sort()
+    .sort((a, b) => Number(b === selectedOrigin) - Number(a === selectedOrigin));
   return createElement('div', { class: 'stack persona-origins' },
     ...origins.map((origin) => createElement('section', { class: 'card stack persona-origin', 'aria-label': origin },
       createElement('h3', { class: 'persona-origin-title mono' }, createIcon('globe', { tone: 'ref' }), ` ${origin}`),
@@ -139,7 +144,10 @@ function renderSaveCard(): HTMLElement {
   const select = createElement('select', { id: 'persona-tab-select', 'data-focus-key': 'tab-select', 'aria-label': t('personas.tabLabel'), class: 'grow' },
     ...webTabs.map((tab) => createElement('option', { value: String(tab.id), selected: tab.id === selectedTabId },
       `${tab.title || tab.url} — ${getPersonaOrigin(tab.url)}`)));
-  select.addEventListener('change', () => { selectedTabId = Number(select.value); });
+  select.addEventListener('change', () => {
+    selectedTabId = Number(select.value);
+    renderPersonasView();
+  });
   const isPermissionMissing = getCachedOptionalPermission('cookies') === false;
   return createElement('section', { class: 'card stack persona-save-card' },
     createElement('h3', { class: 'persona-card-title' }, t('personas.saveCardTitle')),
@@ -200,6 +208,16 @@ export function redrawPersonasView(): void {
 /** A aba ficou visível: atualiza as abas abertas (para "Entrar" e "Salvar"). */
 export function setPersonasViewVisible(isVisible: boolean): void {
   if (isVisible) void refreshWebTabs().then(renderPersonasView);
+}
+
+/**
+ * Destino vindo do popup (`panel.html?view=personas&tab=<id>`): escolhe essa aba para "Salvar" e
+ * "Entrar" e põe o site dela no topo da lista. Aba que não existe mais cai na usada por último.
+ */
+export async function selectPersonasTab(tabId: number): Promise<void> {
+  selectedTabId = tabId;
+  await refreshWebTabs();
+  renderPersonasView();
 }
 
 export async function initPersonasView(target: HTMLElement): Promise<void> {

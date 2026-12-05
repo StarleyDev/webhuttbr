@@ -217,6 +217,17 @@ export function initTimeTravelView(options: { onActiveTabCountChanged?: (count: 
   });
 }
 
+/**
+ * Destino vindo do popup (`panel.html?view=timeTravel&tab=<id>`): seleciona essa aba e carrega a
+ * viagem dela no formulário. Aba que não existe mais (ou restrita) cai na usada por último.
+ */
+export async function selectTimeTravelTab(tabId: number): Promise<void> {
+  selectedTabId = tabId;
+  const travel = (await getTimeTravelByTab())[String(tabId)];
+  if (travel) form?.setValue(travel);
+  await renderTimeTravelView();
+}
+
 /** Idioma trocado: o formulário é recriado com os textos novos. */
 export function redrawTimeTravelView(): void {
   form = undefined;

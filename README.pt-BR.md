@@ -73,9 +73,9 @@ Tudo abaixo está pronto, testado de ponta a ponta num navegador de verdade, e n
 | **Prévia antes de salvar** | *Com a regra aplicada* compara a resposta real com o que a página vai receber: status original → novo, atraso e o body linha a linha (respeita a sequência e o *Só alterar quando*). Fechou o painel sem salvar? O rascunho volta ao reabrir. `Ctrl+S` salva, `Ctrl+Enter` envia. |
 | **Painel em etapas** | Áreas numa barra de ícones à esquerda, busca de regras no topo (`Ctrl+K`), editor em cinco etapas (*Quando*, *Requisição*, *Resposta*, *Sequência*, *Avançado*) com as ações no cabeçalho e a **Prévia ao vivo** fixa à direita, que refaz o antes × depois a cada alteração. No rodapé, regras ativas, CDP, pausas e respostas alteradas. |
 | **Regras que falham com segurança** | Uma regra que não consegue ser aplicada deixa passar a resposta original — regra quebrada nunca quebra o site. |
-| **Personas** | Salve o estado de um site (cookies, inclusive HttpOnly, mais localStorage e sessionStorage) como "admin", "cliente novo", "carrinho cheio" e troque num clique pelo popup: o estado atual é apagado, o salvo aplicado e a aba recarregada. Tudo fica no navegador; a exportação avisa que o arquivo leva sessões e tokens reais. |
+| **Personas** | Salve o estado de um site (cookies, inclusive HttpOnly, mais localStorage e sessionStorage) como "admin", "cliente novo", "carrinho cheio" e troque num clique no painel (o atalho *Personas* do popup abre já no site da aba): o estado atual é apagado, o salvo aplicado e a aba recarregada. Tudo fica no navegador; a exportação avisa que o arquivo leva sessões e tokens reais. |
 | **Injetar JS e CSS nas páginas** | Trechos que rodam em toda página cuja URL casa com um padrão — ligar uma feature flag no `localStorage`, esconder um banner, preencher um formulário de teste. O CSS entra nas abas abertas na hora e sai ao desligar; o JavaScript roda na página pela API de scripts de usuário do Chrome (ligue *Permitir scripts de usuário* nos detalhes da extensão — o editor mostra como). Mesmos grupos, exportadas junto com as regras. |
-| **Viagem no tempo por aba** | Força outra **data e hora** (congelada ou andando a partir de um instante; atalhos *+1 dia*, *+30 dias*, *fim do mês*, *véspera do horário de verão*), outro **fuso** (IANA, ex.: `America/Manaus`) e outro **idioma** (`navigator.language`, padrão do `Intl`, `Accept-Language`) só numa aba — pelo cartão do popup ou pela aba do painel, com presets salvos. O badge mostra ⏱; some quando a aba fecha. O motor Completo garante desde antes de qualquer script em qualquer página; o Página, em https/localhost. |
+| **Viagem no tempo por aba** | Força outra **data e hora** (congelada ou andando a partir de um instante; atalhos *+1 dia*, *+30 dias*, *fim do mês*, *véspera do horário de verão*), outro **fuso** (IANA, ex.: `America/Manaus`) e outro **idioma** (`navigator.language`, padrão do `Intl`, `Accept-Language`) só numa aba — pela aba *Tempo* do painel (o atalho do popup abre já na aba atual), com presets salvos; ligada, o popup mostra um aviso de uma linha com *Desligar*. O badge mostra ⏱; some quando a aba fecha. O motor Completo garante desde antes de qualquer script em qualquer página; o Página, em https/localhost. |
 
 ### Dois motores, três escopos
 
@@ -142,10 +142,10 @@ Tudo abaixo está pronto, testado de ponta a ponta num navegador de verdade, e n
 <img src="docs/screenshots/popup-pt.webp" alt="O popup: grupos, as regras que valem para a aba atual e as últimas respostas alteradas" width="300" />
 </div>
 
-O que vale para a aba em que você está: as regras dela, dentro dos seus grupos, cada regra e cada
-grupo com seu próprio switch, as
-últimas respostas alteradas, se cada motor está ativo, a escuta num clique e o painel aberto no
-lugar certo — o painel que já estiver aberto é reaproveitado, não duplicado.
+O que vale para a aba em que você está, sem excesso: título, URL e motor numa linha, *Gravar sessão*
+e *Escutar esta aba* lado a lado, as regras dela dentro dos seus grupos (cada regra e cada grupo com
+seu próprio switch), as últimas respostas alteradas e o painel aberto no lugar certo — *Personas* e
+*Viagem no tempo* abrem o painel já nesta aba, e o painel que já estiver aberto é reaproveitado.
 
 ### Do seu jeito
 

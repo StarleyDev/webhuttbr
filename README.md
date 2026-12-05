@@ -73,9 +73,9 @@ Everything below is built, tested end to end in a real browser, and in the exten
 | **Preview before saving** | *With the rule applied* compares the real response with what the page will receive: original status → new, delay and the body line by line (honors the sequence and *Only when the server responds*). Closed the panel without saving? The draft comes back when you reopen it. `Ctrl+S` saves, `Ctrl+Enter` sends. |
 | **Step-by-step panel** | Areas in an icon bar on the left, rules search at the top (`Ctrl+K`), a five-step editor (*When*, *Request*, *Response*, *Sequence*, *Advanced*) with the actions in its header and the **Live preview** pinned to the right, redoing the before × after on every change. The footer shows active rules, CDP, paused requests and changed responses. |
 | **Rules that fail safe** | A rule that cannot be applied lets the original response through — a broken rule never breaks the site. |
-| **Personas** | Save a site's state (cookies, HttpOnly included, plus localStorage and sessionStorage) as "admin", "new customer", "full cart", and switch in one click from the popup: the current state is wiped, the saved one applied and the tab reloaded. Everything stays in the browser; exporting warns that the file carries real sessions and tokens. |
+| **Personas** | Save a site's state (cookies, HttpOnly included, plus localStorage and sessionStorage) as "admin", "new customer", "full cart", and switch in one click in the panel (the popup's *Personas* shortcut opens it on the tab's site): the current state is wiped, the saved one applied and the tab reloaded. Everything stays in the browser; exporting warns that the file carries real sessions and tokens. |
 | **Inject JS and CSS into pages** | Snippets that run on every page whose URL matches a pattern — turn on a `localStorage` feature flag, hide a banner, fill in a test form. CSS applies to open tabs right away and leaves when turned off; JavaScript runs in the page through Chrome's user scripts API (turn on *Allow User Scripts* in the extension details — the editor shows how). Same groups, exported with the rules. |
-| **Time travel per tab** | Force another **date and time** (frozen or running from an instant; shortcuts *+1 day*, *+30 days*, *end of month*, *eve of a DST change*), **time zone** (IANA, e.g. `America/Manaus`) and **language** (`navigator.language`, `Intl` defaults, `Accept-Language`) on one tab only — from the popup card or the panel tab, with saved presets. The badge shows ⏱; it goes away when the tab closes. The Full engine guarantees it before any script on any page; Page does so on https/localhost. |
+| **Time travel per tab** | Force another **date and time** (frozen or running from an instant; shortcuts *+1 day*, *+30 days*, *end of month*, *eve of a DST change*), **time zone** (IANA, e.g. `America/Manaus`) and **language** (`navigator.language`, `Intl` defaults, `Accept-Language`) on one tab only — from the panel's *Time* tab (the popup shortcut opens it on the current tab), with saved presets; while it is on, the popup shows a one-line notice with *Turn off*. The badge shows ⏱; it goes away when the tab closes. The Full engine guarantees it before any script on any page; Page does so on https/localhost. |
 
 ### Two engines, three scopes
 
@@ -142,10 +142,10 @@ Everything below is built, tested end to end in a real browser, and in the exten
 <img src="docs/screenshots/popup-en.webp" alt="The popup: groups, the rules that apply to the current tab and the latest changed responses" width="300" />
 </div>
 
-What applies to the tab you are on: its rules, shown inside their groups, each rule and each group
-with its own switch, the latest
-changed responses, whether each engine is active, listening in one click, and the panel opened
-at the right place — the panel you already have open is reused, not duplicated.
+What applies to the tab you are on, without clutter: title, URL and engine on one line, *Record
+session* and *Listen to this tab* side by side, its rules inside their groups (each rule and each
+group with its own switch), the latest changed responses and the panel opened at the right place —
+*Personas* and *Time travel* open the panel already on this tab, and an open panel is reused.
 
 ### Make it yours
 
