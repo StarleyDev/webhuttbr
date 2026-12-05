@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "features": [
+    {
+      "name": "new-ui",
+      "type": "release",
+      "enabled": true,
+      "project": "default",
+      "impressionData": false,
+      "strategies": [
+        { "name": "flexibleRollout", "parameters": { "rollout": "50", "stickiness": "default", "groupId": "new-ui" }, "constraints": [], "segments": [], "variants": [] }
+      ],
+      "variants": [],
+      "dependencies": []
+    },
+    {
+      "name": "legacy-export",
+      "type": "kill-switch",
+      "enabled": false,
+      "project": "default",
+      "impressionData": false,
+      "strategies": [{ "name": "default", "parameters": {}, "constraints": [] }],
+      "variants": []
+    }
+  ],
+  "segments": [],
+  "query": {}
+}

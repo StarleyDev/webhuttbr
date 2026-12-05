@@ -34,6 +34,8 @@ export const STORAGE_KEYS = {
   welcomeDismissed: 'webhutt.welcomeDismissed', // local — true (a boas-vindas da instalação já foi fechada; ausente = ainda não)
   releaseNotesVersion: 'webhutt.releaseNotesVersion', // local — string (versão com a faixa "Novidades" pendente; ausente = nenhuma)
   trafficAssertions: 'webhutt.trafficAssertions', // local — TrafficAssertion[] (asserções da escuta, na ordem da lista)
+  personas: 'webhutt.personas', // local — SitePersona[] (estado salvo de um site: cookies, localStorage e sessionStorage; ver personas.ts)
+  featureFlagSources: 'webhutt.featureFlagSources', // local — CustomFeatureFlagSource[] ("JSON próprio" das feature flags: URL e caminho; ver feature-flags.ts)
 } as const;
 
 export const DEFAULT_LISTEN_STATE: ListenState = { active: false, scope: { type: 'global' }, engine: 'page' };

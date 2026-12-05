@@ -70,6 +70,7 @@ Tudo abaixo está pronto, testado de ponta a ponta num navegador de verdade, e n
 | **Cookies, User-Agent, arquivo local** | Defina ou remova os **cookies enviados** e grave **cookies na resposta** (path, validade, SameSite); troque o **User-Agent** por um preset (iPhone, Android, Googlebot, IE11) ou um seu; sirva um **arquivo do disco** (até 2 MB) como resposta, com o Content-Type dele — um `.js` ou `.json` local no lugar do de produção. No motor Completo tudo vira header de verdade e vale para script, imagem e fonte; no Página o navegador só deixa `document.cookie` (mesmo host, sem HttpOnly), não deixa trocar o User-Agent, e o arquivo vale para fetch/XHR. |
 | **Prévia antes de salvar** | *Com a regra aplicada* compara a resposta real com o que a página vai receber: status original → novo, atraso e o body linha a linha (respeita a sequência e o *Só alterar quando*). Fechou o painel sem salvar? O rascunho volta ao reabrir. `Ctrl+S` salva, `Ctrl+Enter` envia. |
 | **Regras que falham com segurança** | Uma regra que não consegue ser aplicada deixa passar a resposta original — regra quebrada nunca quebra o site. |
+| **Personas** | Salve o estado de um site (cookies, inclusive HttpOnly, mais localStorage e sessionStorage) como "admin", "cliente novo", "carrinho cheio" e troque num clique pelo popup: o estado atual é apagado, o salvo aplicado e a aba recarregada. Tudo fica no navegador; a exportação avisa que o arquivo leva sessões e tokens reais. |
 | **Injetar JS e CSS nas páginas** | Trechos que rodam em toda página cuja URL casa com um padrão — ligar uma feature flag no `localStorage`, esconder um banner, preencher um formulário de teste. O CSS entra nas abas abertas na hora e sai ao desligar; o JavaScript roda na página pela API de scripts de usuário do Chrome (ligue *Permitir scripts de usuário* nos detalhes da extensão — o editor mostra como). Mesmos grupos, exportadas junto com as regras. |
 
 ### Dois motores, três escopos
@@ -94,6 +95,7 @@ Tudo abaixo está pronto, testado de ponta a ponta num navegador de verdade, e n
 | **Direto num cenário** | Escolha o grupo onde as novas regras entram, e um cenário de teste inteiro sai de uma gravação. |
 | **Copiar como cURL** | Qualquer requisição gravada, pronta para o terminal ou para um colega. |
 | **Asserções e WebSocket/SSE** | *Asserções* confere cada requisição gravada contra o seu contrato (status, tempo, header, campo JSON, texto no body): falhas ganham ✕ na lista, um cartão no inspetor e um badge vermelho no ícone; *Criar asserção desta requisição* sugere uma a partir do tráfego real. Conexões WebSocket e SSE também são gravadas, com a linha do tempo das mensagens e *Criar mock desta conexão*, que repete as mensagens recebidas com os atrasos reais. |
+| **Forçar feature flags** | *Feature flags* na Escuta lista as flags que o SDK do site buscou (LaunchDarkly, inclusive o streaming SSE; Unleash; ConfigCat; ou um JSON próprio com URL e caminho) e força um valor com um switch ou um campo. Por baixo são regras comuns de JSON Patch num grupo *Feature flags*, nos dois motores. |
 | **Filtrar e exportar** | Por texto, tipo (inclusive **GraphQL**, marcado com o selo GQL), faixa de status ou só as alteradas por regra; o que está na tela sai como **HAR**, que abre no DevTools e volta pelo Importar. A aba mostra quantas requisições foram gravadas. |
 | **Gravar sessão para bug report** | *Gravar sessão* no popup filma a aba — vídeo do DOM (rrweb) com as requisições e o console — e a aba **Sessões** reproduz tudo com as duas listas sincronizadas na linha do tempo; exporte em JSON ou num **HTML com o player**, que abre em qualquer navegador. Senha nunca é gravada, e a Máscara LGPD também cobre os campos de texto, CPF e tokens. |
 
@@ -166,7 +168,7 @@ pede (*Enviar* no card de requisição).
   mascarados no cURL copiado, no HAR da Escuta, no cURL das regras exportadas e no Log. A página
   continua recebendo os dados originais. Liga e desliga no botão **LGPD** do cabeçalho, em
   Configurações ou com `Alt+L`.
-- **Permissões só quando usadas.** *Código JS* (`offscreen`) e injeções JS (`userScripts`) são permissões opcionais: o navegador pede na primeira vez que você clica em **Permitir** no editor, e **Configurações → Permissões** mostra, concede ou revoga cada uma.
+- **Permissões só quando usadas.** *Código JS* (`offscreen`), injeções JS (`userScripts`) e personas (`cookies`) são permissões opcionais: o navegador pede na primeira vez que você clica em **Permitir** no editor, e **Configurações → Permissões** mostra, concede ou revoga cada uma.
 
 ## Ajuda
 

@@ -61,6 +61,8 @@ import { openGroupVariablesDialog } from './group-variables-dialog';
 import { showConfirmDialog, showPromptDialog } from '../shared/app-dialog';
 import { initListenView, redrawListenView, refreshListenControls } from './listen-view';
 import { initSessionsView, redrawSessionsView, setSessionsViewVisible } from './sessions-view';
+import { initPersonasView, redrawPersonasView, setPersonasViewVisible } from './personas-view';
+import { initFeatureFlagsPanel, redrawFeatureFlagsPanel } from './feature-flags-panel';
 import {
   createMaskedDataNotice, getMaskedToastSuffix, initPrivacyMask, isSensitiveDataMaskEnabled, toggleSensitiveDataMask, watchSensitiveDataMaskChanges,
 } from './privacy-mask';
@@ -97,7 +99,7 @@ const EXPORT_FORMAT = 'webhutt-rules';
 const EXPORT_VERSION = 2;
 const NO_GROUP_KEY = '';
 
-type PanelView = 'rules' | 'listen' | 'log' | 'settings' | 'help' | 'collections' | 'sessions' | 'pauses';
+type PanelView = 'rules' | 'listen' | 'log' | 'settings' | 'help' | 'collections' | 'sessions' | 'pauses' | 'personas';
 
 /** Colunas da tabela do log (guarda a chave, não o texto: o idioma pode mudar com o painel aberto). */
 const LOG_COLUMN_KEYS: TranslationKey[] = [
@@ -1203,6 +1205,8 @@ function switchView(view: PanelView): void {
   setBreakpointViewVisible(view === 'pauses');
   getElementById('sessions-view').classList.toggle('hidden', view !== 'sessions');
   setSessionsViewVisible(view === 'sessions');
+  getElementById('personas-view').classList.toggle('hidden', view !== 'personas');
+  setPersonasViewVisible(view === 'personas');
   getElementById('collections-view').classList.toggle('hidden', view !== 'collections');
   if (view !== 'collections') flushCollectionsAutoSave();
   if (view === 'log') void renderLog();
@@ -1493,7 +1497,7 @@ async function showPanelTarget(params: URLSearchParams, options: { isInitialLoad
     return;
   }
   if (view === 'listen' || view === 'log' || view === 'settings' || view === 'help' || view === 'collections' || view === 'sessions'
-    || view === 'pauses') {
+    || view === 'pauses' || view === 'personas') {
     switchView(view);
     if (options.isInitialLoad) renderEmptyEditor();
     return;
@@ -1562,6 +1566,8 @@ function redrawPanelInCurrentLanguage(): void {
   redrawListenView();
   redrawSessionsView();
   redrawCollectionsView();
+  redrawPersonasView();
+  redrawFeatureFlagsPanel();
   void renderSettingsView();
   renderHelpView();
   redrawBreakpointView();
@@ -1730,6 +1736,8 @@ async function initPanel(): Promise<void> {
   void initBreakpointView({ showPausesView: () => switchView('pauses') });
   // Sem await: o layout da aba é montado na hora; só o estado da gravação chega depois.
   void initSessionsView();
+  void initPersonasView(getElementById('personas-view'));
+  void initFeatureFlagsPanel();
   await initCollectionsView({ onCreateRule: (partial) => void openNewRuleFromPartial(partial, 'collections.ruleFromRequest') });
   void refreshLogTabCount();
   void getListenState().then((state) => setListenTabRecording(state.active));

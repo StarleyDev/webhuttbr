@@ -1,0 +1,18 @@
+{
+  "toggles": [
+    {
+      "name": "new-ui",
+      "enabled": true,
+      "impressionData": false,
+      "impression_data": false,
+      "variant": { "name": "blue", "enabled": true, "feature_enabled": true, "payload": { "type": "string", "value": "azul" } }
+    },
+    {
+      "name": "beta-search",
+      "enabled": true,
+      "impressionData": true,
+      "impression_data": true,
+      "variant": { "name": "disabled", "enabled": false, "feature_enabled": true }
+    }
+  ]
+}

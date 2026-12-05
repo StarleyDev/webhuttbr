@@ -70,6 +70,7 @@ Everything below is built, tested end to end in a real browser, and in the exten
 | **Cookies, User-Agent, local file** | Set or remove the **cookies sent** and set **cookies on the response** (path, max-age, SameSite); swap the **User-Agent** with a preset (iPhone, Android, Googlebot, IE11) or your own; serve a **file from disk** (up to 2 MB) as the response, with its Content-Type — a local `.js` or `.json` in place of production. With the Full engine all of it is real headers and works for scripts, images and fonts; with Page the browser only allows `document.cookie` (same host, no HttpOnly), no User-Agent, and files on fetch/XHR. |
 | **Preview before saving** | *With the rule applied* compares the real response with what the page will receive: original status → new, delay and the body line by line (honors the sequence and *Only when the server responds*). Closed the panel without saving? The draft comes back when you reopen it. `Ctrl+S` saves, `Ctrl+Enter` sends. |
 | **Rules that fail safe** | A rule that cannot be applied lets the original response through — a broken rule never breaks the site. |
+| **Personas** | Save a site's state (cookies, HttpOnly included, plus localStorage and sessionStorage) as "admin", "new customer", "full cart", and switch in one click from the popup: the current state is wiped, the saved one applied and the tab reloaded. Everything stays in the browser; exporting warns that the file carries real sessions and tokens. |
 | **Inject JS and CSS into pages** | Snippets that run on every page whose URL matches a pattern — turn on a `localStorage` feature flag, hide a banner, fill in a test form. CSS applies to open tabs right away and leaves when turned off; JavaScript runs in the page through Chrome's user scripts API (turn on *Allow User Scripts* in the extension details — the editor shows how). Same groups, exported with the rules. |
 
 ### Two engines, three scopes
@@ -94,6 +95,7 @@ Everything below is built, tested end to end in a real browser, and in the exten
 | **Straight into a scenario** | Pick the group new rules go into, and a whole test scenario comes out of one recording. |
 | **Copy as cURL** | Any recorded request, ready for the terminal or a teammate. |
 | **Assertions and WebSocket/SSE** | *Assertions* checks every recorded request against your contract (status, time, header, JSON field, text in the body): failures get a ✕ in the list, a card in the inspector and a red badge on the icon; *Create assertion from this request* suggests one from real traffic. WebSocket and SSE connections are recorded too, with a message timeline and *Create mock from this connection*, which replays the received messages with the real delays. |
+| **Force feature flags** | *Feature flags* in Listen lists the flags the site's SDK fetched (LaunchDarkly, including its SSE stream; Unleash; ConfigCat; or your own JSON with a URL and path) and forces a value with a switch or a field. Under the hood they are regular JSON Patch rules in a *Feature flags* group, in both engines. |
 | **Filter and export** | By text, type (including **GraphQL**, marked with a GQL badge), status range or only those changed by a rule; what is on screen goes out as **HAR**, which opens in DevTools and comes back through Import. The tab shows how many requests were recorded. |
 | **Record a session for a bug report** | *Record session* in the popup films the tab — a DOM video (rrweb) with its network calls and console messages — and the **Sessions** tab plays it back with both lists synced to the timeline; export it as JSON or as a self-contained **HTML player** that opens in any browser. Passwords are never recorded and the LGPD mask also covers text fields, CPF and tokens. |
 
@@ -166,7 +168,7 @@ request card).
 - **LGPD mask (on by default).** CPF numbers, Bearer/JWT tokens and credential headers are masked in
   copied cURL, the Listen HAR, exported rules' cURL and the Log. The page still receives the original
   data. Toggle it with the **LGPD** button in the header, in Settings or with `Alt+L`.
-- **Permissions only when used.** *JS code* (`offscreen`) and JS injections (`userScripts`) are optional permissions: the browser asks the first time you click **Allow** in the editor, and **Settings → Permissions** shows, grants or revokes each one.
+- **Permissions only when used.** *JS code* (`offscreen`), JS injections (`userScripts`) and personas (`cookies`) are optional permissions: the browser asks the first time you click **Allow** in the editor, and **Settings → Permissions** shows, grants or revokes each one.
 
 ## Help
 

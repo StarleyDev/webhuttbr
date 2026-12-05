@@ -4,6 +4,7 @@ import { createMadeByCredit, redrawMadeByCredit } from '../shared/brand';
 import { CAPTURE_CHANNEL_NAME, getCapturedExchanges, type CaptureChannelMessage } from '../shared/capture-db';
 import { createIcon, insertIconsFromDataAttributes } from '../shared/icons';
 import { showConfirmDialog } from '../shared/app-dialog';
+import { mountPopupPersonas, redrawPopupPersonas } from './popup-personas';
 import { getCurrentLanguage, loadSavedLanguage, t, translateStaticElements, watchLanguageChanges } from '../shared/i18n';
 import { getEffectiveInjections, getInjectionsForPageUrl } from '../shared/injections';
 import { isRuleApplicableToTab } from '../shared/match';
@@ -728,12 +729,14 @@ async function initPopup(): Promise<void> {
   watchCapturedExchanges();
   watchSessionChannel();
   await renderPopupContent();
+  void mountPopupPersonas(getElementById('personas-section'), currentTab);
   // Idioma trocado nas Configurações com o popup aberto: redesenha no idioma novo.
   watchLanguageChanges(() => {
     translateStaticElements();
     redrawMadeByCredit();
     void renderPrivacyToggle();
     void renderPopupContent();
+    redrawPopupPersonas();
   });
 }
 
