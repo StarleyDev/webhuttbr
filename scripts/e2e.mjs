@@ -3087,6 +3087,205 @@ try {
     await setRules([]);
   }
 
+  // ── Mock com memória (CRUD) e limite de chamadas (429): fetch e XHR nos dois motores, reload, reset e janela ──
+  {
+    const crudSeed = '[{"id":1,"name":"Ana","status":"ativo"},{"id":2,"name":"Bia","status":"inativo"}]';
+    const makeCrudRule = (engine, base) => makeRule({
+      name: `crud ${engine}`, engine, mode: 'mock', match: { url: base, matchType: 'contains', methods: [] },
+      response: { headers: [{ name: 'X-Crud', value: engine }], body: { type: 'none' } }, crud: { basePath: base, seed: crudSeed },
+    });
+    const pageCrud = makeCrudRule('page', '/api/crud-page/users');
+    const cdpCrud = makeCrudRule('cdp', '/api/crud-cdp/users');
+    const crudErrors = [];
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.crudResources'));
+    await setRules([pageCrud, cdpCrud]);
+    await delay(800); // reconciliação: debugger na aba nova
+    const crudPage = await browser.newPage();
+    crudPage.on('pageerror', (e) => crudErrors.push(e.message));
+    await crudPage.goto(`${origin}/page?aba=crud`);
+    await delay(300);
+
+    const runCrudFetchFlow = (base) => crudPage.evaluate(async (b) => {
+      const read = async (r) => ({ status: r.status, body: r.status === 204 ? null : await r.json(), total: r.headers.get('x-total-count'), engine: r.headers.get('x-crud') });
+      const send = (url, method, body) => fetch(url, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }).then(read);
+      const list = await send(b, 'GET');
+      const created = await send(b, 'POST', { name: 'Caio', status: 'ativo' });
+      const one = await send(`${b}/${created.body.id}`, 'GET');
+      const put = await send(`${b}/1`, 'PUT', { name: 'Ana Maria', status: 'ativo' });
+      const patch = await send(`${b}/2`, 'PATCH', { status: 'ativo' });
+      const removed = await send(`${b}/2`, 'DELETE');
+      const missing = await send(`${b}/2`, 'GET');
+      const filtered = await send(`${b}?status=ativo&_page=1&_limit=1`, 'GET');
+      return { list, created, one, put, patch, removed, missing, filtered };
+    }, base);
+    const isCrudFetchFlowOk = (flow, engine) => flow.list.status === 200 && flow.list.body.length === 2 && flow.list.total === '2' && flow.list.engine === engine
+      && flow.created.status === 201 && flow.created.body.id === 3 && flow.one.status === 200 && flow.one.body.name === 'Caio'
+      && flow.put.status === 200 && flow.put.body.name === 'Ana Maria' && flow.put.body.id === 1
+      && flow.patch.status === 200 && flow.patch.body.status === 'ativo' && flow.patch.body.name === 'Bia'
+      && flow.removed.status === 204 && flow.missing.status === 404
+      && flow.filtered.status === 200 && flow.filtered.total === '2' && flow.filtered.body.length === 1 && flow.filtered.body[0].id === 1;
+    const runCrudXhrFlow = (base) => crudPage.evaluate((b) => {
+      const send = (method, url, body) => new Promise((resolve) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open(method, url);
+        xhr.setRequestHeader('content-type', 'application/json');
+        xhr.onload = () => resolve({ status: xhr.status, text: xhr.responseText });
+        xhr.onerror = () => resolve({ status: -1 });
+        xhr.send(body === undefined ? null : JSON.stringify(body));
+      });
+      return (async () => {
+        const created = await send('POST', b, { name: 'Xavier' });
+        const list = await send('GET', b);
+        const removed = await send('DELETE', `${b}/1`);
+        const after = await send('GET', `${b}/1`);
+        return { created: { status: created.status, body: JSON.parse(created.text) }, list: JSON.parse(list.text).map((u) => u.id), removed: removed.status, after: after.status };
+      })();
+    }, base);
+    const isCrudXhrFlowOk = (flow) => flow.created.status === 201 && flow.created.body.id === 4 && flow.created.body.name === 'Xavier'
+      && flow.list.join() === '1,3,4' && flow.removed === 204 && flow.after === 404;
+
+    const pageFetchFlow = await runCrudFetchFlow(pageCrud.match.url);
+    check('crud/page/fetch: lista, cria (201), lê, PUT, PATCH, DELETE (204), 404, filtro e paginação', isCrudFetchFlowOk(pageFetchFlow, 'page'), JSON.stringify(pageFetchFlow));
+    const pageXhrFlow = await runCrudXhrFlow(pageCrud.match.url);
+    check('crud/page/XHR: cria, lista, apaga e 404 depois', isCrudXhrFlowOk(pageXhrFlow), JSON.stringify(pageXhrFlow));
+    const cdpFetchFlow = await runCrudFetchFlow(cdpCrud.match.url);
+    check('crud/cdp/fetch: lista, cria (201), lê, PUT, PATCH, DELETE (204), 404, filtro e paginação', isCrudFetchFlowOk(cdpFetchFlow, 'cdp'), JSON.stringify(cdpFetchFlow));
+    const cdpXhrFlow = await runCrudXhrFlow(cdpCrud.match.url);
+    check('crud/cdp/XHR: cria, lista, apaga e 404 depois', isCrudXhrFlowOk(cdpXhrFlow), JSON.stringify(cdpXhrFlow));
+
+    // Recarregar a página não perde os dados (ficam no service worker).
+    await crudPage.reload();
+    await delay(300);
+    const listIds = (base) => crudPage.evaluate(async (b) => (await (await fetch(b)).json()).map((u) => u.id).join(), base);
+    const afterReload = { page: await listIds(pageCrud.match.url), cdp: await listIds(cdpCrud.match.url) };
+    check('crud: dados continuam depois de recarregar a página (page e cdp)', afterReload.page === '3,4' && afterReload.cdp === '3,4', JSON.stringify(afterReload));
+
+    // Mesma regra trocando de motor: os dados são os mesmos (um só dono no service worker).
+    await setRules([{ ...pageCrud, engine: 'cdp', response: { ...pageCrud.response, headers: [{ name: 'X-Crud', value: 'trocada' }] }, updatedAt: Date.now() }, cdpCrud]);
+    await delay(800);
+    const sameDataOtherEngine = await crudPage.evaluate(async (b) => {
+      const r = await fetch(b);
+      return { ids: (await r.json()).map((u) => u.id).join(), engine: r.headers.get('x-crud') };
+    }, pageCrud.match.url);
+    check('crud: a regra do motor página trocada para CDP enxerga os mesmos dados', sameDataOtherEngine.ids === '3,4' && sameDataOtherEngine.engine === 'trocada',
+      JSON.stringify(sameDataOtherEngine));
+    await setRules([pageCrud, cdpCrud]);
+    await delay(500);
+
+    // Painel: ver os dados atuais, resetar para o seed (janela própria) e a página volta ao seed.
+    await worker.evaluate(() => chrome.storage.session.remove('webhutt.editorDraft'));
+    const crudPanel = await browser.newPage();
+    await crudPanel.setViewport({ width: 1400, height: 1000 });
+    crudPanel.on('pageerror', (e) => crudErrors.push(e.message));
+    const crudNativeDialogs = [];
+    crudPanel.on('dialog', (dialog) => {
+      crudNativeDialogs.push(dialog.type());
+      void dialog.dismiss();
+    });
+    await crudPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${pageCrud.id}`);
+    await crudPanel.waitForSelector('.crud-card [data-action="crud-load"]', { timeout: 5000 });
+    await crudPanel.click('.crud-card [data-action="crud-load"]');
+    await crudPanel.waitForFunction(() => document.querySelector('[data-field="crud-data"]')?.value.includes('Xavier'), { timeout: 3000 }).catch(() => undefined);
+    const loadedData = await crudPanel.$eval('[data-field="crud-data"]', (el) => el.value);
+    await crudPanel.$eval('.crud-card', (el) => el.scrollIntoView());
+    await crudPanel.screenshot({ path: path.join(screenshotDir, 'crud-editor.png') });
+    await crudPanel.click('.crud-card [data-action="crud-reset"]');
+    await crudPanel.waitForSelector('dialog.app-dialog[open] [data-dialog-action="confirm"]', { timeout: 3000 });
+    const resetDialog = await crudPanel.$eval('dialog.app-dialog [data-dialog-action="confirm"]', (el) => el.className);
+    await crudPanel.click('dialog.app-dialog [data-dialog-action="confirm"]');
+    await crudPanel.waitForFunction(() => document.querySelector('[data-field="crud-data"]')?.value.includes('"Bia"'), { timeout: 3000 }).catch(() => undefined);
+    const resetData = await crudPanel.$eval('[data-field="crud-data"]', (el) => el.value);
+    const focusAfterReset = await crudPanel.evaluate(() => document.activeElement?.dataset.action);
+    const afterReset = await listIds(pageCrud.match.url);
+    check('crud/painel: "Ver dados atuais" mostra o que a página gravou; "Resetar para o seed" pede confirmação e volta ao seed',
+      loadedData.includes('Xavier') && !loadedData.includes('"Bia"') && resetDialog.includes('btn-danger') && resetData.includes('"Bia"')
+        && afterReset === '1,2' && focusAfterReset === 'crud-reset', JSON.stringify({ loadedData: loadedData.slice(0, 80), resetDialog, afterReset, focusAfterReset }));
+    // Editar os dados no painel: a página enxerga na hora.
+    await crudPanel.$eval('[data-field="crud-data"]', (el) => { el.value = '[{"id":7,"name":"Sete"}]'; el.dispatchEvent(new Event('input')); });
+    await crudPanel.click('.crud-card [data-action="crud-save"]');
+    await delay(300);
+    check('crud/painel: salvar os dados editados troca o que a página recebe', await listIds(pageCrud.match.url) === '7');
+
+    // ── Limite de chamadas: 429 com Retry-After depois de N chamadas, liberação depois da janela ──
+    const pageLimited = makeRule({
+      name: 'limite page', mode: 'mock', match: { url: '/api/rl-page', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'replace', content: '{"ok":true}' } },
+      rateLimit: { maxRequests: 2, windowSeconds: 2, body: '{"erro":"devagar"}' },
+    });
+    const cdpLimited = makeRule({
+      name: 'limite cdp', engine: 'cdp', match: { url: '/api/data?rl=cdp', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'jsonPatch', operations: [{ op: 'set', path: 'price', value: '1' }] } },
+      rateLimit: { maxRequests: 2, windowSeconds: 2, retryAfterSeconds: 9 },
+    });
+    await setRules([pageLimited, cdpLimited]);
+    await delay(800);
+    await crudPage.reload();
+    await delay(300);
+    const runLimitedCalls = (url) => crudPage.evaluate(async (u) => {
+      const viaFetch = async () => {
+        const r = await fetch(u);
+        return { status: r.status, retryAfter: r.headers.get('retry-after'), body: await r.text() };
+      };
+      const viaXhr = () => new Promise((resolve) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('GET', u);
+        xhr.onload = () => resolve({ status: xhr.status, retryAfter: xhr.getResponseHeader('retry-after'), body: xhr.responseText });
+        xhr.onerror = () => resolve({ status: -1 });
+        xhr.send();
+      });
+      const first = await viaFetch();
+      const second = await viaXhr();
+      const limitedFetch = await viaFetch();
+      const limitedXhr = await viaXhr();
+      await new Promise((resolve) => setTimeout(resolve, 2300));
+      const freedXhr = await viaXhr();
+      const freedFetch = await viaFetch();
+      return { first, second, limitedFetch, limitedXhr, freedXhr, freedFetch };
+    }, url);
+    const pageCalls = await runLimitedCalls('/api/rl-page');
+    check('rate limit/page: 2 chamadas passam (fetch e XHR), a 3ª e 4ª recebem 429 com Retry-After e body; depois da janela libera',
+      pageCalls.first.status === 200 && pageCalls.second.status === 200 && pageCalls.limitedFetch.status === 429 && pageCalls.limitedXhr.status === 429
+        && ['1', '2'].includes(pageCalls.limitedFetch.retryAfter) && pageCalls.limitedXhr.body === '{"erro":"devagar"}'
+        && pageCalls.freedXhr.status === 200 && pageCalls.freedFetch.status === 200, JSON.stringify(pageCalls));
+    const cdpCalls = await runLimitedCalls('/api/data?rl=cdp');
+    const priceOf = (call) => { try { return JSON.parse(call.body).price; } catch { return undefined; } };
+    check('rate limit/cdp: modify vai ao servidor até o limite; depois 429 com Retry-After configurado; libera depois da janela',
+      cdpCalls.first.status === 200 && priceOf(cdpCalls.first) === 1 && priceOf(cdpCalls.second) === 1 && cdpCalls.limitedFetch.status === 429
+        && cdpCalls.limitedFetch.retryAfter === '9' && cdpCalls.limitedXhr.status === 429 && cdpCalls.freedXhr.status === 200 && priceOf(cdpCalls.freedFetch) === 1,
+      JSON.stringify(cdpCalls));
+    await delay(1200); // log gravado em lotes
+    const limitedHits = await worker.evaluate(async () => ((await chrome.storage.session.get('webhutt.hitLog'))['webhutt.hitLog'] ?? [])
+      .filter((hit) => hit.isRateLimited).map((hit) => `${hit.engine}:${hit.status}`));
+    check('rate limit: os 429 do limite aparecem no Log marcados (page e cdp)',
+      limitedHits.filter((h) => h === 'page:429').length === 2 && limitedHits.filter((h) => h === 'cdp:429').length === 2, JSON.stringify(limitedHits));
+
+    // Editor: aviso claro do limite; Log com o selo "limite".
+    await crudPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${pageLimited.id}`);
+    await crudPanel.waitForSelector('.rate-limit-card .rate-limit-summary', { timeout: 5000 });
+    const limitSummary = await crudPanel.$eval('.rate-limit-card .rate-limit-summary', (el) => el.textContent);
+    await crudPanel.$eval('.rate-limit-card', (el) => el.scrollIntoView());
+    await crudPanel.screenshot({ path: path.join(screenshotDir, 'rate-limit-editor.png') });
+    await crudPanel.$eval('.rate-limit-card [data-field="rate-limit-max"]', (el) => { el.value = '7'; el.dispatchEvent(new Event('input')); });
+    const limitSummaryEdited = await crudPanel.$eval('.rate-limit-card .rate-limit-summary', (el) => el.textContent);
+    check('rate limit/editor: aviso diz quantas chamadas, a janela e o 429, e acompanha o que é digitado',
+      limitSummary.includes('2 chamadas') && limitSummary.includes('2 s') && limitSummary.includes('429') && limitSummaryEdited.includes('7 chamadas'),
+      JSON.stringify({ limitSummary, limitSummaryEdited }));
+    const logTab = await crudPanel.$('[data-view="log"]');
+    if (logTab) {
+      await logTab.click();
+      await crudPanel.waitForSelector('.badge-rate-limit', { timeout: 3000 }).catch(() => undefined);
+      const logBadges = await crudPanel.$$eval('.badge-rate-limit', (els) => els.length);
+      await crudPanel.screenshot({ path: path.join(screenshotDir, 'rate-limit-log.png') });
+      check('rate limit/Log: selo "limite" nas linhas de 429 do limite', logBadges === 4, String(logBadges));
+    }
+    check('crud e rate limit: sem janelas nativas nem erros de JavaScript', crudErrors.length === 0 && crudNativeDialogs.length === 0,
+      JSON.stringify({ crudErrors, crudNativeDialogs }));
+    await crudPanel.close();
+    await crudPage.close();
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.crudResources'));
+  }
+
   // HAR do DevTools → mocks num grupo novo desligado; editor com lista longa rola depois de 6 linhas.
   const harPath = path.join(userDataDir, 'tela.har');
   await writeFile(harPath, JSON.stringify({ log: { entries: [

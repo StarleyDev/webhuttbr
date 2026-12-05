@@ -42,6 +42,7 @@ import {
 import { installConsoleCapture } from './page-console-capture';
 import { installStreamInterception } from './page-stream-engine';
 import { createStreamConnectionRecorder } from './page-stream-capture';
+import { createCrudAndRateLimitRequesters } from './crud-rate-limit-bridge';
 
 interface OriginalNetworkApis {
   fetch: typeof window.fetch;
@@ -154,6 +155,9 @@ export function installPageEngine(): void {
   /** Conta as aplicações de cada regra (limite "só nas N primeiras"); zera ao recarregar a página. */
   const hitCounter = new RuleHitCounter();
 
+  /** Mock com memória (CRUD) e limite de chamadas (429): decididos no service worker, pelo content script. */
+  const { requestCrudResponse, requestRateLimitDecision } = createCrudAndRateLimitRequesters();
+
   /**
    * Alguma regra que pode casar com a requisição (escopo, método, URL, headers, query) olha o body?
    * Só então ele é lido. Na dúvida (erro), lê: o body nunca muda o resultado de uma regra que não o olha.
@@ -185,10 +189,11 @@ export function installPageEngine(): void {
     }
   }
 
-  function reportRuleHit(rule: PageEngineRule, method: string, url: string, status: number, change?: HitChange): void {
+  function reportRuleHit(rule: PageEngineRule, method: string, url: string, status: number, change?: HitChange, isRateLimited?: boolean): void {
     const hit: Omit<HitLogEntry, 'tabId' | 'at'> = {
       ruleId: rule.id, ruleName: rule.name, engine: 'page', method, url, status,
       ...(change ? { change } : {}),
+      ...(isRateLimited ? { isRateLimited: true } : {}),
     };
     dispatchBridgeEvent(BRIDGE_EVENTS.ruleHit, hit);
   }
@@ -232,6 +237,30 @@ export function installPageEngine(): void {
      * alterada. A página recebe a resposta original e nada vai para o log.
      */
     isSkipped?: boolean;
+    /** 429 do limite de chamadas da regra (a regra em si não rodou). */
+    isRateLimited?: boolean;
+  }
+
+  /**
+   * Limite de chamadas: pergunta ao service worker se esta chamada passou do limite. Passou = a
+   * resposta 429 pronta; não passou (ou o worker não respondeu) = undefined, e a regra age normalmente.
+   */
+  async function getRateLimitedResponse(rule: PageEngineRule, url: string): Promise<RuleResponse | undefined> {
+    try {
+      const decision = await requestRateLimitDecision(rule.id);
+      if (!decision?.isLimited) return undefined;
+      const { status, headers, body } = decision.response;
+      return {
+        status, statusText: getStatusText(status), headers,
+        body: textEncoder.encode(body).buffer as ArrayBuffer,
+        responseUrl: url,
+        isRateLimited: true,
+        change: buildHitChange({ finalBody: body }),
+      };
+    } catch (error) {
+      console.warn(`[WebHuttBr] Limite de chamadas da regra "${rule.name}" indisponível em ${url}; seguindo sem limitar:`, error);
+      return undefined;
+    }
   }
 
   /** A requisição como a página fez (antes das alterações da regra). */
@@ -322,6 +351,23 @@ export function installPageEngine(): void {
     if (rule.mode === 'fail') return failRequestWithRule(rule, request.signal);
     await waitForDelay(rule.delayMs);
     const scriptRequest = { url: request.url, method: request.method, headers: request.headers, bodyText: request.bodyText };
+
+    if (rule.mode === 'mock' && rule.crud) {
+      // Mock com memória: o service worker responde e guarda os dados (os mesmos do motor CDP).
+      const crud = await requestCrudResponse({
+        ruleId: rule.id,
+        request: { url: request.url, method: request.method, headers: request.headers, bodyText: request.bodyText },
+      });
+      writeResponseCookies(rule, request.url);
+      return {
+        status: crud.status,
+        statusText: getStatusText(crud.status),
+        headers: mergeResponseHeaders(crud.headers, rule, { bodyChanged: true, finalBody: crud.body || undefined }),
+        body: textEncoder.encode(crud.body).buffer as ArrayBuffer,
+        responseUrl: request.url,
+        change: buildHitChange({ finalBody: crud.body }),
+      };
+    }
 
     if (rule.mode === 'mock') {
       const fileBody = rule.response.body.type === 'file' ? rule.response.body : undefined;
@@ -429,7 +475,7 @@ export function installPageEngine(): void {
     const isScriptUsed = rule.response.body.type === 'script' || !!rule.sequence?.steps.some((step) => step.body.type === 'script');
     // O mock de GraphQL lê a query do body da requisição.
     const isGraphqlMockUsed = rule.response.body.type === 'graphqlSchema' || !!rule.sequence?.steps.some((step) => step.body.type === 'graphqlSchema');
-    return !!rule.templatesEnabled || isScriptUsed || isGraphqlMockUsed
+    return !!rule.templatesEnabled || isScriptUsed || isGraphqlMockUsed || !!rule.crud
       || (rule.mode === 'modify' && !!rule.request && rule.request.body.type !== 'none');
   }
 
@@ -518,13 +564,16 @@ export function installPageEngine(): void {
     let rule: PageEngineRule | undefined;
     let request: PageRequest = { url, method, headers: [] };
     let hitCount = 0;
+    let rateLimitedResult: RuleResponse | undefined;
     try {
       if (!rulesPayload) await rulesReady;
       const headers = convertHeadersToEntries(init?.headers ?? (input instanceof Request ? input.headers : undefined));
       const bodyText = isRequestBodyNeededForRules(url, method, headers) ? await readFetchBodyText(input, init, method) : undefined;
       rule = findPageRule(url, method, headers, bodyText);
       if (rule) {
-        hitCount = hitCounter.registerHit(rule);
+        // Passou do limite de chamadas: 429 sem contar a aplicação (a sequência não anda).
+        if (rule.rateLimit) rateLimitedResult = await getRateLimitedResponse(rule, url);
+        hitCount = rateLimitedResult ? 0 : hitCounter.registerHit(rule);
         request = {
           url, method, bodyText, headers,
           signal: init?.signal ?? (input instanceof Request ? input.signal : undefined),
@@ -554,12 +603,12 @@ export function installPageEngine(): void {
     let response: Response;
     let preparedRule = rule;
     try {
-      preparedRule = prepareRuleForRequest(rule, request, hitCount);
-      result = await buildRuleResponse(preparedRule, request, hitCount, (changed) => fetchWithRequestChanges(input, init, changed));
+      preparedRule = rateLimitedResult ? rule : prepareRuleForRequest(rule, request, hitCount);
+      result = rateLimitedResult ?? await buildRuleResponse(preparedRule, request, hitCount, (changed) => fetchWithRequestChanges(input, init, changed));
       const body = NULL_BODY_STATUSES.has(result.status) ? null : (result.body ?? result.originalResponse?.body ?? null);
       const kbps = preparedRule.response.throttleKbps;
       // Limite de banda: o body chega aos poucos (a página recebe os headers e lê o resto devagar).
-      const deliveredBody = body && !result.isSkipped && isThrottleActive(kbps)
+      const deliveredBody = body && !result.isSkipped && !result.isRateLimited && isThrottleActive(kbps)
         ? (body instanceof ArrayBuffer ? createThrottledStreamFromBytes(body, kbps) : createThrottledStream(body, kbps))
         : body;
       // Status fora de 200–599 ou header inválido na regra fazem o construtor lançar.
@@ -589,7 +638,7 @@ export function installPageEngine(): void {
       if (captureInfo) void captureFetchExchange(captureInfo, response.clone());
       return response;
     }
-    reportRuleHit(rule, method, url, result.status, result.change);
+    reportRuleHit(rule, method, url, result.status, result.change, result.isRateLimited);
     if (captureInfo) void captureFetchExchange(captureInfo, response.clone(), rule);
     return response;
   }
@@ -733,7 +782,8 @@ export function installPageEngine(): void {
     state: XhrRequestState,
     rule: PageEngineRule,
     body: Document | XMLHttpRequestBodyInit | null | undefined,
-    hitCount: number,
+    /** Ausente = regra com limite de chamadas: conta depois de saber se passou do limite. */
+    hitCount: number | undefined,
   ): Promise<void> {
     state.intercepted = true;
     state.abortController = new AbortController();
@@ -744,11 +794,19 @@ export function installPageEngine(): void {
       bodyText: getXhrBodyText(body), signal: state.abortController.signal,
     };
 
+    // Passou do limite de chamadas: 429 sem contar a aplicação (a sequência não anda).
+    const rateLimitedResult = rule.rateLimit ? await getRateLimitedResponse(rule, state.url) : undefined;
+    if (state.aborted) {
+      clearTimeout(timeoutId);
+      return;
+    }
+    const ruleHitCount = hitCount ?? (rateLimitedResult ? 0 : hitCounter.registerHit(rule));
+
     let result: RuleResponse;
     let preparedRule = rule;
     try {
-      preparedRule = prepareRuleForRequest(rule, request, hitCount);
-      result = await buildRuleResponse(preparedRule, request, hitCount, (changed) => {
+      preparedRule = rateLimitedResult ? rule : prepareRuleForRequest(rule, request, ruleHitCount);
+      result = rateLimitedResult ?? await buildRuleResponse(preparedRule, request, ruleHitCount, (changed) => {
         const hasBody = state.method !== 'GET' && state.method !== 'HEAD';
         return originalFetch(changed?.url ?? state.url, {
           method: state.method,
@@ -801,7 +859,7 @@ export function installPageEngine(): void {
     );
     setXhrReadyState(xhr, 2);
     const kbps = preparedRule.response.throttleKbps;
-    if (!result.isSkipped && isThrottleActive(kbps) && bytes.byteLength > 0) {
+    if (!result.isSkipped && !result.isRateLimited && isThrottleActive(kbps) && bytes.byteLength > 0) {
       if (!(await deliverXhrBodyGradually(xhr, state, bytes, kbps))) return;
     }
 
@@ -818,7 +876,7 @@ export function installPageEngine(): void {
       if (captureInfo) captureXhrExchange(xhr, captureInfo);
       return;
     }
-    reportRuleHit(rule, state.method, state.url, result.status, result.change);
+    reportRuleHit(rule, state.method, state.url, result.status, result.change, result.isRateLimited);
     if (captureInfo) captureXhrExchange(xhr, captureInfo, rule);
   }
 
@@ -850,7 +908,7 @@ export function installPageEngine(): void {
     const sendWithRules = () => {
       const bodyText = isRequestBodyNeededForRules(state.url, state.method, state.headers) ? getXhrBodyText(body) : undefined;
       const rule = findPageRuleSafely(state.url, state.method, state.headers, bodyText);
-      if (rule) void fulfillXhrWithRule(this, state, rule, body, hitCounter.registerHit(rule));
+      if (rule) void fulfillXhrWithRule(this, state, rule, body, rule.rateLimit ? undefined : hitCounter.registerHit(rule));
       else sendOriginalXhr(this, state, body);
     };
 

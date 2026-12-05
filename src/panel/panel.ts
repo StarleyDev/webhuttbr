@@ -91,6 +91,8 @@ import { getScenarioUrlSuggestion } from '../shared/scenario-templates';
 import { isScenarioGalleryPending, openScenarioGallery } from './scenario-gallery';
 import { showWelcomeIfNotDismissed, type WelcomeActions } from './welcome-dialog';
 import { initReleaseNotesBanner, renderReleaseNotesBanner } from './release-notes-banner';
+import { trimCrudAndRateLimit } from '../shared/crud-rate-limit-validation';
+import { renderRateLimitLogBadge } from './rate-limit-editor';
 
 /** Formato do arquivo exportado (o identificador antigo continua, para importar exportações anteriores). */
 const EXPORT_FORMAT = 'webhutt-rules';
@@ -970,6 +972,7 @@ function trimEmptyEntries(rule: Rule): Rule {
   delete cleaned.groupVariables;
   delete cleaned.environmentVariables;
   delete cleaned.graphqlSchemas;
+  trimCrudAndRateLimit(cleaned);
   return cleaned;
 }
 
@@ -1113,7 +1116,8 @@ function renderLogStatusCell(hit: HitLogEntry): HTMLElement {
   return createElement('td', { class: `log-status ${statusClass}` },
     hit.change?.originalStatus !== undefined && hit.change.originalStatus !== hit.status
       ? `${hit.change.originalStatus} → ${hit.status}`
-      : String(hit.status));
+      : String(hit.status),
+    renderRateLimitLogBadge(hit));
 }
 
 async function renderLog(): Promise<void> {

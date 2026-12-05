@@ -34,6 +34,8 @@ export const STORAGE_KEYS = {
   welcomeDismissed: 'webhutt.welcomeDismissed', // local — true (a boas-vindas da instalação já foi fechada; ausente = ainda não)
   releaseNotesVersion: 'webhutt.releaseNotesVersion', // local — string (versão com a faixa "Novidades" pendente; ausente = nenhuma)
   trafficAssertions: 'webhutt.trafficAssertions', // local — TrafficAssertion[] (asserções da escuta, na ordem da lista)
+  crudResources: 'webhutt.crudResources', // local — Record<id da regra, CrudResourceState> (dados atuais dos mocks com memória; só o service worker grava)
+  rateLimitWindows: 'webhutt.rateLimitWindows', // session — RateLimitWindows (chamadas recentes de cada regra com limite 429; só o service worker grava)
 } as const;
 
 export const DEFAULT_LISTEN_STATE: ListenState = { active: false, scope: { type: 'global' }, engine: 'page' };

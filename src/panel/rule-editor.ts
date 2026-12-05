@@ -16,6 +16,8 @@ import { getScriptTestInput, getTestResponseBody, openRulePreview, renderRequest
 import { renderRequestChangesCard } from './request-changes-editor';
 import { renderSequenceCard } from './sequence-editor';
 import { renderStreamEditor } from './stream-editor';
+import { renderCrudCard } from './crud-editor';
+import { renderRateLimitCard } from './rate-limit-editor';
 
 export interface OpenTabOption {
   id: number;
@@ -454,6 +456,8 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
         createElement('div', { class: 'editor-column editor-column-response' },
           draft.mode === 'modify' ? renderRequestChangesCard(draft, { commitDraftChange, onValueChanged: onDraftChanged }) : null,
           response,
+          draft.mode === 'mock' ? renderCrudCard(draft, { commitDraftChange, onValueChanged: onDraftChanged }) : null,
+          draft.mode === 'stream' ? null : renderRateLimitCard(draft, { commitDraftChange, onValueChanged: onDraftChanged }),
           // WebSocket/SSE não tem sequência de respostas.
           draft.mode === 'stream' ? null : renderSequenceCard(draft, {
             commitDraftChange, onValueChanged: onDraftChanged,

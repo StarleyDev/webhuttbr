@@ -307,6 +307,13 @@ export interface Rule {
   updatedAt: number;
   /** Pausa a requisição para o usuário editar ao vivo (só no motor CDP). Ausente = não pausa. */
   breakpoint?: RuleBreakpoint;
+  /**
+   * Só no modo `mock`: a regra vira um recurso REST com memória (lista, cria, altera e apaga itens).
+   * Os dados ficam no service worker (`STORAGE_KEYS.crudResources`), iguais nos dois motores. Ausente = mock comum.
+   */
+  crud?: CrudResource;
+  /** Depois de N chamadas na janela, responde 429 (qualquer modo menos `stream`). Ausente = sem limite. */
+  rateLimit?: RuleRateLimit;
 }
 
 /** Breakpoint da regra: onde pausar e quanto esperar a decisão do usuário. */
@@ -374,6 +381,8 @@ export interface HitLogEntry {
   status: number;
   /** Antes × depois, para a comparação no Log (bodies cortados; só nas entradas mais recentes). */
   change?: HitChange;
+  /** 429 gerado pelo limite de chamadas da regra (`rateLimit`), não pela resposta da regra. */
+  isRateLimited?: boolean;
 }
 
 /** O que a regra mudou numa chamada. Ausente = só o status/URL da entrada. */
@@ -460,7 +469,17 @@ export type RuntimeMessage =
   /** Service worker → content scripts: injeções, grupos ou o liga/desliga geral mudaram. */
   | { type: 'pageInjectionsChanged' }
   /** Painel → service worker: o usuário liberou os scripts de usuário; registra as injeções JS já. */
-  | { type: 'syncUserScripts' };
+  | { type: 'syncUserScripts' }
+  /** Content script → service worker: chamada a um mock com memória (CRUD) do motor página. Responde CrudHttpResponse. */
+  | { type: 'runCrudRequest'; run: CrudRunRequest }
+  /** Content script → service worker: conta a chamada no limite da regra. Responde RateLimitDecision. */
+  | { type: 'checkRuleRateLimit'; ruleId: string }
+  /** Painel → service worker: dados atuais do mock com memória (inicia do seed se preciso). Responde CrudItemsResult. */
+  | { type: 'getCrudResourceItems'; ruleId: string; crud: CrudResource }
+  /** Painel → service worker: troca os dados atuais do mock com memória. Responde CrudItemsResult. */
+  | { type: 'saveCrudResourceItems'; ruleId: string; crud: CrudResource; items: CrudItem[] }
+  /** Painel → service worker: volta os dados do mock com memória para o seed. Responde CrudItemsResult. */
+  | { type: 'resetCrudResource'; ruleId: string; crud: CrudResource };
 
 /**
  * Pedido do motor página para rodar o código JS de uma regra. Leva o id da regra e a chamada
@@ -509,7 +528,7 @@ export type PageEngineRule = Pick<
   Rule,
   'id' | 'name' | 'enabled' | 'scope' | 'engine' | 'match' | 'mode' | 'response' | 'delayMs'
   | 'failureReason' | 'request' | 'templatesEnabled' | 'updatedAt' | 'sequence' | 'groupVariables'
-  | 'environmentVariables' | 'stream' | 'graphqlSchemas'
+  | 'environmentVariables' | 'stream' | 'graphqlSchemas' | 'crud' | 'rateLimit'
 >;
 
 export interface PageRulesPayload {
@@ -777,3 +796,71 @@ export interface AssertionResult {
   checks: AssertionCheckResult[];
   failedCount: number;
 }
+
+// ───────────────────────────── mock com memória (CRUD) e limite de chamadas (429) ─────────────────────────────
+
+/** Item de um mock com memória: um objeto JSON qualquer, com o campo do id. */
+export type CrudItem = Record<string, unknown>;
+
+/**
+ * Recurso REST com memória no caminho base: `GET base` lista, `GET base/:id` devolve um, `POST base`
+ * cria, `PUT`/`PATCH base/:id` alteram e `DELETE base/:id` remove (ver shared/crud-mock.ts).
+ */
+export interface CrudResource {
+  /** Caminho do recurso na URL (`/api/users`). O id é o trecho logo depois dele. */
+  basePath: string;
+  /** Campo do id nos itens. Ausente = `id`. */
+  idField?: string;
+  /** Id gerado no POST: número incremental (padrão) ou UUID. */
+  idType?: 'number' | 'uuid';
+  /** Dados iniciais: JSON de uma lista de objetos. Trocar o seed volta os dados para ele. */
+  seed: string;
+}
+
+/** Dados atuais de um mock com memória, guardados no service worker. */
+export interface CrudResourceState {
+  /** Seed de onde os dados partiram (seed diferente na regra = recomeça dele). */
+  seed: string;
+  items: CrudItem[];
+  /** Próximo id numérico do POST. */
+  nextId: number;
+}
+
+/** Chamada ao mock com memória: o que a página pediu. */
+export interface CrudHttpRequest {
+  method: string;
+  url: string;
+  headers?: HeaderEntry[];
+  bodyText?: string;
+}
+
+/** Resposta do mock com memória (antes dos headers da regra e do CORS). */
+export interface CrudHttpResponse {
+  status: number;
+  headers: HeaderEntry[];
+  body: string;
+}
+
+/** Pedido do motor página: o id da regra (o service worker confere se ela vale para a aba) e a chamada. */
+export interface CrudRunRequest {
+  ruleId: string;
+  request: CrudHttpRequest;
+}
+
+/** Dados do mock com memória para o painel (ou o erro). */
+export type CrudItemsResult = { ok: true; items: CrudItem[] } | { ok: false; error: string };
+
+/** Limite de chamadas da regra: passou de `maxRequests` em `windowSeconds`, responde 429 até a janela liberar. */
+export interface RuleRateLimit {
+  maxRequests: number;
+  windowSeconds: number;
+  /** Retry-After em segundos. Ausente = o que falta para a janela liberar. */
+  retryAfterSeconds?: number;
+  /** Body da resposta 429. Ausente = vazio. */
+  body?: string;
+  /** Conta separado por origem da página da aba (cada site tem a própria janela). */
+  isPerOrigin?: boolean;
+}
+
+/** Decisão do limite para uma chamada. Com `isLimited`, a resposta 429 pronta. */
+export type RateLimitDecision = { isLimited: false } | { isLimited: true; response: CrudHttpResponse };
