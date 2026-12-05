@@ -38,6 +38,10 @@ export const HELP_SECTIONS: HelpSection[] = [
     itemKeys: ['help.scriptContract', 'help.scriptTest', 'help.scriptIsolation', 'help.scriptPermission'],
   },
   {
+    id: 'crud-rate-limit', icon: 'file-json', tone: 'incoming', titleKey: 'help.crudRateLimitTitle', paragraphKeys: ['help.crudRateLimitText'],
+    itemKeys: ['help.crudRoutes', 'help.crudQuery', 'help.crudData', 'help.rateLimitHow', 'help.rateLimitCount'],
+  },
+  {
     id: 'graphql-mock', icon: 'code', tone: 'incoming', titleKey: 'help.graphqlMockTitle', paragraphKeys: ['help.graphqlMockText'],
     itemKeys: ['help.graphqlMockSchema', 'help.graphqlMockData', 'help.graphqlMockOverrides'],
   },

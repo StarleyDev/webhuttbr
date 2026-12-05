@@ -7,6 +7,7 @@ import type {
 import { BRIDGE_EVENTS, dispatchBridgeEvent, isAlreadyInjected, parseBridgeEventDetail } from './bridge-events';
 import { installSessionCapture } from './session-capture';
 import { startPageInjectionStyles } from './page-injection-styles';
+import { installCrudAndRateLimitBridge } from './crud-rate-limit-bridge';
 
 /**
  * URL da página de topo da aba, para o escopo por domínio. No frame de topo é a própria URL; num
@@ -101,6 +102,9 @@ function installContentBridge(): void {
         dispatchBridgeEvent(BRIDGE_EVENTS.scriptRunCompleted, { id: detail.id, response: result });
       });
   });
+
+  // Mock com memória (CRUD) e limite de chamadas (429): quem decide é o service worker.
+  installCrudAndRateLimitBridge();
 
   /** Pede ao service worker o payload completo; sem ele (worker indisponível), tenta de novo na próxima mudança. */
   async function refreshPageRulesFromExtension(): Promise<void> {

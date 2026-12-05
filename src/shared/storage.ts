@@ -36,6 +36,8 @@ export const STORAGE_KEYS = {
   trafficAssertions: 'webhutt.trafficAssertions', // local — TrafficAssertion[] (asserções da escuta, na ordem da lista)
   protoFiles: 'webhutt.protoFiles', // local — ProtoFile[] (arquivos .proto importados no inspetor Protobuf da escuta)
   protoTypeBindings: 'webhutt.protoTypeBindings', // local — Record<string, ProtoTypeBinding> (tipos escolhidos por caminho de URL)
+  crudResources: 'webhutt.crudResources', // local — Record<id da regra, CrudResourceState> (dados atuais dos mocks com memória; só o service worker grava)
+  rateLimitWindows: 'webhutt.rateLimitWindows', // session — RateLimitWindows (chamadas recentes de cada regra com limite 429; só o service worker grava)
 } as const;
 
 export const DEFAULT_LISTEN_STATE: ListenState = { active: false, scope: { type: 'global' }, engine: 'page' };

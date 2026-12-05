@@ -48,6 +48,12 @@ export function convertRuleToPageEngineRule(rule: Rule): PageEngineRule {
     ...(rule.templatesEnabled && rule.environmentVariables?.length ? { environmentVariables: rule.environmentVariables } : {}),
     // Mock de GraphQL: só os schemas que a regra usa (attachGraphqlSchemasToRules já filtrou).
     ...(rule.graphqlSchemas?.length ? { graphqlSchemas: rule.graphqlSchemas } : {}),
+    // Mock com memória: os dados e o seed ficam no service worker; a página só precisa saber que é CRUD.
+    ...(rule.mode === 'mock' && rule.crud ? { crud: { basePath: rule.crud.basePath, seed: '' } } : {}),
+    // Limite de chamadas: quem conta e monta o 429 é o service worker; o body do 429 não vai para a página.
+    ...(rule.mode !== 'stream' && rule.rateLimit
+      ? { rateLimit: { maxRequests: rule.rateLimit.maxRequests, windowSeconds: rule.rateLimit.windowSeconds } }
+      : {}),
   };
 }
 

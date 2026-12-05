@@ -2133,6 +2133,20 @@ dialog.ai-mock-dialog::backdrop { background: rgb(0 0 0 / 55%); }
 .ai-mock-actions { justify-content: flex-end; gap: 8px; }
 .ai-mock-actions .btn { display: inline-flex; align-items: center; gap: 4px; }
 .ai-mock-actions .btn[hidden] { display: none; }
+/* ───── mock com memória (CRUD) e limite de chamadas (429) ───── */
+.editor textarea.crud-seed-input, .editor textarea.crud-data-input { tab-size: 2; white-space: pre; overflow-wrap: normal; overflow-x: auto; }
+.editor textarea.crud-data-input { min-height: 160px; }
+.editor textarea.crud-seed-input[aria-invalid='true'] { border-color: var(--warn); }
+.crud-routes code { white-space: nowrap; }
+.crud-data-actions { flex-wrap: wrap; gap: 6px; }
+.crud-seed-error:empty, .crud-data-status:empty { display: none; }
+.rate-limit-summary {
+  display: flex; gap: 6px; align-items: flex-start; padding: 8px 10px; border-radius: 8px; font-size: 12px; line-height: 1.45;
+  color: var(--text); background: color-mix(in srgb, var(--warn) 12%, transparent); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+}
+.rate-limit-summary .icon { flex: none; margin-top: 2px; color: var(--warn); }
+.editor textarea.rate-limit-body { min-height: 60px; }
+.badge-rate-limit { margin-left: 6px; background: color-mix(in srgb, var(--warn) 15%, transparent); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
 /* ───── Layout novo do painel: busca no topo, barra lateral de ícones, editor em etapas, prévia ao vivo e barra de status ───── */
 /* Valores do mockup aprovado (layout-mockup/Main.dc.html), sempre pelas variáveis da paleta ativa. */
 
