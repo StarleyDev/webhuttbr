@@ -27,6 +27,8 @@ const entryPoints = {
   'traffic-search-worker': 'src/traffic-search/traffic-search-worker.ts',
   // Viagem no tempo pelo motor CDP: o service worker embrulha com a configuração (Page.addScriptToEvaluateOnNewDocument).
   'time-travel-page': 'src/content/time-travel-cdp.ts',
+  // Link de cenário compartilhado: só na página /importar do site (web.huttbr.com).
+  'content-share-import': 'src/content/share-import.ts',
 };
 
 /** @type {esbuild.BuildOptions} */

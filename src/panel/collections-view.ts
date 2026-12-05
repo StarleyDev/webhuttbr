@@ -11,7 +11,6 @@ import { CurlParseError, buildCurlCommand, parseCurlCommand } from '../shared/cu
 import { showConfirmDialog, showPromptDialog } from '../shared/app-dialog';
 import { createElement, downloadJsonFile, getElementById, showToast, truncateText } from '../shared/dom';
 import { focusElementByKey, getFocusedElementKey, makeElementKeyboardClickable, moveFocusBetweenItems } from '../shared/dom';
-import { convertPostmanCollection, isPostmanCollection } from '../shared/importers';
 import { createIcon } from '../shared/icons';
 import { t } from '../shared/i18n';
 import { maskCurlRequest } from '../shared/sensitive-data';
@@ -25,6 +24,10 @@ import { limitKvScrollAreas, restoreKvScrollPositions, saveKvScrollPositions } f
 import { getMaskedToastSuffix, isSensitiveDataMaskEnabled } from './privacy-mask';
 import { createCopyAsButton } from './copy-as-menu';
 import { registerCommandProvider, showPanelView, type PaletteCommand } from './command-registry';
+import {
+  exportCollectionAsInsomnia, exportCollectionAsPostman, importExternalCollectionData, openCollectionVariablesDialog, renderSavedRequestFolder,
+  resolveSavedRequestForSending,
+} from './collection-formats-actions';
 
 export interface CollectionsViewOptions {
   /** Abre o editor de regra com uma regra nova já preenchida (como a Escuta). */
@@ -206,7 +209,7 @@ function exportCollections(collection?: ApiCollection): void {
   showToast(t('collections.exported', { count: requestCount }) + (isMaskEnabled && requestCount > 0 ? getMaskedToastSuffix() : ''));
 }
 
-/** Importa o formato próprio ou uma coleção do Postman (v2.0/v2.1): tudo entra como coleção. */
+/** Importa o formato próprio, uma coleção do Postman (v2.0/v2.1) ou uma exportação do Insomnia (v4): tudo entra como coleção. */
 export async function importCollectionsFromFile(file: File): Promise<void> {
   try {
     const data = JSON.parse(await file.text()) as unknown;
@@ -214,10 +217,9 @@ export async function importCollectionsFromFile(file: File): Promise<void> {
     let skippedCount = 0;
     if (isApiCollectionsExport(data)) {
       ({ collections: imported, skippedCount } = convertImportedDataToApiCollections(data));
-    } else if (isPostmanCollection(data)) {
-      const result = convertPostmanCollection(data, { examplesAsRules: false, groupName: '' });
-      imported = result.collections;
-      skippedCount = result.skipped.length;
+    } else if (await importExternalCollectionData(data, (result) => changeCollections((current) => [...current, ...result]))) {
+      // Postman/Insomnia: pastas, variáveis e o relatório do que ficou de fora (collection-formats-actions.ts).
+      return;
     } else {
       throw new Error(t('collections.importNotCollection'));
     }
@@ -259,6 +261,12 @@ function renderCollectionMenu(collection: ApiCollection): HTMLElement {
     }, createIcon('pencil'), t('collections.rename')),
     createElement('button', { role: 'menuitem', onclick: runMenuAction(() => exportCollections(collection)) },
       createIcon('upload', { tone: 'outgoing' }), t('collections.export')),
+    createElement('button', { role: 'menuitem', 'data-action': 'collection-variables', onclick: runMenuAction(() => openCollectionVariablesDialog(collection, changeCollections)) },
+      createIcon('braces', { tone: 'ref' }), collection.variables?.length ? `${t('collectionFormats.variables')} (${collection.variables.length})` : t('collectionFormats.variables')),
+    createElement('button', { role: 'menuitem', 'data-action': 'export-postman', onclick: runMenuAction(() => exportCollectionAsPostman(collection)) },
+      createIcon('upload', { tone: 'outgoing' }), t('collectionFormats.exportPostman')),
+    createElement('button', { role: 'menuitem', 'data-action': 'export-insomnia', onclick: runMenuAction(() => exportCollectionAsInsomnia(collection)) },
+      createIcon('upload', { tone: 'outgoing' }), t('collectionFormats.exportInsomnia')),
     createElement('hr'),
     createElement('button', { role: 'menuitem', class: 'is-danger', onclick: runMenuAction(() => void deleteCollection(collection)) }, createIcon('trash'), t('collections.delete')),
   );
@@ -312,7 +320,7 @@ function renderSavedRequestRow(saved: SavedRequest): HTMLElement {
     onclick: () => selectSavedRequest(saved.id),
   },
     createElement('div', { class: 'rule-body' },
-      createElement('div', { class: 'rule-title' }, saved.name),
+      createElement('div', { class: 'rule-title' }, renderSavedRequestFolder(saved), saved.name),
       createElement('div', { class: 'rule-url', title: saved.request.url },
         createElement('span', { class: `rule-method method-${method.toLowerCase()}` }, method),
         ` ${truncateText(saved.request.url || t('collections.noUrl'), 90)}`),
@@ -321,7 +329,7 @@ function renderSavedRequestRow(saved: SavedRequest): HTMLElement {
 }
 
 function isSavedRequestMatchingSearch(saved: SavedRequest, search: string): boolean {
-  const text = `${saved.name} ${saved.request.method} ${saved.request.url}`.toLowerCase();
+  const text = `${saved.folder?.join(' ') ?? ''} ${saved.name} ${saved.request.method} ${saved.request.url}`.toLowerCase();
   return text.includes(search.toLowerCase());
 }
 
@@ -370,14 +378,16 @@ function renderEmptyCollectionEditor(): void {
 }
 
 async function sendSavedRequest(saved: SavedRequest, state: SavedRequestUiState, redraw: () => void): Promise<void> {
-  if (!isHttpUrl(saved.request.url)) {
+  // Variáveis da coleção ({{vars.x}}) e do ambiente ativo ({{env.x}}) trocadas antes de enviar.
+  const request = await resolveSavedRequestForSending(saved, collections.find((c) => c.requests.includes(saved)));
+  if (!isHttpUrl(request.url)) {
     showToast(t('request.sendNeedsUrl'), 'error');
     return;
   }
   state.isSending = true;
   redraw();
   try {
-    state.result = await executeCurlRequest(saved.request);
+    state.result = await executeCurlRequest(request);
   } finally {
     state.isSending = false;
     redraw();

@@ -2,6 +2,10 @@
 
 All notable changes to WebHuttBr. Versions follow the `version` in `src/static/manifest.json`.
 
+## Unreleased
+
+- Export rules as test code (MSW, Playwright, Cypress, Puppeteer), Postman v2.1 and Insomnia v4 collections in both directions (folders, variables, auth, bodies) and sharing a scenario by link (`web.huttbr.com/importar#…`, compressed in the fragment, confirmation before importing).
+
 ## 0.4.0 — 2026-12-05
 
 - **New layout:** icon side rail (collapsible), rule editor in steps (When / Request / Response / Sequence / Advanced) with actions in its header, fixed live preview, Mode in a single compact row, status bar footer, and every side pane resizable (drag, keyboard, double-click resets; widths remembered).

@@ -88,9 +88,17 @@ export function convertImportedDataToApiCollections(data: unknown): ApiCollectio
         return [];
       }
       const name = isRecord(saved) && typeof saved.name === 'string' && saved.name.trim() ? saved.name : getDefaultSavedRequestName(request);
-      return [createSavedRequest(name, request)];
+      // Pastas (Postman/Insomnia): lista de nomes; qualquer outra coisa = raiz.
+      const folder = isRecord(saved) && Array.isArray(saved.folder)
+        ? saved.folder.filter((part): part is string => typeof part === 'string' && part.trim() !== '') : [];
+      const created = createSavedRequest(name, request);
+      return [folder.length ? { ...created, folder } : created];
     });
-    return { id: crypto.randomUUID(), name: typeof collection.name === 'string' && collection.name.trim() ? collection.name : 'Collection', requests };
+    const variables = convertImportedHeaders(collection.variables).filter((v) => v.name.trim());
+    return {
+      id: crypto.randomUUID(), name: typeof collection.name === 'string' && collection.name.trim() ? collection.name : 'Collection', requests,
+      ...(variables.length ? { variables } : {}),
+    };
   });
   return { collections, skippedCount };
 }

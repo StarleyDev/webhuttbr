@@ -5194,7 +5194,7 @@ try {
     await layoutPanel.screenshot({ path: path.join(screenshotDir, 'layout-novo-1100.png') });
     check('layout: em 1100 px sem rolagem lateral, barra lateral e rodapé mantidos, ações compactas com aria-label',
       !narrow.pageOverflow && narrow.railWidth === 76 && narrow.creditBesideVersion && narrow.footerAtBottom
-        && compactActions.join() === 'Histórico,Duplicar,Comparar', JSON.stringify({ narrow, compactActions }));
+        && compactActions.join() === 'Histórico,Duplicar,Comparar,Código de teste,Compartilhar', JSON.stringify({ narrow, compactActions }));
     check('layout: sem erros de JavaScript', layoutErrors.length === 0, layoutErrors.join(' | '));
     await layoutPanel.close();
     await setRules([]);
@@ -5527,6 +5527,263 @@ try {
     await worker.evaluate(() => chrome.storage.local.remove(['webhutt.paneWidths', 'webhutt.railCollapsed']));
     await panePanel.close();
     await setRules([]);
+  }
+
+  // ── Exportar e compartilhar: código de teste (MSW/Playwright/Cypress/Puppeteer), link de cenário pelo site
+  //    (content script em web.huttbr.com/importar → painel pergunta → grupo desligado; regras nos motores página e CDP)
+  //    e coleções do Postman/Insomnia (importar com relatório, variáveis ao Enviar, exportar) ──
+  {
+    const shotDir = process.env.SCREENSHOT_DIR ?? screenshotDir;
+    const shareErrors = [];
+    const shareNativeDialogs = [];
+    const watchPage = (page) => {
+      page.on('pageerror', (e) => shareErrors.push(e.message));
+      page.on('dialog', (dialog) => { shareNativeDialogs.push(dialog.type()); void dialog.dismiss(); });
+    };
+    const shareGroupId = crypto.randomUUID();
+    const pageRule = makeRule({
+      name: 'share página', groupId: shareGroupId, mode: 'mock', match: { url: '/api/share-page', matchType: 'contains', methods: ['GET'] },
+      response: { status: 201, headers: [{ name: 'Content-Type', value: 'application/json' }], body: { type: 'replace', content: '{"via":"page","cpf":"123.456.789-09"}' } },
+    });
+    const cdpRule = makeRule({
+      name: 'share CDP', groupId: shareGroupId, engine: 'cdp', mode: 'mock', match: { url: '/api/share-cdp', matchType: 'contains', methods: [] },
+      response: { status: 200, headers: [{ name: 'Content-Type', value: 'application/json' }], body: { type: 'replace', content: '{"via":"cdp"}' } },
+    });
+    const scriptRule = makeRule({
+      name: 'share script', groupId: shareGroupId, mode: 'modify', match: { url: '/api/share-script', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'script', code: 'return { ...response.json, hacked: true };' } },
+    });
+    await worker.evaluate((groupId) => chrome.storage.local.set({
+      'webhutt.groups': [{ id: groupId, name: 'Checkout QA', enabled: false, collapsed: false, createdAt: Date.now() }],
+    }), shareGroupId);
+    await setRules([pageRule, cdpRule, scriptRule]);
+
+    // 1. Código de teste pelo editor: abas por ferramenta (teclado), código da regra e foco que volta ao fechar.
+    const codePanel = await browser.newPage();
+    watchPage(codePanel);
+    await codePanel.setViewport({ width: 1400, height: 950 });
+    await codePanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${pageRule.id}`);
+    await codePanel.waitForSelector('[data-action="rule-test-code"]', { timeout: 5000 });
+    await codePanel.click('[data-action="rule-test-code"]');
+    await codePanel.waitForSelector('dialog.test-code-dialog[open]', { timeout: 3000 });
+    const readCode = () => codePanel.evaluate(() => ({
+      code: document.querySelector('.test-code-output')?.textContent ?? '',
+      selected: document.querySelector('.test-code-tabs [aria-selected="true"]')?.textContent,
+      focused: document.activeElement?.getAttribute('data-tool'),
+      status: document.querySelector('[data-test-code-status]')?.textContent ?? '',
+      checked: [...document.querySelectorAll('.test-code-rule input:checked')].length,
+    }));
+    const mswCode = await readCode();
+    await codePanel.keyboard.press('ArrowRight');
+    await delay(80);
+    const playwrightCode = await readCode();
+    await codePanel.keyboard.press('ArrowRight');
+    await delay(80);
+    const cypressCode = await readCode();
+    await codePanel.keyboard.press('End');
+    await delay(80);
+    const puppeteerCode = await readCode();
+    await codePanel.screenshot({ path: path.join(shotDir, 'export-codigo-teste.png') });
+    check('código de teste: MSW, Playwright, Cypress e Puppeteer da regra aberta, trocando a aba pelo teclado',
+      mswCode.selected === 'MSW' && mswCode.checked === 1 && mswCode.code.includes("from 'msw'") && mswCode.code.includes('http.get(/\\/api\\/share-page/')
+        && mswCode.code.includes('status: 201')
+        && playwrightCode.selected === 'Playwright' && playwrightCode.focused === 'playwright' && playwrightCode.code.includes('route.fulfill(')
+        && cypressCode.selected === 'Cypress' && cypressCode.code.includes('cy.intercept(') && cypressCode.code.includes('req.reply(')
+        && puppeteerCode.selected === 'Puppeteer' && puppeteerCode.code.includes('setRequestInterception(true)'),
+      JSON.stringify({ msw: mswCode.code.slice(0, 300), status: mswCode.status, tabs: [playwrightCode.selected, cypressCode.selected, puppeteerCode.selected] }));
+    // Marcar todas: o código JS da regra "share script" vira comentário de "sem equivalente".
+    await codePanel.evaluate(() => {
+      document.querySelector('.test-code-selection').open = true;
+      [...document.querySelectorAll('.test-code-selection-actions button')][0].click();
+    });
+    await delay(100);
+    const allCode = await readCode();
+    check('código de teste: marcar todas inclui as 3 regras e comenta o que não tem equivalente (código JS)',
+      allCode.checked === 3 && allCode.code.includes('share script') && /Sem equivalente:.*JS/.test(allCode.code) && allCode.status.includes('3 regra'),
+      allCode.status);
+    await codePanel.keyboard.press('Escape');
+    await delay(150);
+    const afterCodeClose = await codePanel.evaluate(() => ({
+      isOpen: !!document.querySelector('dialog.test-code-dialog'), focus: document.activeElement?.getAttribute('data-action'),
+    }));
+    check('código de teste: Esc fecha e o foco volta ao botão do editor', !afterCodeClose.isOpen && afterCodeClose.focus === 'rule-test-code',
+      JSON.stringify(afterCodeClose));
+
+    // 2. Link do grupo pelo menu ⋯: máscara LGPD, aviso do código JS e o link no fragmento de web.huttbr.com/importar.
+    await codePanel.click(`[data-focus-key="group-menu:${shareGroupId}"]`);
+    await codePanel.waitForSelector('[data-action="group-share-link"]', { timeout: 3000 });
+    await codePanel.click('[data-action="group-share-link"]');
+    await codePanel.waitForSelector('dialog.share-link-dialog[open] [data-share-link]', { timeout: 5000 });
+    const shareDialog = await codePanel.evaluate(() => ({
+      link: document.querySelector('[data-share-link]').value,
+      text: document.querySelector('dialog.share-link-dialog').textContent,
+      focus: document.activeElement?.getAttribute('data-action'),
+    }));
+    await codePanel.screenshot({ path: path.join(shotDir, 'export-link-gerado.png') });
+    check('link: gera web.huttbr.com/importar#1.… com aviso de código JS e máscara LGPD',
+      /^https:\/\/web\.huttbr\.com\/importar#1\.[A-Za-z0-9_-]+$/.test(shareDialog.link) && shareDialog.text.includes('código JS')
+        && shareDialog.text.includes('LGPD') && shareDialog.focus === 'copy-share-link',
+      JSON.stringify({ length: shareDialog.link.length, focus: shareDialog.focus }));
+    await codePanel.click('[data-action="close-share-link"]');
+    await codePanel.close();
+
+    // 3. Abrir o link: a página do site (dist-site, servida pela interceptação) com a extensão instalada mostra o botão;
+    //    o clique abre o painel com a confirmação (o que vem, código JS destacado e desmarcado).
+    const siteBuild = spawnSync(process.execPath, ['scripts/build-site.mjs'], { encoding: 'utf8' });
+    check('link: o site gera a página /importar nos dois idiomas', siteBuild.status === 0, siteBuild.stderr?.slice(0, 300));
+    const siteFiles = { '/importar': 'dist-site/importar.html', '/pt-BR/importar': 'dist-site/pt-BR/importar.html', '/styles.css': 'dist-site/styles.css' };
+    const sitePage = await browser.newPage();
+    watchPage(sitePage);
+    await sitePage.evaluateOnNewDocument(() => Object.defineProperty(navigator, 'language', { get: () => 'en-US' }));
+    await sitePage.setRequestInterception(true);
+    sitePage.on('request', async (request) => {
+      const url = new URL(request.url());
+      if (url.host !== 'web.huttbr.com') return request.continue();
+      const file = siteFiles[url.pathname];
+      if (!file) return request.respond({ status: 404, body: '' });
+      const body = await readFile(file);
+      return request.respond({ status: 200, contentType: file.endsWith('.css') ? 'text/css' : 'text/html; charset=utf-8', body });
+    });
+    await sitePage.goto(shareDialog.link, { waitUntil: 'domcontentloaded' });
+    await sitePage.waitForSelector('html[data-webhuttbr-extension="installed"]', { timeout: 5000 }).catch(() => null);
+    const siteState = await sitePage.evaluate(() => ({
+      installed: document.documentElement.getAttribute('data-webhuttbr-extension'),
+      buttonVisible: !!document.querySelector('button[data-webhuttbr-import]')?.offsetParent,
+      missingHidden: document.querySelector('[data-webhuttbr-missing]')?.hidden,
+    }));
+    await sitePage.screenshot({ path: path.join(shotDir, 'export-site-importar.png') });
+    check('link: na página /importar a extensão aparece instalada (botão visível, instruções escondidas)',
+      siteState.installed === 'installed' && siteState.buttonVisible && siteState.missingHidden === true, JSON.stringify(siteState));
+    await sitePage.click('button[data-webhuttbr-import]');
+    // O service worker abre um painel novo (ou reaproveita um já aberto): vale o que mostrar a confirmação.
+    let importPanel;
+    for (let attempt = 0; attempt < 50 && !importPanel; attempt++) {
+      await delay(150);
+      for (const candidate of (await browser.pages()).filter((p) => p.url().includes('/panel.html'))) {
+        if (await candidate.$('dialog.share-import-dialog[open]').catch(() => null)) importPanel = candidate;
+      }
+    }
+    if (importPanel) {
+      watchPage(importPanel);
+      await importPanel.setViewport({ width: 1400, height: 950 });
+    }
+    const isConfirmOpen = !!importPanel;
+    const confirmState = isConfirmOpen ? await importPanel.evaluate(() => ({
+      rules: document.querySelectorAll('.share-rule').length,
+      scripts: document.querySelectorAll('.share-rule [data-has-script]').length,
+      scriptChecked: document.querySelector('[data-action="include-shared-scripts"]')?.checked,
+      confirm: document.querySelector('[data-action="confirm-shared-import"]')?.textContent,
+      focus: document.activeElement?.getAttribute('data-action'),
+      url: location.search,
+    })) : null;
+    if (isConfirmOpen) await importPanel.screenshot({ path: path.join(shotDir, 'export-link-confirmar.png') });
+    check('link: o painel abre com a confirmação, 3 regras, a de código JS destacada e desmarcada',
+      confirmState?.rules === 3 && confirmState.scripts === 1 && confirmState.scriptChecked === false && confirmState.confirm === 'Importar 2 regra(s)'
+        && confirmState.focus === 'confirm-shared-import' && !confirmState.url.includes('sharedImport'),
+      JSON.stringify(confirmState));
+    if (isConfirmOpen) await importPanel.click('[data-action="confirm-shared-import"]');
+    await delay(500);
+    const afterShare = await worker.evaluate(async () => ({
+      ...(await chrome.storage.local.get(['webhutt.rules', 'webhutt.groups'])),
+      pending: (await chrome.storage.session.get('webhutt.sharedScenarioImport'))['webhutt.sharedScenarioImport'],
+    }));
+    const sharedGroup = afterShare['webhutt.groups'].find((g) => g.name === 'Compartilhado — Checkout QA');
+    const sharedRules = afterShare['webhutt.rules'].filter((r) => r.groupId === sharedGroup?.id);
+    const sharedPageRule = sharedRules.find((r) => r.name === 'share página');
+    check('link: importa num grupo novo desligado, sem a regra de código JS, com a máscara LGPD e sem payload pendente',
+      sharedGroup?.enabled === false && sharedRules.length === 2 && !sharedRules.some((r) => r.name === 'share script')
+        && sharedPageRule?.response.body.content === '{"via":"page","cpf":"123.***.***-09"}' && afterShare.pending === undefined,
+      JSON.stringify({ group: sharedGroup, rules: sharedRules.map((r) => r.name) }));
+
+    // As regras importadas funcionam nos dois motores depois de ligar o grupo (o original fica desligado).
+    await worker.evaluate((id) => chrome.storage.local.get('webhutt.groups').then((data) => chrome.storage.local.set({
+      'webhutt.groups': data['webhutt.groups'].map((g) => (g.id === id ? { ...g, enabled: true } : g)),
+    })), sharedGroup?.id);
+    const sharePage = await browser.newPage();
+    watchPage(sharePage);
+    await sharePage.goto(`${origin}/page`);
+    await delay(800); // reconciliação: o debugger conecta na aba nova
+    await sharePage.reload();
+    await delay(300);
+    const viaPage = await fetchJson(sharePage, '/api/share-page').catch((e) => ({ error: e.message }));
+    const viaCdp = await fetchJson(sharePage, '/api/share-cdp').catch((e) => ({ error: e.message }));
+    check('link: regras importadas aplicadas pelo motor página e pelo CDP', viaPage.via === 'page' && viaCdp.via === 'cdp',
+      JSON.stringify({ viaPage, viaCdp, settings: await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.settings'))['webhutt.settings']) }));
+    await sharePage.close();
+    await sitePage.close();
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.groups'));
+
+    // 4. Coleções: Postman e Insomnia reais (pastas, variáveis, auth, relatório) e Enviar trocando {{vars.x}}/{{env.x}}.
+    const collectionsPanel = importPanel ?? await browser.newPage();
+    if (!importPanel) watchPage(collectionsPanel);
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.apiCollections'));
+    await collectionsPanel.goto(`chrome-extension://${extensionId}/panel.html?view=collections`);
+    await delay(400);
+    await (await collectionsPanel.$('#import-collection-file')).uploadFile(path.resolve('tests/fixtures/collections/loja.postman_collection.json'));
+    const postmanReport = await collectionsPanel.waitForSelector('dialog.import-report-dialog[open]', { timeout: 3000 })
+      .then(() => collectionsPanel.$eval('dialog.import-report-dialog', (d) => d.textContent)).catch(() => '');
+    await collectionsPanel.screenshot({ path: path.join(shotDir, 'export-postman-relatorio.png') });
+    await collectionsPanel.click('[data-action="close-import-report"]').catch(() => {});
+    await (await collectionsPanel.$('#import-collection-file')).uploadFile(path.resolve('tests/fixtures/collections/loja.insomnia.json'));
+    const insomniaReport = await collectionsPanel.waitForSelector('dialog.import-report-dialog[open]', { timeout: 3000 })
+      .then(() => collectionsPanel.$eval('dialog.import-report-dialog', (d) => d.textContent)).catch(() => '');
+    await collectionsPanel.click('[data-action="close-import-report"]').catch(() => {});
+    await delay(300);
+    const importedCollections = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.apiCollections'))['webhutt.apiCollections'] ?? []);
+    const postmanCollection = importedCollections.find((c) => c.name === 'Loja API');
+    const insomniaCollection = importedCollections.find((c) => c.name === 'Loja (Insomnia)');
+    const listText = await collectionsPanel.$eval('#collection-list', (el) => el.textContent);
+    check('coleções: importa Postman v2.1 e Insomnia v4 com pastas, variáveis e auth; o relatório lista o que ficou de fora',
+      postmanCollection?.requests.length === 8 && postmanCollection.variables?.length === 2
+        && postmanCollection.requests.find((r) => r.name === 'Login')?.folder?.[0] === 'Conta'
+        && insomniaCollection?.requests.length === 4 && insomniaCollection.variables?.some((v) => v.name === 'baseUrl')
+        && postmanReport.includes('OAuth') && insomniaReport.includes('Produção') && listText.includes('Conta / Login'),
+      JSON.stringify({ postman: postmanCollection?.requests.length, insomnia: insomniaCollection?.requests.length, postmanReport: postmanReport.slice(0, 200) }));
+
+    // Enviar: {{vars.baseUrl}} da coleção e {{env.token}} do ambiente ativo trocados antes de sair.
+    const envId = crypto.randomUUID();
+    const sendRequestId = crypto.randomUUID();
+    await worker.evaluate(({ origin: o, envId: id, requestId }) => chrome.storage.local.set({
+      'webhutt.environments': [{ id, name: 'QA', variables: [{ name: 'token', value: 'tok-env' }] }],
+      'webhutt.activeEnvironmentId': id,
+      'webhutt.apiCollections': [{
+        id: 'col-vars', name: 'Com variáveis', variables: [{ name: 'baseUrl', value: o }],
+        requests: [{ id: requestId, name: 'Inspecionar', folder: ['API'], request: {
+          url: '{{vars.baseUrl}}/api/inspect', method: 'GET', headers: [{ name: 'X-Custom', value: '{{env.token}}' }],
+        } }],
+      }],
+    }), { origin, envId, requestId: sendRequestId });
+    await collectionsPanel.reload();
+    await delay(400);
+    await collectionsPanel.click(`.collection-request-row[data-request-id="${sendRequestId}"]`);
+    await collectionsPanel.waitForSelector('[data-shortcut="send-saved-request"]', { timeout: 3000 });
+    await collectionsPanel.click('[data-shortcut="send-saved-request"]');
+    await collectionsPanel.waitForSelector('.collection-response', { timeout: 5000 }).catch(() => null);
+    const sentText = await collectionsPanel.$eval('#collection-editor', (el) => el.textContent).catch(() => '');
+    check('coleções: Enviar troca {{vars.baseUrl}} (coleção) e {{env.token}} (ambiente ativo)',
+      sentText.includes('200') && sentText.includes('tok-env'), sentText.slice(0, 300));
+
+    // Variáveis pelo menu ⋯ e exportar para Postman/Insomnia (toast com a contagem).
+    await collectionsPanel.click('[data-focus-key="collection-menu:col-vars"]');
+    await collectionsPanel.waitForSelector('[data-action="collection-variables"]', { timeout: 3000 });
+    await collectionsPanel.click('[data-action="collection-variables"]');
+    const variablesDialog = await collectionsPanel.waitForSelector('dialog.group-variables-dialog[open]', { timeout: 3000 })
+      .then(() => collectionsPanel.$eval('dialog.group-variables-dialog', (d) => d.textContent)).catch(() => '');
+    check('coleções: o menu ⋯ abre as variáveis da coleção', variablesDialog.includes('Com variáveis') && variablesDialog.includes('{{vars.nome}}'),
+      variablesDialog.slice(0, 200));
+    await collectionsPanel.keyboard.press('Escape');
+    await delay(150);
+    await collectionsPanel.click('[data-focus-key="collection-menu:col-vars"]');
+    await collectionsPanel.waitForSelector('[data-action="export-postman"]', { timeout: 3000 });
+    await collectionsPanel.click('[data-action="export-postman"]');
+    const exportToast = await collectionsPanel.waitForFunction(() => [...document.querySelectorAll('.toast')].some((toast) => toast.textContent.includes('Postman')), { timeout: 3000 })
+      .then(() => true).catch(() => false);
+    check('coleções: exportar para o Postman avisa no toast', exportToast);
+    check('exportar/compartilhar: sem erros de JavaScript', shareErrors.length === 0, shareErrors.join(' | '));
+    check('exportar/compartilhar: nenhuma janela nativa do navegador', shareNativeDialogs.length === 0, shareNativeDialogs.join(', '));
+    await collectionsPanel.close();
+    await worker.evaluate(() => chrome.storage.local.remove(['webhutt.apiCollections', 'webhutt.environments', 'webhutt.activeEnvironmentId']));
   }
 
   // HAR do DevTools → mocks num grupo novo desligado; editor com lista longa rola depois de 6 linhas.
