@@ -66,13 +66,14 @@ Everything below is built, tested end to end in a real browser, and in the exten
 | **Preview before saving** | *With the rule applied* compares the real response with what the page will receive: original status → new, delay and the body line by line (honors the sequence and *Only when the server responds*). Closed the panel without saving? The draft comes back when you reopen it. `Ctrl+S` saves, `Ctrl+Enter` sends. |
 | **Rules that fail safe** | A rule that cannot be applied lets the original response through — a broken rule never breaks the site. |
 
-### Two engines, two scopes
+### Two engines, three scopes
 
 | | |
 |---|---|
 | **Page (fetch/XHR)** | Swaps the site's JavaScript calls inside the page. No warning, nothing to attach. |
 | **Full (CDP)** | Uses the DevTools protocol: HTML, scripts, CSS, images and fetch/XHR. The browser shows its debugging bar while it is on; closing the bar pauses it, and the popup offers *Resume*. |
 | **Global or one tab** | A rule applies to every tab, or only to the tab you picked. When that tab closes, the rule turns itself off and can be linked to another tab. |
+| **Page domain** | A rule applies only while the tab's open page is on a host such as `*.mysite.com` or `localhost:3000`, in any tab, whatever host the request goes to. |
 
 ### Listen, then click
 

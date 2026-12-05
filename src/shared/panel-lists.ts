@@ -5,9 +5,9 @@
 import type { BodyAction, Rule } from './types';
 
 /** Valores do select `#scope-filter`. */
-export type RuleListFilter = 'all' | 'global' | 'tab' | 'active' | 'mockOrFail' | 'delayed';
+export type RuleListFilter = 'all' | 'global' | 'tab' | 'active' | 'mockOrFail' | 'delayed' | 'domain';
 
-export const RULE_LIST_FILTERS: RuleListFilter[] = ['all', 'global', 'tab', 'active', 'mockOrFail', 'delayed'];
+export const RULE_LIST_FILTERS: RuleListFilter[] = ['all', 'global', 'tab', 'active', 'mockOrFail', 'delayed', 'domain'];
 
 export function isRuleListFilter(value: string): value is RuleListFilter {
   return (RULE_LIST_FILTERS as string[]).includes(value);
@@ -26,6 +26,7 @@ export function isRuleMatchingListFilter(rule: Rule, filter: RuleListFilter): bo
     case 'active': return rule.enabled;
     case 'mockOrFail': return rule.mode !== 'modify' || steps.some((step) => step.mode !== 'modify');
     case 'delayed': return rule.delayMs > 0 || steps.some((step) => step.delayMs > 0);
+    case 'domain': return rule.scope.type === 'domain';
   }
 }
 
@@ -48,6 +49,7 @@ export function getRuleSearchTexts(rule: Rule): string[] {
   return [
     rule.name,
     rule.match.url,
+    rule.scope.type === 'domain' ? rule.scope.pattern : '',
     rule.match.graphqlOperation ?? '',
     rule.match.bodyContains ?? '',
     ...conditions.flatMap((c) => [c.name, c.value]),

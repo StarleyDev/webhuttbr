@@ -50,17 +50,22 @@ export function isListeningOnTab(state: ListenState, tabId: number, engine: List
 /**
  * O que o content script MAIN recebe: regras do motor página da aba e se deve gravar o tráfego.
  * `rules` precisa já vir com o estado dos grupos e o ambiente ativo aplicados (applyGroupStateToRules).
+ * `pageUrl` é a URL da página de topo: só com ela entram as regras de escopo por domínio.
  */
 export function buildPageRulesPayload(
   tabId: number,
   rules: Rule[],
   settings: Settings,
   listenState: ListenState,
+  pageUrl?: string,
 ): PageRulesPayload {
   return {
     tabId,
     enabled: settings.enabled,
-    rules: rules.filter((r) => r.enabled && r.engine === 'page' && isRuleApplicableToTab(r, tabId)).map(convertRuleToPageEngineRule),
+    rules: rules
+      .filter((r) => r.enabled && r.engine === 'page' && isRuleApplicableToTab(r, tabId, pageUrl))
+      .map(convertRuleToPageEngineRule),
+    ...(pageUrl ? { pageUrl } : {}),
     capture: isListeningOnTab(listenState, tabId, 'page'),
   };
 }

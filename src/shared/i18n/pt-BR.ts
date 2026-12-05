@@ -652,6 +652,17 @@ export const ptBR = {
   'log.hideDiff': 'Ocultar comparação',
   'brand.websiteTitle': 'Abrir o site do WebHuttBr (web.huttbr.com)',
   'brand.shareTitle': 'Compartilhar o WebHuttBr: abre web.huttbr.com',
+  'validation.domainPatternEmpty': 'Informe o domínio da página onde a regra vale (ex.: *.meusite.com).',
+  'validation.domainPatternInvalid': 'Domínio inválido: use só o host, com * e porta opcionais (ex.: *.meusite.com, localhost:3000).',
+  'editor.scopeDomain': 'Domínio da página…',
+  'editor.scopeDomainPlaceholder': '*.meusite.com ou localhost:3000',
+  'editor.scopeDomainPattern': 'Domínio da página',
+  'editor.scopeDomainSuggestions': 'Sugestões:',
+  'editor.scopeDomainUseTitle': 'Usar {pattern}',
+  'editor.scopeDomainHelp': 'Vale nas abas cuja página aberta é deste host (não importa a URL da requisição). *.meusite.com também vale para meusite.com; sem porta, qualquer porta.',
+  'badge.domainTitle': 'Vale nas páginas de {pattern}',
+  'panel.filterDomain': 'Só de domínio',
+  'help.scopeDomain': 'Domínio da página: vale nas abas cuja página aberta é de um host (*.meusite.com, localhost:3000), em qualquer aba, inclusive nas abertas depois. Olha a página da aba, não a URL da requisição: uma API de outro host chamada por meusite.com também é alterada.',
 } as const;
 
 export type TranslationKey = keyof typeof ptBR;

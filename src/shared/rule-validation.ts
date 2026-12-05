@@ -1,9 +1,10 @@
+import { isDomainPatternValid, normalizeDomainPattern } from './domain-scope';
 import { t } from './i18n';
 import { isUrlMatchType } from './match';
 import { parseStatusFilter } from './response-sequence';
 import type {
   BodyAction, CurlRequest, HeaderEntry, JsonPatchOperation, NameValueCondition, NameValueOperation, NetworkFailureReason,
-  RequestChanges, ResponseSequence, ResponseSequenceStep, Rule, RuleMode,
+  RequestChanges, ResponseSequence, ResponseSequenceStep, Rule, RuleMode, RuleScope,
 } from './types';
 
 export const NETWORK_FAILURE_REASONS: NetworkFailureReason[] = ['failed', 'offline', 'timeout', 'refused', 'blocked', 'hang'];
@@ -121,10 +122,28 @@ export function getRuleValidationErrors(rule: Rule): string[] {
   if (rule.scope.type === 'tab' && rule.scope.tabId < 0 && rule.enabled) {
     errors.push(t('validation.tabClosed'));
   }
+  if (rule.scope.type === 'domain' && !isDomainPatternValid(rule.scope.pattern)) {
+    errors.push(t(rule.scope.pattern.trim() ? 'validation.domainPatternInvalid' : 'validation.domainPatternEmpty'));
+  }
   return errors;
 }
 
 // ───────────────────────────── importação de JSON ─────────────────────────────
+
+/**
+ * Escopo importado: aba chega desvinculada (tabId -1); domínio precisa de `pattern` em texto (vazio
+ * ou inválido reprova a regra na validação); o resto vira global. `undefined` = malformado.
+ */
+function convertToRuleScope(value: unknown): RuleScope | undefined {
+  if (!isRecord(value)) return { type: 'global' };
+  if (value.type === 'tab') {
+    return { type: 'tab', tabId: -1, ...(isString(value.tabTitle) ? { tabTitle: value.tabTitle } : {}) };
+  }
+  if (value.type === 'domain') {
+    return isString(value.pattern) ? { type: 'domain', pattern: normalizeDomainPattern(value.pattern) } : undefined;
+  }
+  return { type: 'global' };
+}
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -268,9 +287,8 @@ export function convertImportedDataToRule(data: unknown): Rule | undefined {
   if ((match.probability !== undefined && typeof match.probability !== 'number')
     || (response.whenStatus !== undefined && !isString(response.whenStatus))) return undefined;
 
-  const scope = isRecord(data.scope) && data.scope.type === 'tab'
-    ? { type: 'tab' as const, tabId: -1, ...(isString(data.scope.tabTitle) ? { tabTitle: data.scope.tabTitle } : {}) }
-    : { type: 'global' as const };
+  const scope = convertToRuleScope(data.scope);
+  if (!scope) return undefined;
   const now = Date.now();
   const rule: Rule = {
     id: crypto.randomUUID(),

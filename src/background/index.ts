@@ -21,13 +21,15 @@ async function sendListenStateToTabs(state: ListenState): Promise<void> {
     : chrome.tabs.sendMessage(tab.id, message).catch(() => undefined)));
 }
 
-async function getPageRulesForTab(tabId: number): Promise<PageRulesPayload> {
+/** `pageUrl`: URL da página de topo (enviada pelo content script; senão, a da aba). */
+async function getPageRulesForTab(tabId: number, pageUrl: string | undefined): Promise<PageRulesPayload> {
   const [rules, settings, listenState] = await Promise.all([getCachedRules(), getCachedSettings(), getCachedListenState()]);
-  return buildPageRulesPayload(tabId, rules, settings, listenState);
+  return buildPageRulesPayload(tabId, rules, settings, listenState, pageUrl);
 }
 
 /**
- * Regras de aba cuja aba não existe mais: desativa e solta o vínculo (tabId = -1).
+ * Regras de aba cuja aba não existe mais: desativa e solta o vínculo (tabId = -1). Regras de
+ * domínio (e globais) não dependem de uma aba e ficam como estão.
  * Ids de aba recomeçam do zero ao reabrir o navegador; sem isso, a regra passaria a
  * valer para uma aba nova qualquer que recebesse o mesmo id.
  */
@@ -56,7 +58,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
     case 'getPageRulesForSender': {
       const tabId = sender.tab?.id;
       if (tabId === undefined) return false;
-      return respondWith(getPageRulesForTab(tabId));
+      return respondWith(getPageRulesForTab(tabId, message.pageUrl ?? sender.tab?.url));
     }
     case 'reportRuleHit': {
       const tabId = sender.tab?.id;

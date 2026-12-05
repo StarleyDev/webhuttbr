@@ -26,6 +26,7 @@ import type { ListenState } from '../shared/types';
 import { clearPendingRequestsForTab, getCachedListenState, markNetworkRequestModified, processNetworkEvent } from './capture-recorder';
 import { saveRuleHit } from './hit-log';
 import { getCachedRules, getCachedSettings } from './rules-cache';
+import { getCachedTabPageUrl, getScopePageUrlOfTab, setCachedTabPageUrl } from './tab-page-urls';
 
 const CDP_PROTOCOL_VERSION = '1.3';
 
@@ -76,8 +77,9 @@ function isDebuggableUrl(url: string | undefined): boolean {
   return !!url && /^(https?|file):/i.test(url) && !/^https:\/\/chromewebstore\.google\.com/i.test(url);
 }
 
-function getCdpRulesForTab(rules: Rule[], tabId: number): Rule[] {
-  return rules.filter((r) => r.enabled && r.engine === 'cdp' && isRuleApplicableToTab(r, tabId));
+/** Regras CDP que valem na aba; `pageUrl` (página de topo) decide as de escopo por domínio. */
+function getCdpRulesForTab(rules: Rule[], tabId: number, pageUrl: string | undefined): Rule[] {
+  return rules.filter((r) => r.enabled && r.engine === 'cdp' && isRuleApplicableToTab(r, tabId, pageUrl));
 }
 
 /**
@@ -103,8 +105,9 @@ function buildFetchPatterns(rules: Rule[]): FetchRequestPattern[] {
 }
 
 /**
- * Abas que deveriam estar com o debugger: as das regras CDP (todas, se houver regra global)
- * e as da escuta no modo completo.
+ * Abas que deveriam estar com o debugger: as das regras CDP (todas, se houver regra global; as de
+ * página no domínio, se houver regra de domínio) e as da escuta no modo completo. Atualiza o cache
+ * de URL das abas no caminho.
  */
 async function getDesiredTabIds(rules: Rule[], rulesEnabled: boolean, listenState: ListenState): Promise<Set<number>> {
   const cdpRules = rulesEnabled ? rules.filter((r) => r.enabled && r.engine === 'cdp') : [];
@@ -113,11 +116,14 @@ async function getDesiredTabIds(rules: Rule[], rulesEnabled: boolean, listenStat
   if (cdpRules.length === 0 && !isListeningCdp) return desired;
 
   const tabs = await chrome.tabs.query({});
-  const hasGlobalRule = cdpRules.some((r) => r.scope.type === 'global');
-  const scopedTabIds = new Set(cdpRules.flatMap((r) => (r.scope.type === 'tab' ? [r.scope.tabId] : [])));
   for (const tab of tabs) {
-    if (tab.id === undefined || !isDebuggableUrl(tab.url ?? tab.pendingUrl)) continue;
-    if (hasGlobalRule || scopedTabIds.has(tab.id) || isListeningOnTab(listenState, tab.id, 'cdp')) desired.add(tab.id);
+    if (tab.id === undefined) continue;
+    const pageUrl = getScopePageUrlOfTab(tab);
+    setCachedTabPageUrl(tab.id, pageUrl);
+    if (!isDebuggableUrl(tab.url ?? tab.pendingUrl)) continue;
+    const tabId = tab.id;
+    const hasRuleForTab = cdpRules.some((r) => isRuleApplicableToTab(r, tabId, pageUrl));
+    if (hasRuleForTab || isListeningOnTab(listenState, tabId, 'cdp')) desired.add(tabId);
   }
   return desired;
 }
@@ -151,7 +157,8 @@ async function runCdpReconciliation(): Promise<void> {
   lastError = undefined;
   for (const tabId of desired) {
     try {
-      const patterns = settings.enabled ? buildFetchPatterns(getCdpRulesForTab(rules, tabId)) : [];
+      const pageUrl = await getCachedTabPageUrl(tabId);
+      const patterns = settings.enabled ? buildFetchPatterns(getCdpRulesForTab(rules, tabId, pageUrl)) : [];
       const isListening = isListeningOnTab(listenState, tabId, 'cdp');
       const signature = JSON.stringify({ patterns, isListening });
       if (attachedTabIds.has(tabId) && patternsSignatureByTab.get(tabId) === signature) continue;
@@ -328,8 +335,9 @@ async function findAndPrepareRule(tabId: number, params: FetchRequestPausedParam
   const scope = String(tabId);
   const { url, method, postData } = params.request;
   const headers = convertHeaderObjectToEntries(params.request.headers);
+  const pageUrl = await getCachedTabPageUrl(tabId);
   const rule = findMatchingRule(rules, {
-    url, method, tabId, engine: 'cdp', bodyText: postData, headers,
+    url, method, tabId, pageUrl, engine: 'cdp', bodyText: postData, headers,
     isWithinHitLimit: (r) => hitCounter.isWithinHitLimit(r, scope),
   });
   if (!rule) return undefined;

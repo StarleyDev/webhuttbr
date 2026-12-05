@@ -426,7 +426,8 @@ async function renderRulesByGroup(): Promise<void> {
   counter.textContent = '';
   if (tabId === undefined) return;
 
-  const tabRules = rules.filter((r) => isRuleApplicableToTab(r, tabId));
+  // Regras de domínio entram quando a página aberta na aba é do host do padrão.
+  const tabRules = rules.filter((r) => isRuleApplicableToTab(r, tabId, currentTab?.url));
   const activeCount = applyGroupStateToRules(tabRules, groups).filter((r) => r.enabled).length;
   counter.textContent = t('popup.activeRulesCount', { count: activeCount });
   const groupIds = new Set(groups.map((g) => g.id));

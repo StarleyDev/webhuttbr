@@ -100,7 +100,7 @@ export function installPageEngine(): void {
   function findPageRule(url: string, method: string, headers: HeaderEntry[], bodyText?: string): PageEngineRule | undefined {
     if (!rulesPayload?.enabled || rulesPayload.rules.length === 0) return undefined;
     return findMatchingRule(rulesPayload.rules, {
-      url, method, tabId: rulesPayload.tabId, engine: 'page', bodyText, headers,
+      url, method, tabId: rulesPayload.tabId, pageUrl: rulesPayload.pageUrl, engine: 'page', bodyText, headers,
       isWithinHitLimit: (rule) => hitCounter.isWithinHitLimit(rule),
     });
   }

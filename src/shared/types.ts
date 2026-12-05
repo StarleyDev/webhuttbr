@@ -1,7 +1,14 @@
-/** Onde a regra vale: em todas as abas ou só numa aba específica. */
+/**
+ * Onde a regra vale: em todas as abas, só numa aba específica ou nas abas cuja página (documento de
+ * topo) é de um host que casa com `pattern` (`*.meusite.com`, `localhost:3000`; ver domain-scope.ts).
+ */
 export type RuleScope =
   | { type: 'global' }
-  | { type: 'tab'; tabId: number; tabTitle?: string; tabUrl?: string };
+  | { type: 'tab'; tabId: number; tabTitle?: string; tabUrl?: string }
+  | { type: 'domain'; pattern: string };
+
+/** Escopo da escuta: todas as abas ou uma aba (domínio não se aplica à escuta). */
+export type ListenScope = Exclude<RuleScope, { type: 'domain' }>;
 
 /**
  * Motor de interceptação:
@@ -278,7 +285,8 @@ export interface CurlExecutionResult {
 
 /** Mensagens trocadas entre popup/painel/content scripts e o service worker. */
 export type RuntimeMessage =
-  | { type: 'getPageRulesForSender' }
+  /** `pageUrl`: URL da página de topo vista pelo content script (escopo por domínio). */
+  | { type: 'getPageRulesForSender'; pageUrl?: string }
   | { type: 'reportRuleHit'; hit: Omit<HitLogEntry, 'tabId' | 'at'> }
   | { type: 'executeCurlRequest'; request: CurlRequest }
   | { type: 'getCdpStatus' }
@@ -308,6 +316,11 @@ export interface PageRulesPayload {
   tabId: number;
   enabled: boolean;
   rules: PageEngineRule[];
+  /**
+   * URL da página de topo usada no escopo por domínio (no iframe, a origem do topo, que a página
+   * já enxerga em `location.ancestorOrigins`).
+   */
+  pageUrl?: string;
   /** Escuta ativa pelo motor página nesta aba: o MAIN grava as trocas de fetch/XHR. */
   capture: boolean;
 }
@@ -333,7 +346,7 @@ export interface CdpErrorInfo {
 export interface ListenState {
   active: boolean;
   /** Global = todas as abas; tab = só a aba escolhida. */
-  scope: RuleScope;
+  scope: ListenScope;
   /** page = fetch/XHR sem aviso; cdp = todo o tráfego da aba (barra de depuração). */
   engine: RuleEngine;
   startedAt?: number;

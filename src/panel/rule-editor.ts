@@ -1,3 +1,4 @@
+import { getDomainPatternFromUrl, getWildcardDomainPattern } from '../shared/domain-scope';
 import { createElement } from '../shared/dom';
 import { createIcon } from '../shared/icons';
 import { t, type TranslationKey } from '../shared/i18n';
@@ -166,13 +167,59 @@ function renderResponseEditor(draft: Rule, commitDraftChange: () => void, onValu
   );
 }
 
-function renderScopeEditor(draft: Rule, openTabs: OpenTabOption[], commitDraftChange: () => void): HTMLElement {
+/** Valor da opção "Domínio…" no select de escopo (não colide com ids de aba, que são números). */
+const DOMAIN_SCOPE_VALUE = 'domain';
+
+/**
+ * Hosts sugeridos para o escopo por domínio, sem repetir: a aba da regra (quando era de aba), a
+ * URL do cURL e a URL da regra, quando completa.
+ */
+function getDomainPatternSuggestions(draft: Rule, previousTabUrl?: string): string[] {
+  const urls = [previousTabUrl, draft.curl?.url, draft.match.matchType === 'regex' ? undefined : draft.match.url];
+  return [...new Set(urls.map(getDomainPatternFromUrl).filter(Boolean))];
+}
+
+/** Campo do padrão de domínio, com botões que preenchem a partir das sugestões. */
+function renderDomainPatternInput(
+  draft: Rule & { scope: { type: 'domain' } },
+  onDraftChanged: () => void,
+  commitDraftChange: () => void,
+): HTMLElement {
+  const suggestions = getDomainPatternSuggestions(draft)
+    .flatMap((host) => [host, getWildcardDomainPattern(host) ?? ''])
+    .filter((pattern, index, all) => pattern && pattern !== draft.scope.pattern.trim() && all.indexOf(pattern) === index);
+  return createElement('div', { class: 'stack domain-scope-editor' },
+    createElement('input', {
+      type: 'text', class: 'mono domain-scope-input', value: draft.scope.pattern,
+      placeholder: t('editor.scopeDomainPlaceholder'), 'aria-label': t('editor.scopeDomainPattern'),
+      spellcheck: 'false', autocomplete: 'off',
+      oninput: (e: Event) => { draft.scope.pattern = (e.target as HTMLInputElement).value; onDraftChanged(); },
+    }),
+    suggestions.length > 0 && createElement('div', { class: 'domain-scope-suggestions' },
+      createElement('span', { class: 'help' }, t('editor.scopeDomainSuggestions')),
+      ...suggestions.map((pattern) => createElement('button', {
+        type: 'button', class: 'domain-scope-suggestion mono', title: t('editor.scopeDomainUseTitle', { pattern }),
+        onclick: () => { draft.scope.pattern = pattern; commitDraftChange(); },
+      }, pattern)),
+    ),
+  );
+}
+
+function renderScopeEditor(
+  draft: Rule,
+  openTabs: OpenTabOption[],
+  commitDraftChange: () => void,
+  onDraftChanged: () => void,
+): HTMLElement {
   const scope = draft.scope;
   const select = createElement('select', {
     onchange: (e: Event) => {
       const value = (e.target as HTMLSelectElement).value;
       if (value === 'global') {
         draft.scope = { type: 'global' };
+      } else if (value === DOMAIN_SCOPE_VALUE) {
+        const previousTabUrl = draft.scope.type === 'tab' ? draft.scope.tabUrl : undefined;
+        draft.scope = { type: 'domain', pattern: getDomainPatternSuggestions(draft, previousTabUrl)[0] ?? '' };
       } else {
         const tab = openTabs.find((openTab) => String(openTab.id) === value);
         if (tab) draft.scope = { type: 'tab', tabId: tab.id, tabTitle: tab.title, tabUrl: tab.url };
@@ -181,6 +228,7 @@ function renderScopeEditor(draft: Rule, openTabs: OpenTabOption[], commitDraftCh
     },
   },
     createElement('option', { value: 'global', selected: scope.type === 'global' }, t('editor.scopeGlobal')),
+    createElement('option', { value: DOMAIN_SCOPE_VALUE, selected: scope.type === 'domain' }, t('editor.scopeDomain')),
   );
 
   if (scope.type === 'tab' && !openTabs.some((tab) => tab.id === scope.tabId)) {
@@ -195,6 +243,14 @@ function renderScopeEditor(draft: Rule, openTabs: OpenTabOption[], commitDraftCh
   }
   select.append(group);
 
+  if (draft.scope.type === 'domain') {
+    const domainDraft = draft as Rule & { scope: { type: 'domain' } };
+    return createElement('div', { class: 'field' },
+      createElement('label', { class: 'field' }, t('editor.scope'), select),
+      renderDomainPatternInput(domainDraft, onDraftChanged, commitDraftChange),
+      createElement('span', { class: 'help' }, t('editor.scopeDomainHelp')),
+    );
+  }
   const help = scope.type === 'tab'
     ? t('editor.scopeTabHelp')
     : t('editor.scopeGlobalHelp');
@@ -281,7 +337,7 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
     createElement('h3', {}, t('editor.whereAndHow')),
     createElement('div', { class: 'grid-3 editor-where-grid' },
       renderGroupEditor(draft, options, commitDraftChange),
-      renderScopeEditor(draft, openTabs, commitDraftChange),
+      renderScopeEditor(draft, openTabs, commitDraftChange, onDraftChanged),
       renderField(t('editor.engine'),
         renderSegmented<RuleEngine>(
           [{ value: 'page', label: t('editor.enginePage') }, { value: 'cdp', label: t('editor.engineCdp') }],

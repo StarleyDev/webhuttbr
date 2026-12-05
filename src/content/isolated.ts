@@ -3,6 +3,17 @@ import { DEFAULT_LISTEN_STATE, STORAGE_KEYS, getActiveEnvironment, getGroups, ge
 import type { HitLogEntry, PageCapturePayload, PageRulesPayload, RuntimeMessage } from '../shared/types';
 import { BRIDGE_EVENTS, dispatchBridgeEvent, isAlreadyInjected, parseBridgeEventDetail } from './bridge-events';
 
+/**
+ * URL da página de topo da aba, para o escopo por domínio. No frame de topo é a própria URL; num
+ * iframe (que não pode ler a URL do topo), a origem do topo em `location.ancestorOrigins`, que basta
+ * para casar host e porta. Navegação real recria este script; SPA (`pushState`) não troca o host.
+ */
+function getTopPageUrl(): string | undefined {
+  if (window.top === window) return location.href;
+  const ancestors = location.ancestorOrigins;
+  return ancestors?.length ? ancestors[ancestors.length - 1] : undefined;
+}
+
 /** Ponte entre a página (MAIN) e a extensão: regras para o MAIN, acertos e gravações para o service worker. */
 function installContentBridge(): void {
   let lastPayload: PageRulesPayload | undefined;
@@ -20,7 +31,7 @@ function installContentBridge(): void {
   /** Pergunta ao service worker o id da aba e as regras do motor "page" que valem para ela. */
   async function getInitialPageRules(): Promise<PageRulesPayload | undefined> {
     try {
-      const message: RuntimeMessage = { type: 'getPageRulesForSender' };
+      const message: RuntimeMessage = { type: 'getPageRulesForSender', pageUrl: getTopPageUrl() };
       return (await chrome.runtime.sendMessage(message)) as PageRulesPayload;
     } catch {
       return undefined;
@@ -34,7 +45,9 @@ function installContentBridge(): void {
    */
   async function getUpdatedPageRules(current: PageRulesPayload): Promise<PageRulesPayload> {
     const [rules, groups, settings, activeEnvironment] = await Promise.all([getRules(), getGroups(), getSettings(), getActiveEnvironment()]);
-    const payload = buildPageRulesPayload(current.tabId, applyGroupStateToRules(rules, groups, activeEnvironment), settings, DEFAULT_LISTEN_STATE);
+    const payload = buildPageRulesPayload(
+      current.tabId, applyGroupStateToRules(rules, groups, activeEnvironment), settings, DEFAULT_LISTEN_STATE, getTopPageUrl(),
+    );
     return { ...payload, capture: current.capture };
   }
 

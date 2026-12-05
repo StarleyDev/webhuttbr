@@ -66,13 +66,14 @@ Tudo abaixo está pronto, testado de ponta a ponta num navegador de verdade, e n
 | **Prévia antes de salvar** | *Com a regra aplicada* compara a resposta real com o que a página vai receber: status original → novo, atraso e o body linha a linha (respeita a sequência e o *Só alterar quando*). Fechou o painel sem salvar? O rascunho volta ao reabrir. `Ctrl+S` salva, `Ctrl+Enter` envia. |
 | **Regras que falham com segurança** | Uma regra que não consegue ser aplicada deixa passar a resposta original — regra quebrada nunca quebra o site. |
 
-### Dois motores, dois escopos
+### Dois motores, três escopos
 
 | | |
 |---|---|
 | **Página (fetch/XHR)** | Troca as chamadas JavaScript do site dentro da própria página. Sem aviso, nada a anexar. |
 | **Completo (CDP)** | Usa o protocolo do DevTools: HTML, scripts, CSS, imagens e fetch/XHR. O navegador mostra a barra de depuração enquanto ele está ligado; fechar a barra pausa, e o popup oferece *Retomar*. |
 | **Global ou uma aba** | A regra vale para todas as abas ou só para a aba escolhida. Quando essa aba fecha, a regra se desliga e pode ser ligada a outra aba. |
+| **Domínio da página** | A regra vale só enquanto a página aberta na aba é de um host como `*.meusite.com` ou `localhost:3000`, em qualquer aba, seja qual for o host da requisição. |
 
 ### Escute e clique
 

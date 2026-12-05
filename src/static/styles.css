@@ -1428,3 +1428,14 @@ div#settings-view { padding: 16px; background: var(--bg); }
 .brand-link:hover span, .brand-link:focus-visible span { text-decoration: underline; text-underline-offset: 3px; }
 .topbar-brand .brand-share { width: 28px; height: 28px; border-radius: 8px; }
 a.popup-icon-btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+
+/* ───── escopo por domínio ───── */
+.badge-domain { text-transform: none; letter-spacing: 0; background: rgb(20 184 166 / .15); color: #5eead4; border-color: rgb(20 184 166 / .3); max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-palette='light'] .badge-domain { background: #ccfbf1; color: #115e59; }
+.domain-scope-editor { gap: 6px; margin-top: 6px; }
+.domain-scope-suggestions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.domain-scope-suggestion {
+  border: 1px dashed var(--border); background: transparent; color: var(--text-muted); border-radius: 999px;
+  padding: 1px 8px; font-size: 11px; cursor: pointer;
+}
+.domain-scope-suggestion:hover { color: var(--text); border-color: var(--accent); }

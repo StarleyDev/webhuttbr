@@ -789,6 +789,88 @@ try {
     await worker.evaluate(() => chrome.storage.local.remove('webhutt.environments'));
   }
 
+  // ── Escopo por domínio: vale pela página de topo da aba (127.0.0.1 × localhost na mesma porta) ──
+  {
+    const port = server.address().port;
+    const localOrigin = `http://localhost:${port}`;
+    const fetchText = (page, url) => page.evaluate(async (u) => (await fetch(u)).text(), url);
+    const getCdpAttachedTabIds = async () =>
+      (await worker.evaluate(async () => (await chrome.storage.session.get('webhutt.cdpStatus'))['webhutt.cdpStatus']))?.attachedTabIds ?? [];
+    const pageIp = await browser.newPage();
+    await pageIp.goto(`${origin}/page?dominio=ip`);
+    const pageLocal = await browser.newPage();
+    await pageLocal.goto(`${localOrigin}/page?dominio=local`);
+    const ipTabId = await getTabId('dominio=ip');
+    const localTabId = await getTabId('dominio=local');
+
+    // Motor página: a requisição vai para 127.0.0.1 nas duas abas; só a página em localhost casa.
+    await setRules([makeRule({
+      name: 'domínio página', mode: 'mock', scope: { type: 'domain', pattern: `localhost:${port}` },
+      match: { url: '/api/dominio-page', matchType: 'contains', methods: [] },
+      response: { headers: [{ name: 'Access-Control-Allow-Origin', value: '*' }], body: { type: 'replace', content: '{"dominio":"page"}' } },
+    })]);
+    await delay(300);
+    const pageOnLocal = await fetchText(pageLocal, `${origin}/api/dominio-page`);
+    const pageOnIp = await fetchText(pageIp, `${origin}/api/dominio-page`);
+    check('domínio/página: vale na página do host (requisição para outro host)', pageOnLocal.includes('"page"'), pageOnLocal);
+    check('domínio/página: não vale na página de outro host', pageOnIp === 'not found', pageOnIp);
+
+    // Motor CDP: debugger só na aba do domínio; navegar para o host liga e passa a valer.
+    await setRules([makeRule({
+      name: 'domínio cdp', engine: 'cdp', mode: 'mock', scope: { type: 'domain', pattern: '*.localhost' },
+      match: { url: '/api/dominio-cdp', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'replace', content: '{"dominio":"cdp"}' } },
+    })]);
+    await delay(800);
+    const attached = await getCdpAttachedTabIds();
+    check('domínio/cdp: debugger só na aba do domínio', attached.includes(localTabId) && !attached.includes(ipTabId), JSON.stringify({ attached, localTabId, ipTabId }));
+    const cdpOnLocal = await fetchText(pageLocal, '/api/dominio-cdp');
+    const cdpOnIp = await fetchText(pageIp, '/api/dominio-cdp');
+    check('domínio/cdp: vale na página do host', cdpOnLocal.includes('"cdp"'), cdpOnLocal);
+    check('domínio/cdp: não vale na página de outro host', cdpOnIp === 'not found', cdpOnIp);
+    await pageIp.goto(`${localOrigin}/page?dominio=navegou`);
+    await delay(800);
+    const cdpAfterNavigation = await fetchText(pageIp, '/api/dominio-cdp');
+    check('domínio/cdp: aba que navega para o host passa a valer', cdpAfterNavigation.includes('"cdp"'), cdpAfterNavigation);
+    await pageIp.goto(`${origin}/page?dominio=voltou`);
+    await delay(800);
+    const attachedBack = await getCdpAttachedTabIds();
+    check('domínio/cdp: aba que sai do host perde o debugger', !attachedBack.includes(ipTabId), JSON.stringify(attachedBack));
+
+    // Painel: selo com o padrão, filtro "Só de domínio" e editor com o campo e as sugestões.
+    const domainRule = makeRule({
+      name: 'regra de domínio', scope: { type: 'domain', pattern: '*.meusite.com' },
+      match: { url: 'https://api.meusite.com/v1/itens', matchType: 'startsWith', methods: [] },
+    });
+    await setRules([domainRule, makeRule({ name: 'regra global' })]);
+    const domainPanel = await browser.newPage();
+    await domainPanel.setViewport({ width: 1400, height: 900 });
+    const domainPanelErrors = [];
+    domainPanel.on('pageerror', (e) => domainPanelErrors.push(e.message));
+    await domainPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${domainRule.id}`);
+    await delay(500);
+    const badgeText = await domainPanel.$eval('#rule-list .badge-domain', (el) => el.textContent).catch(() => '');
+    check('domínio/UI: selo da lista mostra o padrão', badgeText === '*.meusite.com', badgeText);
+    await domainPanel.select('#scope-filter', 'domain');
+    await delay(200);
+    const filtered = await domainPanel.$$eval('#rule-list .rule-title', (titles) => titles.map((title) => title.textContent));
+    check('domínio/UI: filtro "Só de domínio"', filtered.join() === 'regra de domínio', JSON.stringify(filtered));
+    await domainPanel.select('#scope-filter', 'all');
+    const editorState = await domainPanel.evaluate(() => ({
+      pattern: document.querySelector('.domain-scope-input')?.value,
+      suggestions: [...document.querySelectorAll('.domain-scope-suggestion')].map((b) => b.textContent),
+    }));
+    check('domínio/UI: editor mostra o padrão e sugere o host da URL',
+      editorState.pattern === '*.meusite.com' && editorState.suggestions.includes('api.meusite.com'), JSON.stringify(editorState));
+    await domainPanel.$eval('.domain-scope-editor', (el) => el.scrollIntoView({ block: 'center' })).catch(() => undefined);
+    await domainPanel.screenshot({ path: path.join(screenshotDir, 'escopo-dominio.png') });
+    check('domínio/UI: sem erros de JavaScript', domainPanelErrors.length === 0, domainPanelErrors.join(' | '));
+    await domainPanel.close();
+    await pageIp.close();
+    await pageLocal.close();
+    await setRules([]);
+  }
+
   // HAR do DevTools → mocks num grupo novo desligado; editor com lista longa rola depois de 6 linhas.
   const harPath = path.join(userDataDir, 'tela.har');
   await writeFile(harPath, JSON.stringify({ log: { entries: [

@@ -37,6 +37,7 @@ import { stringifyWithSortedKeys } from '../shared/stable-json';
 import { buildHitLogExport } from '../shared/hit-log-export';
 import { applyGroupStateToRules } from '../shared/page-rules';
 import { isRuleListFilter, isRuleMatchingListFilter, isRuleMatchingSearch } from '../shared/panel-lists';
+import { normalizeDomainPattern } from '../shared/domain-scope';
 import { getRuleHazards, type RuleHazard } from '../shared/rule-hazards';
 import { maskRuleCurl, maskSensitiveText } from '../shared/sensitive-data';
 import { openGroupVariablesDialog } from './group-variables-dialog';
@@ -240,6 +241,10 @@ async function moveGroup(groupId: string, direction: -1 | 1): Promise<void> {
 
 function renderScopeBadge(rule: Rule): HTMLElement {
   if (rule.scope.type === 'global') return createElement('span', { class: 'badge badge-global' }, t('badge.global'));
+  if (rule.scope.type === 'domain') {
+    const pattern = rule.scope.pattern;
+    return createElement('span', { class: 'badge badge-domain mono', title: t('badge.domainTitle', { pattern }) }, pattern);
+  }
   const scope = rule.scope;
   const isOpen = openTabs.some((tab) => tab.id === scope.tabId);
   return isOpen
@@ -713,6 +718,7 @@ function trimEmptyEntries(rule: Rule): Rule {
   const cleaned = cloneRule(rule);
   cleaned.name = cleaned.name.trim();
   cleaned.match.url = cleaned.match.url.trim();
+  if (cleaned.scope.type === 'domain') cleaned.scope = { type: 'domain', pattern: normalizeDomainPattern(cleaned.scope.pattern) };
   cleaned.response.headers = cleaned.response.headers
     .map((h) => ({ name: h.name.trim(), value: h.value }))
     .filter((h) => h.name);

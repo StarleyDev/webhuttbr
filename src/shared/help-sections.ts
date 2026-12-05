@@ -39,7 +39,7 @@ export const HELP_SECTIONS: HelpSection[] = [
   },
   {
     id: 'scope', icon: 'globe', tone: 'outgoing', titleKey: 'help.scopeTitle', paragraphKeys: [],
-    itemKeys: ['help.scopeGlobal', 'help.scopeTab'],
+    itemKeys: ['help.scopeGlobal', 'help.scopeTab', 'help.scopeDomain'],
   },
   {
     id: 'groups', icon: 'folder', tone: 'ref', titleKey: 'help.groupsTitle', paragraphKeys: ['help.groupsText'],
