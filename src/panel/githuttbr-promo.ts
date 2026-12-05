@@ -5,9 +5,7 @@
 import { createElement } from '../shared/dom';
 import { t } from '../shared/i18n';
 import { createIcon } from '../shared/icons';
-
-/** Site do GitHuttBr. */
-export const GITHUTTBR_URL = 'https://git.huttbr.com/';
+import { GITHUTTBR_URL } from '../shared/brand';
 
 /** Cartão "Do mesmo autor: GitHuttBr", com logo, frase e link para o site. */
 export function createGitHuttBrPromoCard(): HTMLElement {

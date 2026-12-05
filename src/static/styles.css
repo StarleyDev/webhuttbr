@@ -1086,8 +1086,6 @@ body.popup-page {
 }
 .popup-recordings-link:hover { color: var(--accent-text); }
 .popup-recordings-count { font-size: 10px; color: var(--text-muted); }
-.popup-listen-row { display: flex; align-items: center; gap: 12px; }
-.popup-page .listen-button { flex-shrink: 0; gap: 8px; padding: 8px 14px; font-weight: 600; }
 .popup-page .listen-button.is-recording {
   padding: 8px 12px; background: #dc2626; border-color: #dc2626; color: #fff;
   box-shadow: 0 4px 6px -1px rgb(220 38 38 / .25), 0 2px 4px -2px rgb(220 38 38 / .25);
@@ -1450,12 +1448,9 @@ a.popup-icon-btn { display: inline-flex; align-items: center; justify-content: c
 
 
 /* ───── Gravar sessão (popup, aba Sessões e player exportado) ───── */
-/* Popup: botão "Gravar sessão" na seção da aba atual, separado da Escuta. */
-.popup-session-row { display: flex; align-items: center; gap: 12px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
-.popup-page .session-button { flex-shrink: 0; gap: 8px; padding: 8px 14px; font-weight: 600; }
+/* Popup: botão "Gravar sessão" ao lado do "Escutar esta aba" (grade no bloco "Popup simples"). */
 .popup-page .session-button.is-recording { background: #dc2626; border-color: #dc2626; color: #fff; }
 .popup-page .session-button.is-recording:hover:not(:disabled) { background: #b91c1c; border-color: #b91c1c; }
-.popup-session-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .popup-page .listen-status.is-near-limit { color: var(--warn); font-weight: 600; }
 
 /* Aba Sessões: lista à esquerda, player e Rede/Console à direita. */
@@ -1985,7 +1980,7 @@ input[type='checkbox']:focus-visible, input[type='radio']:focus-visible {
 /* ───── desempenho da lista de regras ───── */
 /* Com centenas de regras, só as linhas visíveis passam por layout e pintura (as outras guardam a altura). */
 .rule-row { content-visibility: auto; contain-intrinsic-size: auto 66px; }
-/* ───── Personas (src/panel/personas-view.ts, src/popup/popup-personas.ts) ───── */
+/* ───── Personas (src/panel/personas-view.ts) ───── */
 #personas-view { flex: 1; overflow: auto; padding: 16px 20px 40px; }
 #personas-view.hidden { display: none; }
 .personas-content { max-width: 980px; gap: 14px; }
@@ -2011,20 +2006,6 @@ input[type='checkbox']:focus-visible, input[type='radio']:focus-visible {
 .persona-item-actions { gap: 6px; }
 .persona-item-actions .btn { padding: 4px 10px; font-size: 12px; }
 .persona-empty { padding: 24px; }
-.popup-personas-section .popup-section-head { margin-bottom: 8px; }
-.popup-persona-list { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.popup-persona-item {
-  width: 100%; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; cursor: pointer; text-align: left;
-  font: inherit; font-size: 12px; color: var(--text); background: var(--bg-input); border: 1px solid var(--border);
-}
-.popup-persona-item:hover { border-color: var(--accent); }
-.popup-persona-item:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 1px; }
-.popup-persona-item svg.icon { color: var(--accent); flex-shrink: 0; }
-.popup-persona-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.popup-persona-text { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
-.popup-persona-counts { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.popup-personas-permission { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-.popup-personas-permission p, .popup-personas-body p { margin: 0 0 6px; }
 /* ───── Feature flags na Escuta (src/panel/feature-flags-panel.ts) ───── */
 #listen-view .listen-feature-flags {
   display: flex; flex-direction: column; gap: 12px; padding: 12px 16px; max-height: 52vh; overflow-y: auto;
@@ -2537,7 +2518,7 @@ pre.code.json-types-output:focus-visible { outline: 2px solid var(--accent); out
 .help-content .card.githuttbr-promo { flex-direction: row; align-items: center; text-align: left; }
 .help-content .githuttbr-promo-text h3 { text-transform: none; letter-spacing: normal; font-size: 16px; color: var(--text); }
 .help-content a.githuttbr-promo-link { text-decoration: none; }
-/* ───── Viagem no tempo (popup: time-travel-card.ts; painel: time-travel-view.ts) ───── */
+/* ───── Viagem no tempo (painel: time-travel-view.ts; popup: só o aviso, no bloco "Popup simples") ───── */
 .time-travel-form { display: flex; flex-direction: column; gap: 10px; }
 .time-travel-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-muted); min-width: 0; }
 .time-travel-label { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--text-muted); }
@@ -2560,19 +2541,6 @@ pre.code.json-types-output:focus-visible { outline: 2px solid var(--accent); out
 }
 :root[data-palette='light'] .time-travel-active-badge { color: #155e75; background: #cffafe; border-color: #67e8f9; }
 .time-travel-active-badge svg.icon { width: 12px; height: 12px; }
-/* Popup: cartão compacto. */
-.time-travel-card .popup-section-head { margin-bottom: 6px; }
-.time-travel-title { display: inline-flex; align-items: center; gap: 6px; }
-.time-travel-card.is-active { box-shadow: inset 3px 0 0 #0e7490; }
-.time-travel-summary { color: var(--text-muted); font-family: var(--mono); overflow-wrap: anywhere; }
-.time-travel-card.is-active .time-travel-summary { color: var(--text); }
-.time-travel-error { margin: 6px 0 0; }
-.time-travel-details { margin-top: 6px; }
-.time-travel-details > summary { font-size: 11px; color: var(--text-muted); padding: 2px 0; }
-.time-travel-details > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
-.time-travel-details[open] > summary { margin-bottom: 8px; }
-.time-travel-form.is-compact { gap: 8px; }
-.time-travel-form.is-compact .segmented button { padding: 4px 8px; }
 /* Painel: aba própria. */
 #time-travel-view { flex: 1; overflow: auto; padding: 20px; }
 .time-travel-view { max-width: 820px; gap: 14px; }
@@ -2676,3 +2644,90 @@ pre.code.json-types-output:focus-visible { outline: 2px solid var(--accent); out
 @container editor-column (max-width: 480px) {
   .rule-editor .segmented.mode-options button.mode-option { padding: 5px 8px; }
 }
+/* ───── GitHuttBr ao lado do café (barra de status do painel; src/shared/brand.ts) ───── */
+.githuttbr-footer-link { display: none; }
+.status-bar .githuttbr-footer-link {
+  order: -1; display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, #6366f1 45%, transparent); color: var(--text); font-size: 11px; font-weight: 600;
+  white-space: nowrap; text-decoration: none; transition: background .12s;
+}
+.status-bar .githuttbr-name span { color: #818cf8; }
+.status-bar .githuttbr-footer-link img { width: 14px; height: 14px; }
+.status-bar .githuttbr-footer-link:hover { background: color-mix(in srgb, #6366f1 16%, transparent); text-decoration: none; }
+/* Destaque: pílula preenchida no roxo do GitHuttBr, brilho suave e um reflexo que passa de vez em quando. */
+.status-bar .githuttbr-footer-link {
+  position: relative; overflow: hidden; border-color: transparent; color: #fff;
+  background: linear-gradient(135deg, #4f46e5, #7c3aed);
+  box-shadow: 0 0 0 1px rgb(129 140 248 / .35), 0 0 12px rgb(99 102 241 / .45);
+}
+.status-bar .githuttbr-name span { color: #e0e7ff; }
+.status-bar .githuttbr-footer-link:hover {
+  background: linear-gradient(135deg, #4338ca, #6d28d9);
+  box-shadow: 0 0 0 1px rgb(165 180 252 / .6), 0 0 16px rgb(99 102 241 / .65);
+}
+.status-bar .githuttbr-footer-link::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(110deg, transparent 30%, rgb(255 255 255 / .45) 50%, transparent 70%);
+  transform: translateX(-120%); animation: githuttbr-shine 6s ease-in-out 1.5s infinite;
+}
+@keyframes githuttbr-shine { 0%, 80% { transform: translateX(-120%); } 100% { transform: translateX(120%); } }
+@media (prefers-reduced-motion: reduce) { .status-bar .githuttbr-footer-link::after { animation: none; } }
+
+/* ───── Popup simples: aba atual em duas linhas, Gravar | Escutar lado a lado, aviso da viagem no tempo ───── */
+/* Menos respiro entre as seções (o popup tem 600 px de altura máxima). */
+.popup-page .popup-section { padding: 10px 14px; }
+.popup-page .popup-section-head { margin-bottom: 6px; }
+.popup-page .popup-tab-section .popup-section-head { margin-bottom: 2px; }
+/* Linha de estado: ponto do motor + URL + selo (o que o motor faz fica no title do selo). */
+.popup-page .popup-tab-status { margin-top: 2px; min-width: 0; }
+.popup-page .popup-tab-status .popup-tab-url { min-width: 0; }
+.popup-page .popup-tab-status .popup-tab-url.is-restricted { white-space: normal; color: var(--warn); }
+.popup-engine-slot { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.popup-engine-slot:empty { display: none; }
+.popup-engine-pill.is-warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+.popup-page .popup-engine-resume { color: var(--link); font-size: 11px; white-space: nowrap; }
+/* Viagem no tempo ATIVA nesta aba: uma linha (data · fuso · idioma) + "Desligar". */
+.popup-travel-notice {
+  display: flex; align-items: center; gap: 6px; margin-top: 8px; padding: 3px 3px 3px 8px; border-radius: 8px;
+  font-size: 11px; line-height: 16px; color: #a5f3fc; background: rgb(14 116 144 / .18); border: 1px solid rgb(14 116 144 / .55);
+}
+:root[data-palette='light'] .popup-travel-notice { color: #155e75; background: #ecfeff; border-color: #67e8f9; }
+.popup-travel-notice svg.icon { flex-shrink: 0; }
+.popup-travel-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
+.popup-travel-label { font-family: var(--sans); font-weight: 700; }
+.popup-page .popup-travel-off {
+  flex-shrink: 0; padding: 1px 8px; border: 1px solid currentColor; border-radius: 6px; background: transparent;
+  color: inherit; font: 600 11px/16px var(--sans); cursor: pointer;
+}
+.popup-page .popup-travel-off:hover { background: rgb(14 116 144 / .3); }
+.popup-page .popup-travel-off:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Gravar sessão | Escutar esta aba: dois botões do mesmo tamanho; link e estado embaixo de cada um. */
+.popup-capture-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.popup-capture-cell { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+.popup-page .popup-capture-btn { width: 100%; min-width: 0; gap: 6px; padding: 7px 8px; font-weight: 600; }
+.popup-page .popup-capture-btn > svg.icon { flex-shrink: 0; }
+.popup-capture-label { overflow: hidden; text-overflow: ellipsis; }
+.popup-page .popup-capture-btn.is-recording {
+  background: #dc2626; border-color: #dc2626; color: #fff;
+  box-shadow: 0 4px 6px -1px rgb(220 38 38 / .25), 0 2px 4px -2px rgb(220 38 38 / .25);
+}
+.popup-page .popup-capture-btn.is-recording:hover:not(:disabled) { background: #b91c1c; border-color: #b91c1c; }
+.popup-rec-dot { width: 8px; height: 8px; flex-shrink: 0; border-radius: 50%; background: #fff; animation: popup-rec-pulse 1.2s ease-in-out infinite; }
+@keyframes popup-rec-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.7); } }
+@media (prefers-reduced-motion: reduce) { .popup-rec-dot { animation: none; } }
+.popup-page .popup-capture-link {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; font-size: 11px; line-height: 16px; color: var(--text-muted);
+  white-space: nowrap; overflow: hidden;
+}
+.popup-page .popup-capture-link:hover { color: var(--link); }
+.popup-page .popup-capture-link svg.icon { flex-shrink: 0; }
+.popup-page .popup-capture-status { font-size: 10.5px; line-height: 1.35; text-align: center; overflow-wrap: anywhere; }
+/* Atalhos discretos para o painel: "Personas · Viagem no tempo". */
+.popup-shortcuts { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 8px; font-size: 11px; line-height: 16px; }
+.popup-page .popup-shortcut { display: inline-flex; align-items: center; gap: 4px; color: var(--text-muted); }
+.popup-page .popup-shortcut:hover { color: var(--link); }
+.popup-page .popup-shortcut svg.icon { width: 12px; height: 12px; }
+.popup-shortcut-sep { color: var(--pp-text-faint); }
+/* Seções vazias: texto menor; "Aplicadas nesta aba" sem entradas vira só a linha do título. */
+.popup-page .popup-empty { font-size: 11px; line-height: 16px; }
+.popup-hits-section.is-empty .popup-section-head { margin-bottom: 0; }

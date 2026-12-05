@@ -1832,9 +1832,20 @@ try {
     await delay(800);
     const recordingState = await worker.evaluate(async () => (await chrome.storage.session.get('webhutt.sessionRecording'))['webhutt.sessionRecording']);
     const recordingLabel = await sessionPopup.$eval('#session-toggle', (el) => el.textContent.trim());
+    const recordingLook = await sessionPopup.evaluate(() => {
+      const button = document.getElementById('session-toggle');
+      const status = document.getElementById('session-status');
+      return {
+        pressed: button.getAttribute('aria-pressed'), dot: !!button.querySelector('.popup-rec-dot'), red: button.classList.contains('is-recording'),
+        statusVisible: !status.classList.contains('hidden'), status: status.textContent, describedBy: button.getAttribute('aria-describedby'),
+      };
+    });
     check('sessão/popup: "Gravar sessão" vira "Parar (mm:ss)" e grava a aba', idleLabel === 'Gravar sessão'
       && /^Parar \(\d\d:\d\d\)$/.test(recordingLabel) && recordingState?.tabId === sessionTabId,
       JSON.stringify({ idleLabel, recordingLabel, recordingState }));
+    check('sessão/popup: gravando, o botão fica vermelho com ponto pulsando, aria-pressed="true" e a linha de estado aparece',
+      recordingLook.pressed === 'true' && recordingLook.dot && recordingLook.red && recordingLook.statusVisible
+        && recordingLook.status.includes('gravando') && recordingLook.describedBy === 'session-status', JSON.stringify(recordingLook));
     await sessionPopup.screenshot({ path: path.join(screenshotDir, 'popup-sessao.png'), fullPage: true });
 
     // Na página: digita a senha, clica no botão (fetch + console.error) e lança um erro não tratado.
@@ -3306,7 +3317,20 @@ try {
       isReal(offLive) && isReal(offEarly) && offAcceptLanguage !== 'en-GB,en;q=0.9' && offState.badge === '' && offState.dnr === 0
         && !offState.cdp.includes(travelTabId), JSON.stringify(offState));
 
-    // Popup: cartão da aba atual liga e desliga; selo "ativa" e resumo.
+    // Popup: sem o cartão; o atalho "Viagem no tempo" abre o painel já na aba atual (tela Tempo).
+    const findPanelShowing = async (view, readSelectedTabId) => {
+      for (let attempt = 0; attempt < 30; attempt++) {
+        for (const candidate of await browser.pages()) {
+          if (!candidate.url().includes('/panel.html')) continue;
+          const shown = await candidate.evaluate((v) => document.querySelector('.app-rail .rail-item[aria-current="page"]')?.dataset.view === v, view)
+            .catch(() => false);
+          const selected = shown ? await candidate.evaluate(readSelectedTabId).catch(() => '') : '';
+          if (shown && selected) return { page: candidate, selected, url: candidate.url() };
+        }
+        await delay(200);
+      }
+      return { page: undefined, selected: '', url: '' };
+    };
     const travelPopup = await browser.newPage();
     const travelPopupErrors = [];
     travelPopup.on('pageerror', (e) => travelPopupErrors.push(e.message));
@@ -3314,42 +3338,80 @@ try {
     await travelPopup.goto(`chrome-extension://${extensionId}/popup.html`);
     await travelPage.bringToFront();
     await travelPopup.reload();
-    await travelPopup.waitForSelector('#time-travel-card:not(.hidden)', { timeout: 3000 });
-    await travelPopup.bringToFront();
-    await travelPopup.click('.time-travel-details summary');
-    await travelPopup.$eval('#time-travel-card input[list$="-zones"]', (input) => { input.value = 'America/Manaus'; input.dispatchEvent(new Event('change')); });
-    await travelPopup.$eval('#time-travel-card input[list$="-locales"]', (input) => { input.value = 'en-GB'; });
-    await travelPopup.$eval('.time-travel-date', (input) => { input.value = '2030-01-15T08:00:00'; });
-    await travelPopup.click('#time-travel-card .switch span');
+    await travelPopup.waitForSelector('#open-time-travel', { timeout: 3000 });
+    const popupWithoutCard = await travelPopup.evaluate(() => ({
+      card: !!document.querySelector('#time-travel-card, #time-travel-toggle, .time-travel-form'),
+      notice: !document.getElementById('time-travel-notice').classList.contains('hidden'),
+      shortcut: document.getElementById('open-time-travel').textContent.trim(),
+    }));
+    check('popup simples: sem o cartão Viagem no tempo; sem viagem ligada, nenhum aviso; atalho "Viagem no tempo"',
+      !popupWithoutCard.card && !popupWithoutCard.notice && popupWithoutCard.shortcut === 'Viagem no tempo', JSON.stringify(popupWithoutCard));
+    for (const open of await browser.pages()) if (open.url().includes('/panel.html')) await open.close();
+    await travelPopup.evaluate(() => document.getElementById('open-time-travel').click());
+    const travelShortcut = await findPanelShowing('timeTravel', () => document.getElementById('time-travel-tab')?.value ?? '');
+    check('popup simples: atalho "Viagem no tempo" abre o painel na tela Tempo com a aba atual escolhida',
+      travelShortcut.selected === String(travelTabId) && travelShortcut.url.includes(`view=timeTravel&tab=${travelTabId}`),
+      JSON.stringify({ ...travelShortcut, page: undefined, travelTabId }));
+
+    // Painel (vindo do popup): fuso inválido não liga e avisa no campo; depois liga com data, fuso e idioma.
+    const shortcutPanel = travelShortcut.page;
+    const shortcutPanelErrors = [];
+    shortcutPanel?.on('pageerror', (e) => shortcutPanelErrors.push(e.message));
+    await shortcutPanel.bringToFront();
+    await shortcutPanel.$eval('#time-travel-view input[list$="-zones"]', (input) => { input.value = 'Marte/Olimpo'; });
+    await shortcutPanel.click('#time-travel-apply-tab');
+    await delay(300);
+    const invalidZone = await shortcutPanel.evaluate(() => ({
+      error: document.querySelector('#time-travel-view .status-error:not(.hidden)')?.textContent, focus: document.activeElement?.getAttribute('list') ?? '',
+    }));
+    const storedAfterInvalid = await worker.evaluate(async () => (await chrome.storage.session.get('webhutt.timeTravelByTab'))['webhutt.timeTravelByTab']);
+    check('viagem no tempo (painel pelo atalho): fuso inválido não liga e avisa no campo',
+      invalidZone.error?.includes('Marte/Olimpo') && invalidZone.focus.endsWith('-zones') && Object.keys(storedAfterInvalid ?? {}).length === 0,
+      JSON.stringify({ invalidZone, storedAfterInvalid }));
+    await shortcutPanel.$eval('#time-travel-view input[list$="-zones"]', (input) => { input.value = 'America/Manaus'; input.dispatchEvent(new Event('change')); });
+    await shortcutPanel.$eval('#time-travel-view input[list$="-locales"]', (input) => { input.value = 'en-GB'; });
+    await shortcutPanel.$eval('#time-travel-view .time-travel-date', (input) => { input.value = '2030-01-15T08:00:00'; });
+    await shortcutPanel.click('#time-travel-apply-tab');
     await delay(600);
-    const popupOn = await travelPopup.evaluate(() => ({
-      checked: document.getElementById('time-travel-toggle').checked,
-      active: document.getElementById('time-travel-card').classList.contains('is-active'),
-      badgeVisible: !document.getElementById('time-travel-active-badge').classList.contains('hidden'),
-      summary: document.getElementById('time-travel-summary').textContent,
-      label: document.getElementById('time-travel-toggle').getAttribute('aria-label'),
-    }));
-    const storedFromPopup = await worker.evaluate(async (tabId) => (await chrome.storage.session.get('webhutt.timeTravelByTab'))['webhutt.timeTravelByTab']?.[tabId], travelTabId);
-    await travelPopup.screenshot({ path: path.join(screenshotDir, 'viagem-no-tempo-popup.png'), fullPage: true });
-    check('viagem no tempo: popup liga para a aba atual com data, fuso e idioma do formulário (selo "ativa")',
-      popupOn.checked && popupOn.active && popupOn.badgeVisible && popupOn.summary.includes('America/Manaus') && popupOn.label === 'Viagem no tempo nesta aba'
-        && storedFromPopup?.instant === travelInstant && storedFromPopup?.timeZone === 'America/Manaus' && storedFromPopup?.locale === 'en-GB'
-        && storedFromPopup?.engine === 'page' && storedFromPopup?.clockMode === 'frozen', JSON.stringify({ popupOn, storedFromPopup }));
-    // Desliga; fuso inválido não liga e mostra o erro com o foco no campo.
-    await travelPopup.click('#time-travel-card .switch span');
-    await delay(300);
-    await travelPopup.$eval('#time-travel-card input[list$="-zones"]', (input) => { input.value = 'Marte/Olimpo'; });
-    await travelPopup.click('#time-travel-apply');
-    await delay(300);
-    const invalidZone = await travelPopup.evaluate(() => ({
-      error: document.querySelector('.time-travel-error')?.textContent, focus: document.activeElement?.getAttribute('list') ?? '',
-      checked: document.getElementById('time-travel-toggle').checked,
-    }));
+    const storedFromShortcut = await worker.evaluate(async (tabId) => (await chrome.storage.session.get('webhutt.timeTravelByTab'))['webhutt.timeTravelByTab']?.[tabId], travelTabId);
+    check('viagem no tempo (painel pelo atalho): liga para a aba do popup com data, fuso e idioma do formulário',
+      storedFromShortcut?.instant === travelInstant && storedFromShortcut?.timeZone === 'America/Manaus' && storedFromShortcut?.locale === 'en-GB'
+        && storedFromShortcut?.engine === 'page' && storedFromShortcut?.clockMode === 'frozen' && shortcutPanelErrors.length === 0,
+      JSON.stringify({ storedFromShortcut, shortcutPanelErrors }));
+    await shortcutPanel.close();
+
+    // Popup com a viagem ATIVA: aviso de uma linha (data/fuso) + "Desligar", que desliga de verdade.
+    const noticePopup = await browser.newPage();
+    const noticePopupErrors = [];
+    noticePopup.on('pageerror', (e) => noticePopupErrors.push(e.message));
+    await noticePopup.setViewport({ width: 376, height: 200 });
+    await noticePopup.goto(`chrome-extension://${extensionId}/popup.html`);
+    await travelPage.bringToFront();
+    await noticePopup.reload();
+    await noticePopup.waitForSelector('#time-travel-notice:not(.hidden)', { timeout: 3000 }).catch(() => undefined);
+    const readNotice = () => noticePopup.evaluate(() => {
+      const notice = document.getElementById('time-travel-notice');
+      const rect = notice.getBoundingClientRect();
+      return {
+        visible: !notice.classList.contains('hidden'), text: notice.textContent, title: notice.title,
+        oneLine: rect.height > 0 && rect.height <= 28, role: notice.getAttribute('role'),
+        offLabel: document.getElementById('time-travel-turn-off')?.getAttribute('aria-label') ?? '',
+      };
+    });
+    const noticeOn = await readNotice();
+    await noticePopup.screenshot({ path: path.join(screenshotDir, 'viagem-no-tempo-popup.png'), fullPage: true });
+    check('popup simples: viagem ativa mostra o aviso de uma linha com data/fuso e "Desligar"',
+      noticeOn.visible && noticeOn.oneLine && noticeOn.role === 'status' && noticeOn.text.includes('Viagem ativa') && noticeOn.title.includes('America/Manaus')
+        && noticeOn.text.includes('Desligar') && noticeOn.offLabel === `Desligar a viagem no tempo da aba #${travelTabId}`, JSON.stringify(noticeOn));
+    await noticePopup.evaluate(() => document.getElementById('time-travel-turn-off').click());
+    await delay(600);
+    const noticeOff = await readNotice();
     const storedAfterOff = await worker.evaluate(async () => (await chrome.storage.session.get('webhutt.timeTravelByTab'))['webhutt.timeTravelByTab']);
-    check('viagem no tempo: popup desliga; fuso inválido não liga e avisa no campo',
-      !invalidZone.checked && invalidZone.error?.includes('Marte/Olimpo') && invalidZone.focus.endsWith('-zones') && Object.keys(storedAfterOff ?? {}).length === 0
-        && travelPopupErrors.length === 0, JSON.stringify({ invalidZone, storedAfterOff, travelPopupErrors }));
-    await travelPopup.close();
+    check('popup simples: "Desligar" do aviso desliga a viagem da aba e o aviso some',
+      !noticeOff.visible && Object.keys(storedAfterOff ?? {}).length === 0 && noticePopupErrors.length === 0 && travelPopupErrors.length === 0,
+      JSON.stringify({ noticeOff, storedAfterOff, noticePopupErrors, travelPopupErrors }));
+    await noticePopup.close();
+    await travelPopup.close().catch(() => undefined);
 
     // Painel: aplica na aba escolhida e salva um preset (janela própria, sem prompt nativo).
     const travelPanel = await browser.newPage();
@@ -4815,7 +4877,7 @@ try {
     const changed = await personaPage.evaluate(async () => (await (await fetch('/api/echo')).json()).cookie);
     check('personas: estado mudou antes de restaurar', /sid=cliente/.test(changed) && /extra=1/.test(changed), changed);
 
-    // Popup: lista as personas do site da aba atual; um clique (com confirmação) entra.
+    // Popup: sem a seção Personas; o atalho abre (reaproveita) o painel na tela Personas já na aba atual.
     const personaPopup = await browser.newPage();
     const personaPopupErrors = [];
     personaPopup.on('pageerror', (e) => personaPopupErrors.push(e.message));
@@ -4823,16 +4885,36 @@ try {
     await personaPopup.goto(`chrome-extension://${extensionId}/popup.html`);
     await personaPage.bringToFront();
     await personaPopup.reload();
-    await personaPopup.waitForSelector('.popup-persona-item', { timeout: 3000 }).catch(() => undefined);
-    const popupPersonas = await personaPopup.$$eval('.popup-persona-item .popup-persona-name', (els) => els.map((el) => el.textContent));
-    check('personas/popup: lista a persona do site da aba atual', popupPersonas.length === 1 && popupPersonas[0] === 'admin', JSON.stringify(popupPersonas));
-    await personaPopup.screenshot({ path: path.join(screenshotDir, 'personas-popup.png'), fullPage: true });
-    await personaPopup.bringToFront();
-    await personaPopup.click('.popup-persona-item');
-    await personaPopup.waitForSelector('dialog.app-dialog[open]', { timeout: 3000 });
-    const enterDialogTitle = await personaPopup.$eval('.app-dialog-title', (el) => el.textContent);
+    await personaPopup.waitForSelector('#open-personas', { timeout: 3000 });
+    const personaPopupState = await personaPopup.evaluate(() => ({
+      section: !!document.querySelector('#personas-section, .popup-persona-item, #persona-save-current'),
+      shortcut: document.getElementById('open-personas').textContent.trim(),
+    }));
+    check('popup simples: sem a seção "Personas deste site"; atalho "Personas" no lugar',
+      !personaPopupState.section && personaPopupState.shortcut === 'Personas', JSON.stringify(personaPopupState));
+    // Outra aba escolhida no painel antes: o atalho precisa trocar para a aba do popup.
+    await personaPanel.evaluate(() => {
+      const select = document.getElementById('persona-tab-select');
+      const other = [...select.options].find((option) => option.value !== select.value);
+      if (other) { select.value = other.value; select.dispatchEvent(new Event('change')); }
+    });
+    await personaPopup.evaluate(() => document.getElementById('open-personas').click());
+    await delay(800);
+    const personaShortcut = await personaPanel.evaluate(() => ({
+      view: document.querySelector('.app-rail .rail-item[aria-current="page"]')?.dataset.view,
+      selected: document.getElementById('persona-tab-select')?.value,
+      firstOrigin: document.querySelector('.persona-origin-title')?.textContent.trim(),
+      enterTitle: document.querySelector('.persona-item [data-action="enter"]')?.title ?? '',
+    }));
+    check('popup simples: atalho "Personas" reaproveita o painel aberto, na tela Personas, com a aba atual e o site dela no topo',
+      personaShortcut.view === 'personas' && personaShortcut.selected === String(personaTabId) && personaShortcut.firstOrigin === origin,
+      JSON.stringify({ personaShortcut, personaTabId }));
+    await personaPanel.bringToFront();
+    await personaPanel.click(`[data-persona-id="${savedPersona?.id}"] [data-action="enter"]`);
+    await personaPanel.waitForSelector('dialog.app-dialog[open]', { timeout: 3000 });
+    const enterDialogTitle = await personaPanel.$eval('.app-dialog-title', (el) => el.textContent);
     const reloaded = personaPage.waitForNavigation({ timeout: 5000 }).then(() => true).catch(() => false);
-    await personaPopup.click('dialog.app-dialog [data-dialog-action="confirm"]');
+    await personaPanel.click('dialog.app-dialog [data-dialog-action="confirm"]');
     const didReload = await reloaded;
     await delay(300);
     const restored = await personaPage.evaluate(async () => ({
@@ -4846,7 +4928,7 @@ try {
     check('personas: sem erros de JavaScript no painel, no popup e na página',
       personaPanelErrors.length === 0 && personaPopupErrors.length === 0 && personaPageErrors.length === 0,
       JSON.stringify({ personaPanelErrors, personaPopupErrors, personaPageErrors }));
-    await personaPopup.close();
+    await personaPopup.close().catch(() => undefined);
     await personaPanel.close();
     await personaPage.close();
     await worker.evaluate(() => chrome.storage.local.remove('webhutt.personas'));
@@ -5112,6 +5194,94 @@ try {
     check('layout: sem erros de JavaScript', layoutErrors.length === 0, layoutErrors.join(' | '));
     await layoutPanel.close();
     await setRules([]);
+  }
+
+  // ── Popup simples: Gravar | Escutar lado a lado, sem Personas/Viagem no tempo, cabe em 600 px (pt-BR, en e Claro) ──
+  {
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.set({
+      'webhutt.groups': [{ id: 'grupo-simples', name: 'Icons4u', enabled: true, collapsed: false, createdAt: 1 }],
+      'webhutt.rules': [{
+        id: 'regra-simples', name: 'GET /api/users', enabled: true, groupId: 'grupo-simples', scope: { type: 'global' }, engine: 'page',
+        match: { url: '/api/users', matchType: 'contains', methods: ['GET'] }, mode: 'modify', response: { headers: [], body: { type: 'none' } },
+        delayMs: 0, createdAt: 1, updatedAt: 1,
+      }],
+    }));
+    const simplePage = await browser.newPage();
+    await simplePage.goto(`${origin}/api/data?popup-simples=1`);
+    const simplePopup = await browser.newPage();
+    const simplePopupErrors = [];
+    simplePopup.on('pageerror', (e) => simplePopupErrors.push(e.message));
+    await simplePopup.setViewport({ width: 376, height: 200 });
+    const variants = [['pt-BR', undefined], ['en', undefined], ['pt-BR', 'light']];
+    for (const [language, palette] of variants) {
+      await worker.evaluate((l, p) => Promise.all([
+        chrome.storage.local.set({ 'webhutt.language': l }),
+        p ? chrome.storage.local.set({ 'webhutt.appearance': { palette: p } }) : chrome.storage.local.remove('webhutt.appearance'),
+      ]), language, palette);
+      await simplePopup.goto(`chrome-extension://${extensionId}/popup.html`);
+      await simplePage.bringToFront();
+      await simplePopup.reload();
+      await delay(700);
+      const simple = await simplePopup.evaluate(() => {
+        const session = document.getElementById('session-toggle');
+        const listen = document.getElementById('listen-toggle');
+        const sessionRect = session.getBoundingClientRect();
+        const listenRect = listen.getBoundingClientRect();
+        const fits = (el) => el.scrollWidth <= el.clientWidth + 1;
+        return {
+          sameRow: Math.abs(sessionRect.top - listenRect.top) < 1 && Math.abs(sessionRect.height - listenRect.height) < 1,
+          sameWidth: Math.abs(sessionRect.width - listenRect.width) < 1, sideBySide: sessionRect.right <= listenRect.left,
+          pressed: [session.getAttribute('aria-pressed'), listen.getAttribute('aria-pressed')],
+          describedBy: [session.getAttribute('aria-describedby'), listen.getAttribute('aria-describedby')],
+          hints: [session.title, listen.title, document.getElementById('session-status').textContent],
+          statusHidden: ['session-status', 'listen-status'].every((id) => document.getElementById(id).classList.contains('hidden')),
+          labels: [...document.querySelectorAll('.popup-capture-label')].map((el) => el.textContent),
+          labelsFit: [...document.querySelectorAll('.popup-capture-label, .popup-capture-link, .popup-tab-status, .popup-section-head')].every(fits),
+          linksTop: [...document.querySelectorAll('.popup-capture-link')].map((el) => Math.round(el.getBoundingClientRect().top)),
+          removed: !!document.querySelector('#time-travel-card, #personas-section, .popup-persona-item, #time-travel-toggle, [data-i18n="popup.listenSection"]'),
+          shortcuts: [...document.querySelectorAll('.popup-shortcut')].map((el) => el.textContent.trim()),
+          pill: document.querySelector('.popup-engine-pill')?.textContent, pillTitle: document.querySelector('.popup-engine-pill')?.title ?? '',
+          hitsEmpty: !document.getElementById('hits-empty').classList.contains('hidden') && document.getElementById('hits-list').classList.contains('hidden'),
+          groupSwitch: !!document.querySelector('.group-card .popup-group-switch input'), footer: document.querySelectorAll('.popup-actions .btn').length,
+          height: Math.ceil(document.documentElement.scrollHeight), pageFits: document.documentElement.scrollWidth <= 376,
+        };
+      });
+      const isEnglish = language === 'en';
+      const name = `${language}${palette ? `-${palette}` : ''}`;
+      await simplePopup.screenshot({ path: path.join(screenshotDir, `popup-simples-${name}.png`), fullPage: true });
+      check(`popup simples (${name}): "Gravar sessão" e "Escutar esta aba" lado a lado, mesma linha e mesmo tamanho; links na mesma linha`,
+        simple.sameRow && simple.sameWidth && simple.sideBySide && simple.linksTop.length === 2 && simple.linksTop[0] === simple.linksTop[1]
+          && simple.labels.join('|') === (isEnglish ? 'Record session|Listen to this tab' : 'Gravar sessão|Escutar esta aba'), JSON.stringify(simple));
+      check(`popup simples (${name}): explicações no title/aria-describedby, aria-pressed="false" parado, nada cortado`,
+        simple.pressed.join() === 'false,false' && simple.describedBy.join() === 'session-status,listen-status' && simple.statusHidden
+          && simple.hints[0] === simple.hints[2] && simple.hints[1].length > 20 && simple.labelsFit && simple.pageFits, JSON.stringify(simple));
+      check(`popup simples (${name}): sem Personas/Viagem no tempo/cartão Escuta; atalhos, selo do motor com title, grupos, rodapé`,
+        !simple.removed && simple.shortcuts.join('|') === (isEnglish ? 'Personas|Time travel' : 'Personas|Viagem no tempo')
+          && simple.pill === (isEnglish ? 'Discreet' : 'Discreto') && simple.pillTitle.includes('fetch/XHR') && simple.hitsEmpty
+          && simple.groupSwitch && simple.footer === 3, JSON.stringify(simple));
+      check(`popup simples (${name}): altura total ${simple.height} px, cabe nos 600 px do popup (antes: 816 px)`, simple.height <= 600, String(simple.height));
+    }
+    // Teclado: Tab chega aos dois botões e aos atalhos, com o anel de foco visível.
+    await simplePopup.bringToFront();
+    await simplePopup.focus('#session-toggle');
+    await simplePopup.keyboard.press('Tab');
+    const focusOrder = [await simplePopup.evaluate(() => document.activeElement?.id)];
+    for (let i = 0; i < 4; i++) {
+      await simplePopup.keyboard.press('Tab');
+      focusOrder.push(await simplePopup.evaluate(() => document.activeElement?.id));
+    }
+    const focusRing = await simplePopup.evaluate(() => getComputedStyle(document.activeElement).outlineStyle);
+    check('popup simples: Tab percorre Ver sessões → Escutar → Ver gravações → Personas → Viagem no tempo com foco visível',
+      focusOrder.join(',') === 'open-sessions,listen-toggle,open-listen,open-personas,open-time-travel' && focusRing !== 'none',
+      JSON.stringify({ focusOrder, focusRing }));
+    check('popup simples: sem erros de JavaScript', simplePopupErrors.length === 0, simplePopupErrors.join(' | '));
+    await worker.evaluate(() => Promise.all([
+      chrome.storage.local.set({ 'webhutt.language': 'pt-BR' }), chrome.storage.local.remove(['webhutt.appearance', 'webhutt.groups']),
+    ]));
+    await setRules([]);
+    await simplePopup.close();
+    await simplePage.close();
   }
 
   // ── Painéis ajustáveis: divisor da prévia ao vivo e da Escuta (arrastar, teclado, salvar/restaurar, duplo clique),

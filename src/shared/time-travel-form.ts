@@ -62,7 +62,7 @@ function createChoiceGroup<T extends string>(
   return { element, select, getValue: () => current };
 }
 
-export function createTimeTravelForm(options: { compact?: boolean } = {}): TimeTravelForm {
+export function createTimeTravelForm(): TimeTravelForm {
   const id = `time-travel-${++formCount}`;
   const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -144,7 +144,7 @@ export function createTimeTravelForm(options: { compact?: boolean } = {}): TimeT
     createElement('div', { class: 'field time-travel-field' },
       createElement('label', { for: control.id }, t(labelKey)), control, ...extra);
 
-  const element = createElement('div', { class: `time-travel-form${options.compact ? ' is-compact' : ''}` },
+  const element = createElement('div', { class: 'time-travel-form' },
     createElement('div', { class: 'time-travel-field' },
       createElement('span', { class: 'time-travel-label', 'aria-hidden': 'true' }, t('timeTravel.clockLabel')), clock.element),
     field('timeTravel.dateLabel', dateInput, dateHelp),

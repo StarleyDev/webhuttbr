@@ -63,13 +63,13 @@ import { initListenView, redrawListenView, refreshListenControls } from './liste
 import { initSessionsView, redrawSessionsView, setSessionsViewVisible } from './sessions-view';
 import { initTrafficSearchView, redrawTrafficSearchView } from './traffic-search-view';
 import { initListenBugReportButton } from './bug-report-button';
-import { initPersonasView, redrawPersonasView, setPersonasViewVisible } from './personas-view';
+import { initPersonasView, redrawPersonasView, selectPersonasTab, setPersonasViewVisible } from './personas-view';
 import { initFeatureFlagsPanel, redrawFeatureFlagsPanel } from './feature-flags-panel';
 import {
   createMaskedDataNotice, getMaskedToastSuffix, initPrivacyMask, isSensitiveDataMaskEnabled, toggleSensitiveDataMask, watchSensitiveDataMaskChanges,
 } from './privacy-mask';
 import { renderHelpView } from './help-view';
-import { initTimeTravelView, redrawTimeTravelView } from './time-travel-view';
+import { initTimeTravelView, redrawTimeTravelView, selectTimeTravelTab } from './time-travel-view';
 import { initPaneResizers, initRailToggle } from './panel-layout';
 import { initSettingsView, renderSettingsView } from './settings-view';
 import { initEnvironmentSelector, renderEnvironmentSelector } from './environment-selector';
@@ -1568,6 +1568,12 @@ async function showPanelTarget(params: URLSearchParams, options: { isInitialLoad
     || view === 'pauses' || view === 'personas' || view === 'timeTravel') {
     switchView(view);
     if (options.isInitialLoad) renderEmptyEditor();
+    // Atalhos do popup (Personas, Viagem no tempo): já abrem na aba de onde o usuário veio.
+    const targetTabId = Number(params.get('tab'));
+    if (params.has('tab') && Number.isInteger(targetTabId)) {
+      if (view === 'timeTravel') void selectTimeTravelTab(targetTabId);
+      else if (view === 'personas') void selectPersonasTab(targetTabId);
+    }
     return;
   }
   // Troca para a aba Regras só se o usuário não cancelou o descarte da edição atual.

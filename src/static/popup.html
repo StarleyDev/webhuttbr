@@ -29,41 +29,40 @@
       <!-- Relatório de bug desta aba (janela própria): src/bug-report/bug-report.ts -->
       <button class="popup-link-btn" id="bug-report" type="button" data-icon="bug" data-tone="guard" data-i18n="bugReport.button" data-i18n-title="bugReport.buttonTitle">Relatório de bug</button>
     </div>
+    <!-- Aba atual em duas linhas: título + #id; motor (ponto + URL + selo, detalhes no title). -->
     <div class="popup-tab-title">
-      <div class="grow">
-        <div id="tab-title" class="popup-tab-name"></div>
-        <div id="tab-url" class="popup-tab-url mono"></div>
-      </div>
+      <div id="tab-title" class="popup-tab-name grow"></div>
       <span id="tab-id" class="popup-tab-id mono hidden"></span>
     </div>
-    <div id="cdp-status" class="engine-line"></div>
+    <div id="tab-status" class="engine-line popup-tab-status">
+      <span id="engine-dot" class="engine-dot"></span>
+      <span id="tab-url" class="popup-tab-url mono grow"></span>
+      <span id="cdp-status" class="popup-engine-slot"></span>
+    </div>
     <div id="cdp-error" class="small status-error hidden"></div>
     <div id="page-engine-status" class="small"></div>
-    <!-- Gravar sessão (vídeo do DOM + rede + console), separada da Escuta: popup.ts -->
-    <div class="popup-session-row">
-      <button class="btn session-button" id="session-toggle" type="button"></button>
-      <div class="grow popup-session-text">
-        <div id="session-status" class="listen-status"></div>
-        <a href="#" id="open-sessions" class="popup-recordings-link"></a>
+    <!-- Viagem no tempo ATIVA nesta aba: aviso de uma linha (ela altera a página). Configuração: painel. -->
+    <div id="time-travel-notice" class="popup-travel-notice hidden" role="status"></div>
+    <!-- Gravar sessão (vídeo do DOM + rede + console) e Escuta lado a lado; explicações no title. -->
+    <div class="popup-capture-grid">
+      <div class="popup-capture-cell">
+        <button class="btn popup-capture-btn session-button" id="session-toggle" type="button" aria-pressed="false" aria-describedby="session-status"></button>
+        <a href="#" id="open-sessions" class="popup-capture-link"></a>
+        <div id="session-status" class="listen-status popup-capture-status hidden"></div>
+      </div>
+      <div class="popup-capture-cell">
+        <button class="btn btn-primary popup-capture-btn listen-button" id="listen-toggle" type="button" aria-pressed="false" aria-describedby="listen-status"></button>
+        <a href="#" id="open-listen" class="popup-capture-link"></a>
+        <div id="listen-status" class="listen-status popup-capture-status hidden"></div>
       </div>
     </div>
+    <!-- Personas e Viagem no tempo completas ficam no painel; aqui só o atalho (abre na aba atual). -->
+    <nav class="popup-shortcuts" aria-label="Mais ferramentas no painel" data-i18n-aria-label="popup.shortcutsLabel">
+      <a href="#" id="open-personas" class="popup-shortcut" data-icon="users" data-i18n="personas.title" title="Personas: salvar e trocar de usuário de teste deste site (painel)" data-i18n-title="popup.personasShortcutTitle">Personas</a>
+      <span class="popup-shortcut-sep" aria-hidden="true">·</span>
+      <a href="#" id="open-time-travel" class="popup-shortcut" data-icon="clock" data-i18n="timeTravel.title" title="Viagem no tempo: data, hora, fuso e idioma desta aba (painel)" data-i18n-title="popup.timeTravelShortcutTitle">Viagem no tempo</a>
+    </nav>
   </section>
-
-  <section class="popup-section">
-    <div class="popup-section-head">
-      <h3 class="grow" data-i18n="popup.listenSection">Escuta</h3>
-      <a href="#" id="open-listen" class="popup-recordings-link"></a>
-    </div>
-    <div class="popup-listen-row">
-      <button class="btn listen-button" id="listen-toggle" type="button"></button>
-      <div id="listen-status" class="listen-status"></div>
-    </div>
-  </section>
-
-  <!-- Personas do site da aba (estado salvo: cookies e storage): popup-personas.ts -->
-  <section class="popup-section popup-personas-section hidden" id="personas-section"></section>
-  <!-- Viagem no tempo (data/hora, fuso e idioma desta aba): time-travel-card.ts -->
-  <section class="popup-section time-travel-card hidden" id="time-travel-card" aria-labelledby="time-travel-card-title"></section>
 
   <section class="popup-section popup-rules-section">
     <div class="popup-section-head">
@@ -75,9 +74,10 @@
     <div id="rules-list" class="popup-rules"></div>
   </section>
 
-  <section class="popup-section">
+  <section class="popup-section popup-hits-section" id="hits-section">
     <div class="popup-section-head">
       <h3 class="grow" data-i18n="popup.hitsSection">Aplicadas nesta aba</h3>
+      <span id="hits-empty" class="popup-count hidden" data-i18n="popup.noHitsShort">nenhuma ainda</span>
     </div>
     <div id="hits-list" class="popup-hits"></div>
   </section>
