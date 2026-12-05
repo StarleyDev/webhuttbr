@@ -3,6 +3,8 @@
  * antes de ela sair (redirecionar, headers, query, body). Usado pelos dois motores.
  */
 import { applyBodyAction } from './body-transform';
+import { applyCookieOperationsToHeaders, hasCookieOperations } from './cookies';
+import { applyUserAgentToHeaders } from './user-agent';
 import type { HeaderEntry, NameValueOperation, RequestChanges, Rule } from './types';
 
 const GRAPHQL_OPERATION_PATTERN = /\b(?:query|mutation|subscription)\s+([_A-Za-z][_0-9A-Za-z]*)/;
@@ -69,7 +71,17 @@ export function hasRequestChanges(changes: RequestChanges | undefined): changes 
     || changes.headers.some((op) => op.name.trim())
     || changes.queryParams.some((op) => op.name.trim())
     || (changes.body.type !== 'none' && changes.body.type !== 'script')
+    || hasCookieOperations(changes.cookies)
+    || !!changes.userAgent?.trim()
   );
+}
+
+/** A lista de headers enviada muda? (headers, cookies, User-Agent ou body novo, que tira o Content-Length) */
+export function isRequestHeaderListChanged(changes: RequestChanges): boolean {
+  return changes.headers.some((op) => op.name.trim())
+    || hasCookieOperations(changes.cookies)
+    || !!changes.userAgent?.trim()
+    || changes.body.type !== 'none';
 }
 
 /**
@@ -139,6 +151,8 @@ export function applyRequestChanges(
 ): ChangedRequest {
   const url = applyQueryOperations(buildRedirectUrl(rule.match, changes.redirectUrl, request.url), changes.queryParams);
   let headers = applyNameValueOperations(request.headers, changes.headers, true);
+  headers = applyCookieOperationsToHeaders(headers, changes.cookies ?? []);
+  headers = applyUserAgentToHeaders(headers, changes.userAgent);
   let bodyText: string | undefined;
   // Código JS só vale no body da resposta (a validação recusa no da requisição).
   if (changes.body.type !== 'none' && changes.body.type !== 'script') {

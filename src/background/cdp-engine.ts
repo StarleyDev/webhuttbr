@@ -13,10 +13,12 @@ import {
   mergeResponseHeaders,
 } from '../shared/body-transform';
 import { convertHeaderObjectToEntries, isTextMimeType } from '../shared/capture-to-rule';
+import { buildSetCookieHeaders } from '../shared/cookies';
+import { describeFileBody } from '../shared/file-body';
 import { buildHitChange } from '../shared/hit-change';
 import { RuleHitCounter } from '../shared/hit-counter';
 import { convertRuleToCdpUrlPattern, findMatchingRule, isRuleApplicableToTab } from '../shared/match';
-import { applyRequestChanges, hasRequestChanges } from '../shared/request-transform';
+import { applyRequestChanges, hasRequestChanges, isRequestHeaderListChanged } from '../shared/request-transform';
 import { getCdpStatus, saveCdpStatus } from '../shared/storage';
 import { getRuleModes, isResponseStatusAccepted, resolveRuleForHit } from '../shared/response-sequence';
 import { mergeScriptHeaders } from '../shared/script-basics';
@@ -253,21 +255,28 @@ async function runRuleScriptSafely(
 
 async function fulfillWithMock(tabId: number, params: FetchRequestPausedParams, prepared: PreparedRule): Promise<FulfillResult> {
   const { rule } = prepared;
+  const fileBody = rule.response.body.type === 'file' ? rule.response.body : undefined;
   const script = await runRuleScriptSafely(prepared, params);
-  const body = rule.response.body.type === 'script' ? script.result?.body ?? '' : buildMockBody(rule.response.body);
+  // Arquivo local: os bytes vão direto (vale para binário); o Log mostra o texto ou nome e tamanho.
+  const body = rule.response.body.type === 'script'
+    ? script.result?.body ?? ''
+    : fileBody ? describeFileBody(fileBody) : buildMockBody(rule.response.body);
   const status = script.result?.status ?? rule.response.status ?? 200;
-  const headers = mergeScriptHeaders(mergeResponseHeaders([], rule, {
-    bodyChanged: true,
-    finalBody: body,
-    requestOrigin: getHeaderValue(params.request.headers, 'Origin'),
-  }), script.result?.headers);
+  const headers = [
+    ...mergeScriptHeaders(mergeResponseHeaders([], rule, {
+      bodyChanged: true,
+      finalBody: body,
+      requestOrigin: getHeaderValue(params.request.headers, 'Origin'),
+    }), script.result?.headers),
+    ...buildSetCookieHeaders(rule),
+  ];
   await waitForDelay(rule.delayMs);
   await sendCdpCommand(tabId, 'Fetch.fulfillRequest', {
     requestId: params.requestId,
     responseCode: status,
     responsePhrase: getStatusText(status) || undefined,
     responseHeaders: headers,
-    body: NULL_BODY_STATUSES.has(status) ? undefined : encodeTextToBase64(body),
+    body: NULL_BODY_STATUSES.has(status) ? undefined : (fileBody ? fileBody.dataBase64 : encodeTextToBase64(body)),
   });
   return { status, change: { ...buildHitChange({ finalBody: body }), ...(script.error ? { scriptError: script.error } : {}) } };
 }
@@ -290,8 +299,26 @@ async function fulfillWithModifiedResponse(
 
   // Ação de texto em resposta binária (imagem, PDF, fonte) corromperia o conteúdo: só aplica em texto.
   const contentType = params.responseHeaders?.find((h) => h.name.toLowerCase() === 'content-type')?.value ?? '';
+  const setCookieHeaders = buildSetCookieHeaders(rule);
+  const changesMeta = rule.response.status !== undefined || rule.response.headers.length > 0 || setCookieHeaders.length > 0;
+  const status = rule.response.status ?? originalStatus;
+  const responsePhrase = rule.response.status !== undefined ? getStatusText(status) || undefined : params.responseStatusText || undefined;
+
+  // Arquivo local: troca o body inteiro, texto ou binário, sem ler o original.
+  if (rule.response.body.type === 'file') {
+    const fileBody = rule.response.body;
+    await waitForDelay(rule.delayMs);
+    await sendCdpCommand(tabId, 'Fetch.fulfillRequest', {
+      requestId: params.requestId,
+      responseCode: status,
+      responsePhrase,
+      responseHeaders: [...mergeResponseHeaders(params.responseHeaders ?? [], rule, { bodyChanged: true }), ...setCookieHeaders],
+      body: NULL_BODY_STATUSES.has(status) ? undefined : fileBody.dataBase64,
+    });
+    return { status, change: buildHitChange({ originalStatus, finalBody: describeFileBody(fileBody) }) };
+  }
+
   const changesBody = isTextBodyAction(rule.response.body) && (contentType === '' || isTextMimeType(contentType));
-  const changesMeta = rule.response.status !== undefined || rule.response.headers.length > 0;
   if (!changesBody && !changesMeta && rule.delayMs === 0) return undefined;
 
   const { body: rawBody, base64Encoded } = await sendCdpCommand<{ body: string; base64Encoded: boolean }>(
@@ -318,20 +345,24 @@ async function fulfillWithModifiedResponse(
     }
   }
 
+  // O código JS pode trocar o status (e os headers) da resposta real.
   const scriptStatus = script.result?.status;
-  const status = scriptStatus ?? rule.response.status ?? originalStatus;
+  const finalStatus = scriptStatus ?? status;
   const isStatusChanged = scriptStatus !== undefined || rule.response.status !== undefined;
-  const headers = mergeScriptHeaders(mergeResponseHeaders(params.responseHeaders ?? [], rule, { bodyChanged: true }), script.result?.headers);
+  const headers = [
+    ...mergeScriptHeaders(mergeResponseHeaders(params.responseHeaders ?? [], rule, { bodyChanged: true }), script.result?.headers),
+    ...setCookieHeaders,
+  ];
   await waitForDelay(rule.delayMs);
   await sendCdpCommand(tabId, 'Fetch.fulfillRequest', {
     requestId: params.requestId,
-    responseCode: status,
-    responsePhrase: isStatusChanged ? getStatusText(status) || undefined : params.responseStatusText || undefined,
+    responseCode: finalStatus,
+    responsePhrase: isStatusChanged ? getStatusText(finalStatus) || undefined : params.responseStatusText || undefined,
     responseHeaders: headers,
-    body: NULL_BODY_STATUSES.has(status) ? undefined : bodyBase64,
+    body: NULL_BODY_STATUSES.has(finalStatus) ? undefined : bodyBase64,
   });
   return {
-    status,
+    status: finalStatus,
     change: {
       ...buildHitChange({ originalStatus, originalBody: originalText, finalBody: finalText }),
       ...(script.error ? { scriptError: script.error } : {}),
@@ -424,7 +455,7 @@ async function processPausedRequestStage(tabId: number, params: FetchRequestPaus
 
   const request = { url: params.request.url, headers: convertHeaderObjectToEntries(params.request.headers), bodyText: params.request.postData };
   const changed = hasRequestChanges(rule.request) ? applyRequestChanges(rule, rule.request, request) : undefined;
-  const isHeaderListChanged = !!changed && (rule.request!.headers.some((op) => op.name.trim()) || changed.bodyText !== undefined);
+  const isHeaderListChanged = !!changed && isRequestHeaderListChanged(rule.request!);
   pendingResponseRules.set(getPendingKey(tabId, params.requestId), {
     rule,
     hitCount,

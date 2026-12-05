@@ -1,12 +1,16 @@
 import { isDomainPatternValid, normalizeDomainPattern } from './domain-scope';
+import { isCookieNameValid, isCookieValueValid } from './cookies';
+import { FILE_BODY_MAX_BYTES, getBase64ByteLength, isBase64Text } from './file-body';
 import { t } from './i18n';
 import { isUrlMatchType } from './match';
 import { parseStatusFilter } from './response-sequence';
 import { isStreamEventNameValid, STREAM_MESSAGES_MAX } from './stream-mock';
 import type {
-  BodyAction, CurlRequest, HeaderEntry, JsonPatchOperation, NameValueCondition, NameValueOperation, NetworkFailureReason,
-  RequestChanges, ResponseSequence, ResponseSequenceStep, Rule, RuleMode, RuleScope, StreamMessage, StreamMock,
+  BodyAction, CookieSameSite, CurlRequest, HeaderEntry, JsonPatchOperation, NameValueCondition, NameValueOperation, NetworkFailureReason,
+  RequestChanges, ResponseCookie, ResponseSequence, ResponseSequenceStep, Rule, RuleMode, RuleScope, StreamMessage, StreamMock,
 } from './types';
+
+const COOKIE_SAME_SITE_VALUES: CookieSameSite[] = ['Strict', 'Lax', 'None'];
 
 export const NETWORK_FAILURE_REASONS: NetworkFailureReason[] = ['failed', 'offline', 'timeout', 'refused', 'blocked', 'hang'];
 
@@ -40,6 +44,20 @@ function getBodyActionErrors(body: BodyAction): string[] {
   }
   if (body.type === 'jsonPatch' && body.operations.length === 0) errors.push(t('validation.jsonPatchRequired'));
   if (body.type === 'script' && !body.code.trim()) errors.push(t('validation.scriptRequired'));
+  if (body.type === 'file') {
+    if (!body.dataBase64) errors.push(t('validation.fileBodyRequired'));
+    else if (getBase64ByteLength(body.dataBase64) > FILE_BODY_MAX_BYTES) {
+      errors.push(t('validation.fileBodyTooLarge', { max: FILE_BODY_MAX_BYTES / (1024 * 1024) }));
+    }
+  }
+  return errors;
+}
+
+function getResponseCookiesErrors(cookies: ResponseCookie[]): string[] {
+  const named = cookies.filter((c) => c.name.trim());
+  const errors: string[] = [];
+  if (named.some((c) => !isCookieNameValid(c.name.trim()) || !isCookieValueValid(c.value))) errors.push(t('validation.cookieInvalid'));
+  if (named.some((c) => c.maxAge !== undefined && (!Number.isInteger(c.maxAge) || c.maxAge < 0))) errors.push(t('validation.cookieMaxAgeInvalid'));
   return errors;
 }
 
@@ -61,6 +79,11 @@ function getRequestChangesErrors(rule: Rule, changes: RequestChanges): string[] 
   }
   // Código JS precisa da resposta (e roda de forma assíncrona): só no body da resposta.
   if (changes.body.type === 'script') errors.push(t('validation.scriptOnlyResponse'));
+  if (changes.cookies?.some((op) => op.name.trim() && (!isCookieNameValid(op.name.trim()) || (op.op === 'set' && !isCookieValueValid(op.value))))) {
+    errors.push(t('validation.cookieInvalid'));
+  }
+  // O body da requisição é texto (vai como postData/BodyInit): arquivo só no body da resposta.
+  if (changes.body.type === 'file') errors.push(t('validation.fileBodyRequestUnsupported'));
   return [...errors, ...getBodyActionErrors(changes.body)];
 }
 
@@ -114,6 +137,7 @@ export function getRuleValidationErrors(rule: Rule): string[] {
     errors.push(t('validation.headerNameInvalid'));
   }
   errors.push(...getBodyActionErrors(rule.response.body));
+  if (rule.response.setCookies) errors.push(...getResponseCookiesErrors(rule.response.setCookies));
 
   const operation = rule.match.graphqlOperation?.trim();
   if (operation && !GRAPHQL_NAME_PATTERN.test(operation)) errors.push(t('validation.graphqlOperationInvalid'));
@@ -193,6 +217,10 @@ function convertToBodyAction(value: unknown): BodyAction | undefined {
       return isString(value.pattern) && isString(value.replacement)
         ? { type: 'regex', pattern: value.pattern, flags: isString(value.flags) ? value.flags : 'g', replacement: value.replacement }
         : undefined;
+    case 'file':
+      return isString(value.name) && isString(value.mimeType) && isString(value.dataBase64) && isBase64Text(value.dataBase64)
+        ? { type: 'file', name: value.name, mimeType: value.mimeType, dataBase64: value.dataBase64 }
+        : undefined;
     case 'jsonPatch': {
       if (!Array.isArray(value.operations)) return undefined;
       const operations = value.operations.filter((op): op is JsonPatchOperation =>
@@ -265,7 +293,35 @@ function convertToRequestChanges(value: unknown): RequestChanges | undefined | n
   const queryParams = convertToNameValueOperations(value.queryParams);
   const body = convertToBodyAction(value.body);
   if (!headers || !queryParams || !body || (value.redirectUrl !== undefined && !isString(value.redirectUrl))) return null;
-  return { redirectUrl: isString(value.redirectUrl) ? value.redirectUrl : '', headers, queryParams, body };
+  const cookies = value.cookies === undefined ? undefined : convertToNameValueOperations(value.cookies);
+  if ((value.cookies !== undefined && !cookies) || (value.userAgent !== undefined && !isString(value.userAgent))) return null;
+  return {
+    redirectUrl: isString(value.redirectUrl) ? value.redirectUrl : '', headers, queryParams, body,
+    ...(cookies?.length ? { cookies } : {}),
+    ...(isString(value.userAgent) && value.userAgent.trim() ? { userAgent: value.userAgent.trim() } : {}),
+  };
+}
+
+/** undefined = ausente; null = malformado (a regra é recusada). */
+function convertToResponseCookies(value: unknown): ResponseCookie[] | undefined | null {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) return null;
+  const cookies: ResponseCookie[] = [];
+  for (const raw of value) {
+    if (!isRecord(raw) || !isString(raw.name) || !isString(raw.value)) return null;
+    if ((raw.path !== undefined && !isString(raw.path))
+      || (raw.maxAge !== undefined && typeof raw.maxAge !== 'number')
+      || (raw.sameSite !== undefined && !COOKIE_SAME_SITE_VALUES.includes(raw.sameSite as CookieSameSite))) return null;
+    if (!raw.name.trim()) continue;
+    cookies.push({
+      name: raw.name.trim(),
+      value: raw.value,
+      ...(isString(raw.path) && raw.path.trim() ? { path: raw.path.trim() } : {}),
+      ...(typeof raw.maxAge === 'number' ? { maxAge: raw.maxAge } : {}),
+      ...(raw.sameSite !== undefined ? { sameSite: raw.sameSite as CookieSameSite } : {}),
+    });
+  }
+  return cookies.length ? cookies : undefined;
 }
 
 /** undefined = ausente; null = malformado (a regra é recusada). */
@@ -340,7 +396,8 @@ export function convertImportedDataToRule(data: unknown): Rule | undefined {
   const queryParams = convertToNameValueConditions(match.queryParams);
   const sequence = convertToResponseSequence(data.sequence);
   const stream = convertToStreamMock(data.stream);
-  if (requestHeaders === null || queryParams === null || sequence === null || stream === null) return undefined;
+  const setCookies = convertToResponseCookies(response.setCookies);
+  if (requestHeaders === null || queryParams === null || sequence === null || stream === null || setCookies === null) return undefined;
   if ((match.probability !== undefined && typeof match.probability !== 'number')
     || (response.whenStatus !== undefined && !isString(response.whenStatus))) return undefined;
 
@@ -375,6 +432,7 @@ export function convertImportedDataToRule(data: unknown): Rule | undefined {
       headers,
       body,
       ...(mode === 'modify' && isString(response.whenStatus) && response.whenStatus.trim() ? { whenStatus: response.whenStatus.trim() } : {}),
+      ...(setCookies ? { setCookies } : {}),
     },
     delayMs,
     ...(sequence && mode !== 'stream' ? { sequence } : {}),

@@ -1458,3 +1458,20 @@ details.script-help > summary::before { content: '▸'; display: inline-block; m
 details.script-help[open] > summary::before { transform: rotate(90deg); }
 .script-help-list { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 .log-script-error { word-break: break-word; }
+/* ───── Cookies, User-Agent e resposta com arquivo local ───── */
+/* Duas linhas: nome, valor (largo) e remover; embaixo path, validade e SameSite. */
+.editor .list-row.set-cookie-row {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto; padding-bottom: 8px; border-bottom: 1px dashed var(--border);
+}
+.set-cookie-row > :nth-child(2) { grid-column: span 2; }
+.set-cookie-row > .kv-remove-button { grid-column: 4; grid-row: 1; }
+.user-agent-select { max-width: 320px; }
+.engine-note { display: flex; gap: 6px; align-items: flex-start; }
+.engine-note svg { flex: none; margin-top: 2px; }
+.file-body-row { align-items: center; gap: 12px; }
+.file-body-info {
+  display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0;
+  padding: 10px 12px; border-radius: var(--radius); background: var(--bg-sunken); border: 1px solid var(--border);
+}
+.file-body-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.file-body-name { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

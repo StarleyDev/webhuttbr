@@ -11,6 +11,8 @@ import {
   isTextBodyAction,
   mergeResponseHeaders,
 } from '../shared/body-transform';
+import { buildDocumentCookieAssignments, buildSetCookieValue, isSameCookieHost } from '../shared/cookies';
+import { describeFileBody, getFileBodyBytes } from '../shared/file-body';
 import { buildHitChange } from '../shared/hit-change';
 import { RuleHitCounter } from '../shared/hit-counter';
 import { findMatchingRule } from '../shared/match';
@@ -251,6 +253,32 @@ export function installPageEngine(): void {
     });
   }
 
+  /**
+   * Cookie e Set-Cookie são proibidos no fetch/XHR: o motor grava com document.cookie, que só
+   * alcança o host da própria página (e não mexe em cookies HttpOnly). O cookie fica gravado.
+   */
+  function writeDocumentCookies(assignments: string[], requestUrl: string): void {
+    if (assignments.length === 0 || !isSameCookieHost(requestUrl, location.href)) return;
+    for (const assignment of assignments) {
+      try {
+        document.cookie = assignment;
+      } catch {
+        // Documento sandbox (sem cookies): segue sem eles.
+      }
+    }
+  }
+
+  /** Cookies que a resposta da regra grava (`response.setCookies`). */
+  function writeResponseCookies(rule: PageEngineRule, requestUrl: string): void {
+    const cookies = (rule.response.setCookies ?? []).filter((c) => c.name.trim());
+    writeDocumentCookies(cookies.map(buildSetCookieValue), requestUrl);
+  }
+
+  /** Bytes do body como ArrayBuffer próprio (o Uint8Array do base64 pode ser maior que o conteúdo). */
+  function copyToArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+    return bytes.slice().buffer as ArrayBuffer;
+  }
+
   /** Modo falha: espera o atraso e falha como a rede falharia. */
   async function failRequestWithRule(rule: PageEngineRule, signal: AbortSignal | undefined): Promise<never> {
     await waitForDelay(rule.delayMs);
@@ -275,26 +303,30 @@ export function installPageEngine(): void {
     const scriptRequest = { url: request.url, method: request.method, headers: request.headers, bodyText: request.bodyText };
 
     if (rule.mode === 'mock') {
+      const fileBody = rule.response.body.type === 'file' ? rule.response.body : undefined;
       let body = '';
       let script: { result?: ScriptResult; error?: string } = {};
       if (rule.response.body.type === 'script') {
         script = await runRuleScriptSafely(rule, { ruleId: rule.id, hitCount, request: scriptRequest });
         body = script.result?.body ?? '';
       } else {
-        body = buildMockBody(rule.response.body);
+        body = fileBody ? describeFileBody(fileBody) : buildMockBody(rule.response.body);
       }
       const status = script.result?.status ?? rule.response.status ?? 200;
+      writeResponseCookies(rule, request.url);
       return {
         status,
         statusText: getStatusText(status),
         headers: mergeScriptHeaders(mergeResponseHeaders([], rule, { bodyChanged: true, finalBody: body }), script.result?.headers),
-        body: textEncoder.encode(body).buffer as ArrayBuffer,
+        // Arquivo local: os bytes do arquivo (vale para binário via arrayBuffer/blob).
+        body: fileBody ? copyToArrayBuffer(getFileBodyBytes(fileBody)) : textEncoder.encode(body).buffer as ArrayBuffer,
         responseUrl: request.url,
         change: { ...buildHitChange({ finalBody: body }), ...(script.error ? { scriptError: script.error } : {}) },
       };
     }
 
     const changed = hasRequestChanges(rule.request) ? applyRequestChanges(rule, rule.request, request) : undefined;
+    if (rule.request?.cookies) writeDocumentCookies(buildDocumentCookieAssignments(rule.request.cookies), changed?.url ?? request.url);
     const response = await performRequestOrMarkFailure(() => sendRequest(changed));
     const originalHeaders = convertHeadersToEntries(response.headers);
     // Redirecionada pela regra: a página continua vendo a URL que pediu.
@@ -312,6 +344,20 @@ export function installPageEngine(): void {
     }
     const status = rule.response.status ?? response.status;
     const statusText = rule.response.status ? getStatusText(status) : response.statusText;
+    writeResponseCookies(rule, request.url);
+
+    if (rule.response.body.type === 'file') {
+      const fileBody = rule.response.body;
+      // O body original não é usado: libera a conexão em vez de deixar o stream pendurado.
+      void response.body?.cancel().catch(() => undefined);
+      return {
+        status, statusText,
+        headers: mergeResponseHeaders(originalHeaders, rule, { bodyChanged: true }),
+        body: copyToArrayBuffer(getFileBodyBytes(fileBody)),
+        responseUrl,
+        change: buildHitChange({ originalStatus: response.status, redirectedTo, finalBody: describeFileBody(fileBody) }),
+      };
+    }
 
     if (!isTextBodyAction(rule.response.body)) {
       return {

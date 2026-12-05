@@ -7,6 +7,7 @@ import { createEmptyStreamMock } from '../shared/stream-mock';
 import { TEMPLATE_VARIABLES } from '../shared/template';
 import type { NetworkFailureReason, Rule, RuleEngine, RuleGroup, RuleMode } from '../shared/types';
 import { renderBodyActionEditor } from './body-action-editor';
+import { renderResponseCookiesEditor } from './cookie-ua-editors';
 import { limitKvScrollAreas, restoreKvScrollPositions, saveKvScrollPositions } from './kv-scroll';
 import { renderHeadersEditor } from './list-editors';
 import { getScriptTestInput, getTestResponseBody, openRulePreview, renderRequestCard } from './request-card';
@@ -172,6 +173,7 @@ function renderResponseEditor(
         getScriptTestInput: () => getScriptTestInput(draft, 1, attachRuntimeVariables),
       }),
     ),
+    renderResponseCookiesEditor(draft, { onStructureChanged: commitDraftChange, onValueChanged }),
     renderTemplatesToggle(draft, commitDraftChange),
   );
 }

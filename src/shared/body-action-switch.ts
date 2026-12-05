@@ -25,6 +25,8 @@ export function createDefaultBodyAction(type: BodyAction['type']): BodyAction {
       return { type: 'regex', pattern: '', flags: 'g', replacement: '' };
     case 'script':
       return { type: 'script', code: '' };
+    case 'file':
+      return { type: 'file', name: '', mimeType: '', dataBase64: '' };
   }
 }
 

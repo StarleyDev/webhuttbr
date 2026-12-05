@@ -728,6 +728,16 @@ function trimEmptyEntries(rule: Rule): Rule {
     if (conditions?.length) cleaned.match[key] = conditions;
     else delete cleaned.match[key];
   }
+  const setCookies = cleaned.response.setCookies?.map((c) => ({ ...c, name: c.name.trim() })).filter((c) => c.name);
+  if (setCookies?.length) cleaned.response.setCookies = setCookies;
+  else delete cleaned.response.setCookies;
+  if (cleaned.request) {
+    const cookies = cleaned.request.cookies?.filter((op) => op.name.trim());
+    if (cookies?.length) cleaned.request.cookies = cookies;
+    else delete cleaned.request.cookies;
+    if (cleaned.request.userAgent?.trim()) cleaned.request.userAgent = cleaned.request.userAgent.trim();
+    else delete cleaned.request.userAgent;
+  }
   if (cleaned.mode !== 'modify' || !cleaned.response.whenStatus?.trim()) delete cleaned.response.whenStatus;
   else cleaned.response.whenStatus = cleaned.response.whenStatus.trim();
   if (cleaned.sequence?.steps.length) cleaned.sequence.steps.forEach((step) => removeBlankJsonOperations(step.body));

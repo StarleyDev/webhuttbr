@@ -54,6 +54,13 @@ const server = http.createServer((req, res) => {
   } else if (url.pathname === '/api/echo') {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ cookie: req.headers.cookie ?? null, ua: req.headers['user-agent'], method: req.method }));
+  } else if (url.pathname === '/script-page') {
+    // Documento que carrega um .js e uma imagem (resposta com arquivo local no motor CDP).
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end('<!doctype html><title>script</title><div id="v">PRODUCAO</div><img id="logo" src="/static/logo.png"><script src="/static/app.js"></script>');
+  } else if (url.pathname === '/static/app.js') {
+    res.writeHead(200, { 'content-type': 'application/javascript' });
+    res.end('window.__appVersion = "producao";');
   } else {
     res.writeHead(404);
     res.end('not found');
@@ -819,6 +826,166 @@ try {
     if (!tabPopup.isClosed()) await tabPopup.close();
     await setRules([]);
     await worker.evaluate(() => chrome.storage.local.remove('webhutt.environments'));
+  }
+
+  // ── Cookies, User-Agent e resposta com arquivo local ──
+  {
+    const toBase64 = (text) => Buffer.from(text).toString('base64');
+    const appJs = 'window.__appVersion = "local"; document.getElementById("v").textContent = "LOCAL";';
+    // PNG 1×1: binário de verdade (bytes fora do ASCII), servido pelo CDP no lugar de um 404.
+    const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const binaryBytes = [0, 255, 128, 10, 13, 200, 1];
+    const requestChanges = (extra) => ({ redirectUrl: '', headers: [], queryParams: [], body: { type: 'none' }, ...extra });
+    await setRules([
+      makeRule({
+        name: 'cdp cookie+ua', engine: 'cdp', match: { url: '/api/echo?cdp=1', matchType: 'contains', methods: [] },
+        request: requestChanges({
+          cookies: [{ op: 'set', name: 'injetado', value: 'cdp' }, { op: 'remove', name: 'remover', value: '' }],
+          userAgent: 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+        }),
+      }),
+      makeRule({
+        name: 'cdp set-cookie', engine: 'cdp', mode: 'mock', match: { url: '/api/login-cdp', matchType: 'contains', methods: [] },
+        response: { headers: [], body: { type: 'replace', content: '{"ok":true}' }, setCookies: [{ name: 'sessaocdp', value: 'cdp42', maxAge: 600 }] },
+      }),
+      makeRule({
+        name: 'cdp js local', engine: 'cdp', match: { url: '/static/app.js', matchType: 'contains', methods: [] },
+        response: { headers: [], body: { type: 'file', name: 'app.js', mimeType: 'text/javascript', dataBase64: toBase64(appJs) } },
+      }),
+      makeRule({
+        name: 'cdp png local', engine: 'cdp', mode: 'mock', match: { url: '/static/logo.png', matchType: 'contains', methods: [] },
+        response: { headers: [], body: { type: 'file', name: 'logo.png', mimeType: 'image/png', dataBase64: pngBase64 } },
+      }),
+      makeRule({
+        name: 'page json local', match: { url: '/api/data?arquivo=1', matchType: 'contains', methods: [] },
+        response: { headers: [], body: { type: 'file', name: 'data.json', mimeType: 'application/json', dataBase64: toBase64('{"local":true,"acento":"ção"}') } },
+      }),
+      makeRule({
+        name: 'page binário', mode: 'mock', match: { url: '/api/binario', matchType: 'contains', methods: [] },
+        response: { headers: [], body: { type: 'file', name: 'dados.bin', mimeType: 'application/octet-stream', dataBase64: Buffer.from(binaryBytes).toString('base64') } },
+      }),
+      makeRule({
+        name: 'page cookie', match: { url: '/api/echo?pagina=1', matchType: 'contains', methods: [] },
+        request: requestChanges({ cookies: [{ op: 'set', name: 'docpagina', value: '1' }, { op: 'remove', name: 'remover', value: '' }] }),
+      }),
+      makeRule({
+        name: 'page set-cookie', mode: 'mock', match: { url: '/api/login-page', matchType: 'contains', methods: [] },
+        response: { headers: [], body: { type: 'replace', content: '{"ok":true}' }, setCookies: [{ name: 'sessaopg', value: '7', sameSite: 'Lax' }] },
+      }),
+    ]);
+    const filePage = await browser.newPage();
+    await filePage.goto(`${origin}/page?arquivos=1`);
+    await delay(900); // debugger conecta na aba nova
+    await filePage.goto(`${origin}/script-page`);
+    await filePage.waitForFunction(() => document.getElementById('logo').complete, { timeout: 3000 }).catch(() => undefined);
+    const scriptResult = await filePage.evaluate(() => ({
+      version: window.__appVersion, text: document.getElementById('v').textContent,
+      imageWidth: document.getElementById('logo').naturalWidth,
+    }));
+    check('cdp: .js de produção trocado pelo arquivo local (documento carrega o script local)',
+      scriptResult.version === 'local' && scriptResult.text === 'LOCAL', JSON.stringify(scriptResult));
+    check('cdp: imagem binária servida do arquivo local', scriptResult.imageWidth === 1, JSON.stringify(scriptResult));
+
+    const cdpCookies = await filePage.evaluate(async () => {
+      document.cookie = 'remover=sim; path=/';
+      document.cookie = 'manter=sim; path=/';
+      const echo = await fetch('/api/echo?cdp=1').then((r) => r.json());
+      const plain = await fetch('/api/echo?sem=1').then((r) => r.json());
+      await fetch('/api/login-cdp');
+      return { echo, plain, documentCookie: document.cookie };
+    });
+    const sentCookies = (cdpCookies.echo.cookie ?? '').split('; ');
+    check('cdp: cookie enviado definido e removido (os outros ficam)',
+      sentCookies.includes('injetado=cdp') && sentCookies.includes('manter=sim') && !sentCookies.some((c) => c.startsWith('remover=')),
+      cdpCookies.echo.cookie);
+    check('cdp: User-Agent trocado só na requisição da regra',
+      cdpCookies.echo.ua.includes('Googlebot') && !cdpCookies.plain.ua.includes('Googlebot'), `${cdpCookies.echo.ua} | ${cdpCookies.plain.ua}`);
+    check('cdp: Set-Cookie da regra aparece em document.cookie', cdpCookies.documentCookie.includes('sessaocdp=cdp42'), cdpCookies.documentCookie);
+
+    const pageFiles = await filePage.evaluate(async () => {
+      const response = await fetch('/api/data?arquivo=1');
+      const json = { type: response.headers.get('content-type'), body: await response.json() };
+      const bytes = [...new Uint8Array(await fetch('/api/binario').then((r) => r.arrayBuffer()))];
+      const xhrBytes = await new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('GET', '/api/binario');
+        xhr.responseType = 'arraybuffer';
+        xhr.onload = () => resolve([...new Uint8Array(xhr.response)]);
+        xhr.onerror = reject;
+        xhr.send();
+      });
+      document.cookie = 'remover=sim; path=/';
+      const echo = await fetch('/api/echo?pagina=1').then((r) => r.json());
+      await fetch('/api/login-page');
+      return { json, bytes, xhrBytes, echo, documentCookie: document.cookie };
+    });
+    check('page: JSON servido do arquivo local, com o Content-Type do arquivo',
+      pageFiles.json.body.local === true && pageFiles.json.body.acento === 'ção' && pageFiles.json.type === 'application/json', JSON.stringify(pageFiles.json));
+    check('page: arquivo binário via fetch arrayBuffer e XHR arraybuffer',
+      pageFiles.bytes.join() === binaryBytes.join() && pageFiles.xhrBytes.join() === binaryBytes.join(), JSON.stringify([pageFiles.bytes, pageFiles.xhrBytes]));
+    const pageSent = (pageFiles.echo.cookie ?? '').split('; ');
+    check('page: cookie enviado via document.cookie (definido e removido)',
+      pageSent.includes('docpagina=1') && !pageSent.some((c) => c.startsWith('remover=')), pageFiles.echo.cookie);
+    check('page: cookie da resposta gravado via document.cookie', pageFiles.documentCookie.includes('sessaopg=7'), pageFiles.documentCookie);
+
+    await delay(300);
+    const fileHits = await worker.evaluate(async () => (await chrome.storage.session.get('webhutt.hitLog'))['webhutt.hitLog'] ?? []);
+    const pngHit = fileHits.find((hit) => hit.ruleName === 'cdp png local');
+    check('log: arquivo binário aparece com nome e tamanho, não como texto', pngHit?.change?.finalBody === '[logo.png · 70 bytes · image/png]',
+      JSON.stringify(pngHit?.change));
+
+    // Interface: seletor "Arquivo" mostra nome/tamanho/tipo e troca o arquivo; cookies e User-Agent no editor.
+    const uiRule = makeRule({
+      name: 'ui arquivo', engine: 'cdp', match: { url: '/static/app.js', matchType: 'contains', methods: [] },
+      request: requestChanges({ cookies: [{ op: 'set', name: 'sid', value: 'x' }], userAgent: 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)' }),
+      response: { headers: [], body: { type: 'file', name: 'app.js', mimeType: 'text/javascript', dataBase64: toBase64(appJs) }, setCookies: [{ name: 'sessao', value: '1', sameSite: 'Lax' }] },
+    });
+    await setRules([uiRule]);
+    const filePanel = await browser.newPage();
+    await filePanel.setViewport({ width: 1400, height: 1400 });
+    const filePanelErrors = [];
+    filePanel.on('pageerror', (e) => filePanelErrors.push(e.message));
+    await filePanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${uiRule.id}`);
+    await delay(500);
+    const readFileUi = () => filePanel.evaluate(() => ({
+      name: document.querySelector('.file-body-name')?.textContent,
+      meta: document.querySelector('.file-body-meta .muted')?.textContent,
+      button: [...document.querySelectorAll('.file-body-row button')].map((b) => b.textContent.trim()).join(),
+      activeType: [...document.querySelectorAll('.segmented button.active')].map((b) => b.textContent).join(),
+      userAgent: document.querySelector('.user-agent-select')?.value,
+      setCookieRows: document.querySelectorAll('.set-cookie-row').length,
+      notes: document.querySelectorAll('.engine-note').length,
+    }));
+    const fileUi = await readFileUi();
+    check('UI/editor: body "Arquivo" mostra nome, tamanho, tipo e "Trocar arquivo"',
+      fileUi.name === 'app.js' && /B · text\/javascript$/.test(fileUi.meta ?? '') && fileUi.button === 'Trocar arquivo' && fileUi.activeType.includes('Arquivo'),
+      JSON.stringify(fileUi));
+    check('UI/editor: User-Agent no preset, Set-Cookie e notas de motor', fileUi.userAgent === 'googlebot' && fileUi.setCookieRows === 1 && fileUi.notes === 3,
+      JSON.stringify(fileUi));
+    const localJsonPath = path.join(userDataDir, 'local.json');
+    await writeFile(localJsonPath, '{"trocado":true}');
+    const fileInput = await filePanel.$('.file-body-input');
+    await fileInput.uploadFile(localJsonPath);
+    await delay(1500); // leitura + salvamento automático
+    const swapped = await readFileUi();
+    const [savedUiRule] = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules']);
+    check('UI/editor: "Trocar arquivo" lê o arquivo e grava na regra',
+      swapped.name === 'local.json' && savedUiRule.response.body.name === 'local.json'
+        && Buffer.from(savedUiRule.response.body.dataBase64, 'base64').toString() === '{"trocado":true}',
+      JSON.stringify({ ui: swapped, body: savedUiRule.response.body }));
+    await filePanel.evaluate(() => document.querySelector('.file-body-editor')?.scrollIntoView({ block: 'center' }));
+    await filePanel.screenshot({ path: path.join(screenshotDir, 'file-body-editor.png') });
+    await filePanel.evaluate(() => document.querySelector('.user-agent-select')?.scrollIntoView({ block: 'center' }));
+    await filePanel.screenshot({ path: path.join(screenshotDir, 'cookies-user-agent-editor.png') });
+    check('UI/editor: arquivo, cookies e User-Agent sem erros de JavaScript', filePanelErrors.length === 0, filePanelErrors.join(' | '));
+    await filePanel.close();
+
+    // Limpa os cookies do 127.0.0.1 para não vazar nas seções seguintes.
+    await filePage.evaluate(() => {
+      for (const name of ['manter', 'injetado', 'sessaocdp', 'docpagina', 'sessaopg', 'remover']) document.cookie = `${name}=; path=/; max-age=0`;
+    });
+    await filePage.close();
+    await setRules([]);
   }
 
   // ── Escopo por domínio: vale pela página de topo da aba (127.0.0.1 × localhost na mesma porta) ──
