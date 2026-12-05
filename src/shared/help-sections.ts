@@ -50,6 +50,10 @@ export const HELP_SECTIONS: HelpSection[] = [
     itemKeys: ['help.brDataVariables', 'help.brDataLabels', 'help.brDataGenerators', 'help.brDataAi'],
   },
   {
+    id: 'code-editor-library', icon: 'library-big', tone: 'incoming', titleKey: 'help.codeLibraryTitle', paragraphKeys: ['help.codeLibraryText'],
+    itemKeys: ['help.codeEditorItem', 'help.codeEditorKeys', 'help.libraryItem', 'help.libraryReferenceItem', 'help.liveFileItem', 'help.liveFilePermissionItem'],
+  },
+  {
     id: 'editor', icon: 'circle-check', tone: 'outgoing', titleKey: 'help.editorTitle', paragraphKeys: ['help.editorText'],
     itemKeys: ['help.editorLayout', 'help.editorPanes', 'help.editorAutoSave', 'help.editorSave', 'help.editorSend', 'help.editorSearch', 'help.editorEscape', 'help.editorDialogs', 'help.editorKeyboard', 'help.editorHistory', 'help.editorTrash'],
   },

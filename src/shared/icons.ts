@@ -27,6 +27,8 @@ import {
   ExternalLink,
   // Barra de ícones recolhível (panel-layout.ts)
   PanelLeftClose, PanelLeftOpen,
+  // Biblioteca de respostas e arquivo local sempre atualizado
+  LibraryBig, Unlink, RefreshCw, FileSymlink,
 } from 'lucide';
 
 const ICONS = {
@@ -99,6 +101,10 @@ const ICONS = {
   flag: Flag,
   'panel-left-close': PanelLeftClose,
   'panel-left-open': PanelLeftOpen,
+  'library-big': LibraryBig,
+  unlink: Unlink,
+  'refresh-cw': RefreshCw,
+  'file-symlink': FileSymlink,
 } satisfies Record<string, IconNode>;
 
 export type IconName = keyof typeof ICONS;

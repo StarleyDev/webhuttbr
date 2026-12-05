@@ -46,6 +46,25 @@ async function openEditorStep(page, step) {
   await delay(80);
 }
 
+/**
+ * Campo de código (CodeMirror, src/panel/code-field.ts): espera o editor montar (o bundle carrega sob
+ * demanda) e usa a API do contêiner `[data-code-field]` para trocar o valor como uma digitação.
+ */
+async function waitForCodeField(page, selector) {
+  await page.waitForFunction((sel) => !!document.querySelector(sel)?.querySelector('.cm-editor'), { timeout: 8000 }, selector);
+}
+async function setCodeFieldValue(page, selector, value) {
+  await waitForCodeField(page, selector);
+  await page.evaluate((sel, text) => {
+    const field = document.querySelector(sel).webHuttBrCodeField;
+    field.setValue('');
+    field.insertTextAtCursor(text);
+  }, selector, value);
+}
+async function getCodeFieldValue(page, selector) {
+  return page.evaluate((sel) => document.querySelector(sel)?.webHuttBrCodeField?.getValue() ?? null, selector);
+}
+
 /** Escolhe o filtro da lista pelos chips (os extras ficam atrás de "+N filtros"). */
 async function selectRuleListFilter(page, filter) {
   await page.evaluate((value) => {
@@ -843,11 +862,8 @@ try {
   await chipsPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${chipsRule.id}`);
   await delay(500);
   // Cursor entre as aspas do "id": o chip insere ali, não no fim.
-  await chipsPanel.evaluate(() => {
-    const textarea = document.querySelector('.template-chips-area ~ textarea');
-    textarea.focus();
-    textarea.setSelectionRange(8, 8);
-  });
+  await waitForCodeField(chipsPanel, '[data-code-field="body-replace"]');
+  await chipsPanel.evaluate(() => document.querySelector('[data-code-field="body-replace"]').webHuttBrCodeField.setCursorPosition(8));
   // Centraliza o chip: no fim da tela ele fica embaixo da barra fixa de Salvar e o clique cai nela.
   const chipIndex = await chipsPanel.$$eval('.template-chip', (chips) => {
     const index = chips.findIndex((chip) => chip.textContent === '{{uuid}}');
@@ -857,24 +873,16 @@ try {
   await (await chipsPanel.$$('.template-chip'))[chipIndex].click();
   await delay(100);
   const chipsState = await chipsPanel.evaluate(() => ({
-    value: document.querySelector('.template-chips-area ~ textarea').value,
+    value: document.querySelector('[data-code-field="body-replace"]').webHuttBrCodeField.getValue(),
     badge: document.querySelector('.json-live-badge')?.textContent ?? '',
     hint: !!document.querySelector('.template-chips-area .status-warn'),
   }));
   check('UI/editor: chip insere a variável no cursor, selo de JSON e dica de "Usar variáveis"',
     chipsState.value === '{"id": "{{uuid}}"}' && chipsState.badge.includes('JSON válido') && chipsState.hint, JSON.stringify(chipsState));
-  await chipsPanel.evaluate(() => {
-    const textarea = document.querySelector('.template-chips-area ~ textarea');
-    textarea.value = '{"id": ';
-    textarea.dispatchEvent(new Event('input'));
-  });
+  await setCodeFieldValue(chipsPanel, '[data-code-field="body-replace"]', '{"id": ');
   const invalidBadge = await chipsPanel.$eval('.json-live-badge', (badge) => badge.textContent);
   check('UI/editor: selo muda para JSON inválido ao digitar', invalidBadge.includes('JSON inválido'), invalidBadge);
-  await chipsPanel.evaluate(() => {
-    const textarea = document.querySelector('.template-chips-area ~ textarea');
-    textarea.value = '{"user": {"name": "Ana"}, "price": 99}';
-    textarea.dispatchEvent(new Event('input'));
-  });
+  await setCodeFieldValue(chipsPanel, '[data-code-field="body-replace"]', '{"user": {"name": "Ana"}, "price": 99}');
   await chipsPanel.click('.pm-send');
   await delay(800);
   await chipsPanel.evaluate(() => {
@@ -1549,23 +1557,18 @@ try {
       scriptPreview.summary.includes('200 → 202') && scriptPreview.lines.some((line) => line.startsWith('diff-added') && line.includes('"total": 12')),
       JSON.stringify(scriptPreview));
     // Erro no código: o Testar mostra a mensagem.
-    await scriptPanel.evaluate(() => {
-      const textarea = document.querySelector('textarea.script-code');
-      textarea.value = 'return response.json.naoExiste.campo';
-      textarea.dispatchEvent(new Event('input'));
-    });
+    await setCodeFieldValue(scriptPanel, '[data-code-field="script"]', 'return response.json.naoExiste.campo');
     // Centraliza antes: perto do fim da tela o botão fica embaixo da barra fixa de Salvar.
     await scriptPanel.$eval('.script-test-button', (el) => el.scrollIntoView({ block: 'center' }));
     await scriptPanel.click('.script-test-button');
     await delay(800);
     const scriptTestError = await scriptPanel.$eval('.script-test-status', (el) => ({ text: el.textContent, isError: el.classList.contains('status-error') }));
     check('UI/código JS: erro do código aparece no Testar', scriptTestError.isError && scriptTestError.text.includes('TypeError'), JSON.stringify(scriptTestError));
-    await scriptPanel.evaluate(() => {
-      const textarea = document.querySelector('textarea.script-code');
-      textarea.value = textarea.placeholder;
-      textarea.dispatchEvent(new Event('input'));
-      document.querySelector('details.script-help').open = true;
-    });
+    // O exemplo é o placeholder do editor: aparece quando o campo fica vazio.
+    await setCodeFieldValue(scriptPanel, '[data-code-field="script"]', '');
+    const scriptExample = await scriptPanel.$eval('[data-code-field="script"] .cm-placeholder', (el) => el.textContent);
+    await setCodeFieldValue(scriptPanel, '[data-code-field="script"]', scriptExample);
+    await scriptPanel.evaluate(() => { document.querySelector('details.script-help').open = true; });
     // Centraliza antes: perto do fim da tela o botão fica embaixo da barra fixa de Salvar.
     await scriptPanel.$eval('.script-test-button', (el) => el.scrollIntoView({ block: 'center' }));
     await scriptPanel.click('.script-test-button');
@@ -1595,7 +1598,10 @@ try {
     await injPanel.click('.injection-editor .editor-title-input', { clickCount: 3 });
     await injPanel.keyboard.type('Título vermelho');
     await injPanel.type('.injection-pattern', '/page?inj=');
-    await injPanel.type('.injection-code', '#t { color: rgb(255, 0, 0) !important; }');
+    // Digitação de verdade no editor de código (os colchetes que ele fecha sozinho são pulados ao digitar).
+    await waitForCodeField(injPanel, '[data-code-field="injection"]');
+    await injPanel.click('[data-code-field="injection"] .cm-content');
+    await injPanel.keyboard.type('#t { color: rgb(255, 0, 0) !important; }');
     // Sair do campo dispara o salvamento; o editor pode ser redesenhado, então não clica num nó dele.
     await injPanel.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined));
     await delay(1600);
@@ -1793,7 +1799,8 @@ try {
     const ruleEditorState = await importPanel.evaluate(() => ({
       rulesVisible: !document.getElementById('rules-view').classList.contains('hidden'),
       url: document.querySelector('#editor-container .pm-url')?.value ?? '',
-      text: [...document.querySelectorAll('#editor-container textarea')].map((area) => area.value).join(' '),
+      text: [...document.querySelectorAll('#editor-container textarea'), ...document.querySelectorAll('#editor-container [data-code-field]')]
+        .map((area) => area.webHuttBrCodeField?.getValue() ?? area.value).join(' '),
     }));
     check('coleções: "Criar regra" abre o editor com a URL e o body da última resposta',
       ruleEditorState.rulesVisible && ruleEditorState.url === `${origin}/api/data` && ruleEditorState.text.includes('Ana'),
@@ -4302,9 +4309,9 @@ try {
     await openEditorStep(brPanel, 'response');
     await brPanel.$eval('details.br-data-menu > summary', (summary) => { summary.scrollIntoView({ block: 'center' }); summary.click(); });
     await delay(150);
+    await waitForCodeField(brPanel, '[data-code-field="body-replace"]');
     await brPanel.evaluate(() => {
-      const textarea = document.querySelector('.body-generator-tools ~ textarea');
-      textarea.setSelectionRange(9, 9);
+      document.querySelector('[data-code-field="body-replace"]').webHuttBrCodeField.setCursorPosition(9);
       const label = document.querySelector('.br-data-label');
       label.value = 'cliente';
       label.dispatchEvent(new Event('input'));
@@ -4313,7 +4320,7 @@ try {
     await brPanel.click('[data-br-variable="cpf.formatado"]');
     await delay(150);
     const brMenuState = await brPanel.evaluate(() => ({
-      value: document.querySelector('.body-generator-tools ~ textarea').value,
+      value: document.querySelector('[data-code-field="body-replace"]').webHuttBrCodeField.getValue(),
       chips: document.querySelectorAll('.br-data-chip').length,
       title: document.querySelector('[data-br-variable="cnpj.formatado"]')?.title ?? '',
       open: document.querySelector('details.br-data-menu').open,
@@ -4423,7 +4430,7 @@ try {
     await delay(200);
     const accepted = await aiPanel.evaluate(() => ({
       dialog: !!document.querySelector('dialog.ai-mock-dialog'),
-      value: document.querySelector('.body-generator-tools ~ textarea').value,
+      value: document.querySelector('[data-code-field="body-replace"]').webHuttBrCodeField.getValue(),
       badge: document.querySelector('.json-live-badge')?.textContent ?? '',
     }));
     check('UI/IA: "Usar este JSON" fecha a janela e põe o JSON no body (selo de JSON válido)',
@@ -5125,7 +5132,7 @@ try {
     const wide = await readLayout();
     await layoutPanel.screenshot({ path: path.join(screenshotDir, 'layout-novo-1400.png') });
     check('layout: barra lateral de ícones (76 px) com as áreas, Regras marcada e sem abas no topo; busca no topo',
-      wide.railWidth === 76 && wide.railLeft === 0 && wide.railViews === 'rules,listen,collections,sessions,personas,log,timeTravel,settings,help'
+      wide.railWidth === 76 && wide.railLeft === 0 && wide.railViews === 'rules,listen,collections,library,sessions,personas,log,timeTravel,settings,help'
         && wide.railCurrent === 'rules' && wide.topTabs === 0 && wide.searchInTopbar, JSON.stringify(wide));
     check('layout: editor em 5 etapas, só a Resposta aberta, ponto nas etapas configuradas e ações no cabeçalho (sem rodapé fixo)',
       wide.steps === 'Quando|Requisição|Resposta|Sequência|Avançado' && wide.visiblePanels.join() === 'response'
@@ -5170,18 +5177,13 @@ try {
     await layoutPanel.waitForSelector('.live-preview .rule-preview pre.diff', { timeout: 5000 }).catch(() => undefined);
     const readPreviewDiff = () => layoutPanel.$$eval('.live-preview .rule-preview pre.diff > div', (lines) => lines.map((line) => `${line.className}|${line.textContent}`));
     const diffBefore = await readPreviewDiff();
-    await layoutPanel.evaluate(() => {
-      const textarea = document.querySelector('[data-step-panel="response"] .template-chips-area ~ textarea');
-      textarea.focus();
-      textarea.value = '{"user": {"name": "Caio"}, "price": 10}';
-      textarea.dispatchEvent(new Event('input'));
-    });
+    await setCodeFieldValue(layoutPanel, '[data-step-panel="response"] [data-code-field="body-replace"]', '{"user": {"name": "Caio"}, "price": 10}');
     await delay(500);
     const diffAfter = await readPreviewDiff();
-    const focusAfterLiveUpdate = await layoutPanel.evaluate(() => document.activeElement?.tagName);
+    const focusAfterLiveUpdate = await layoutPanel.evaluate(() => (document.activeElement?.classList.contains('cm-content') ? 'EDITOR' : document.activeElement?.tagName));
     check('layout: prévia ao vivo atualiza o antes × depois a cada alteração, sem tirar o foco do campo',
       diffBefore.some((line) => line.startsWith('diff-added') && line.includes('Bia'))
-        && diffAfter.some((line) => line.startsWith('diff-added') && line.includes('Caio')) && focusAfterLiveUpdate === 'TEXTAREA',
+        && diffAfter.some((line) => line.startsWith('diff-added') && line.includes('Caio')) && focusAfterLiveUpdate === 'EDITOR',
       JSON.stringify({ diffBefore, diffAfter, focusAfterLiveUpdate }));
 
     // 1100 px: tudo cabe sem rolagem lateral; Histórico/Duplicar/Comparar ficam só com ícone (com nome acessível).
@@ -5344,7 +5346,7 @@ try {
     const handles = await panePanel.evaluate(() => [...document.querySelectorAll('.pane-resizer[role="separator"]')].map((h) => h.dataset.pane).sort().join());
     await panePanel.screenshot({ path: path.join(screenshotDir, 'ajustes-layout-editor-1400.png') });
     check('painéis: divisor em todo painel lateral (regras, prévia, Escuta, Coleções, Sessões, Pausas, Ajuda), separator vertical focável com aria-value*, cursor col-resize',
-      handles === 'collectionsList,helpIndex,listenList,livePreview,pausesList,rules,sessionsList'
+      handles === 'collectionsList,helpIndex,libraryList,listenList,livePreview,pausesList,rules,sessionsList'
         && previewDefault.role === 'separator' && previewDefault.orientation === 'vertical' && previewDefault.tabIndex === 0
         && previewDefault.cursor === 'col-resize' && previewDefault.label === 'Largura da prévia ao vivo'
         && previewDefault.width === 360 && previewDefault.now === 360 && previewDefault.min === 260 && previewDefault.max > 360 && previewDefault.side,
@@ -5526,6 +5528,236 @@ try {
     check('painéis: sem erros de JavaScript', paneErrors.length === 0, paneErrors.join(' | '));
     await worker.evaluate(() => chrome.storage.local.remove(['webhutt.paneWidths', 'webhutt.railCollapsed']));
     await panePanel.close();
+    await setRules([]);
+  }
+
+  // ── Editor de código (CodeMirror), biblioteca de respostas (referência nos dois motores) e arquivo local sempre atualizado ──
+  {
+    const shotDir = process.env.ROUND3_SHOTS ?? screenshotDir;
+    const codeErrors = [];
+    const pageLib = await browser.newPage();
+    await pageLib.goto(`${origin}/page?biblioteca=1`);
+    const fetchText = (page, url) => page.evaluate(async (u) => {
+      const response = await fetch(u);
+      return { status: response.status, header: response.headers.get('x-lib'), body: await response.text() };
+    }, url);
+    const saveLibrary = (entries) => worker.evaluate((e) => chrome.storage.local.set({ 'webhutt.responseLibrary': e }), entries);
+    const getSavedRules = () => worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'] ?? []);
+    const libEntry = (version) => ({
+      id: 'lib-admin', name: 'Usuário admin', tags: ['admin'], body: `{"role":"admin","v":${version}}`, status: 201,
+      headers: [{ name: 'X-Lib', value: 'sim' }], createdAt: 1, updatedAt: Date.now(),
+    });
+
+    // 1. Biblioteca por referência: a regra segue a entrada (body, status e headers) e muda quando ela muda, nos dois motores.
+    await saveLibrary([libEntry(1)]);
+    const makeLibRule = (engine) => makeRule({
+      name: `biblioteca ${engine}`, engine, mode: 'mock', match: { url: '/api/biblioteca', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'replace', content: 'cópia velha', libraryEntryId: 'lib-admin' } },
+    });
+    await setRules([makeLibRule('page')]);
+    await pageLib.reload();
+    await delay(300);
+    const libPage1 = await fetchText(pageLib, '/api/biblioteca');
+    await saveLibrary([libEntry(2)]);
+    await delay(400);
+    const libPage2 = await fetchText(pageLib, '/api/biblioteca');
+    check('page/biblioteca: regra por referência usa body, status e headers da entrada e acompanha a mudança na biblioteca',
+      libPage1.status === 201 && libPage1.header === 'sim' && libPage1.body === '{"role":"admin","v":1}' && libPage2.body === '{"role":"admin","v":2}',
+      JSON.stringify({ libPage1, libPage2 }));
+    await setRules([makeLibRule('cdp')]);
+    await delay(800);
+    const libCdp2 = await fetchText(pageLib, '/api/biblioteca');
+    await saveLibrary([libEntry(3)]);
+    await delay(400);
+    const libCdp3 = await fetchText(pageLib, '/api/biblioteca');
+    check('cdp/biblioteca: regra por referência usa a entrada e acompanha a mudança na biblioteca',
+      libCdp2.status === 201 && libCdp2.header === 'sim' && libCdp2.body.includes('"v":2') && libCdp3.body.includes('"v":3'),
+      JSON.stringify({ libCdp2, libCdp3 }));
+
+    // 2. Tela Respostas: "usada em 1 regra", editar o body no editor de código salva sozinho e a página vê na hora.
+    const libPanel = await browser.newPage();
+    await libPanel.setViewport({ width: 1400, height: 1000 });
+    libPanel.on('pageerror', (e) => codeErrors.push(`biblioteca: ${e.message}`));
+    await libPanel.goto(`chrome-extension://${extensionId}/panel.html?view=library`);
+    await libPanel.waitForSelector('[data-library-entry="lib-admin"]', { timeout: 5000 });
+    await libPanel.click('[data-library-entry="lib-admin"]');
+    await setCodeFieldValue(libPanel, '[data-code-field="library-body"]', '{"role":"admin","v":4}');
+    await delay(1200);
+    const libView = await libPanel.evaluate(() => ({
+      railActive: document.querySelector('.rail-item[data-view="library"]')?.getAttribute('aria-current'),
+      usage: document.querySelector('[data-library-entry="lib-admin"] .library-usage')?.textContent ?? '',
+      detail: document.querySelector('.library-usage-detail')?.dataset.libraryUsage,
+      status: document.querySelector('.library-autosave-status')?.textContent ?? '',
+    }));
+    const libCdp4 = await fetchText(pageLib, '/api/biblioteca');
+    check('UI/biblioteca: tela Respostas no rail, "usada em 1 regra(s)", edição no editor salva sozinha e chega à página',
+      libView.railActive === 'page' && libView.usage.includes('1') && libView.detail === '1' && libView.status === 'Salvo' && libCdp4.body.includes('"v":4'),
+      JSON.stringify({ libView, libCdp4 }));
+    await libPanel.screenshot({ path: path.join(shotDir, 'editor-biblioteca.png') });
+
+    // 3. Editor de regra: lazy load do CodeMirror, digitar, autocompletar {{cp → {{cpf}}, erro de JSON na linha, Esc+Tab sai.
+    const plainRule = makeRule({
+      name: 'editor de código', mode: 'mock', match: { url: '/api/editor-codigo', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'replace', content: '' } },
+    });
+    await setRules([plainRule]);
+    const codePanel = await browser.newPage();
+    await codePanel.setViewport({ width: 1400, height: 1000 });
+    codePanel.on('pageerror', (e) => codeErrors.push(`editor: ${e.message}`));
+    await codePanel.goto(`chrome-extension://${extensionId}/panel.html?view=log`);
+    await delay(400);
+    const isLoadedBeforeField = await codePanel.evaluate(() => !!document.querySelector('script[src="code-editor.js"]') || !!window.webHuttBrCodeEditor);
+    await codePanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${plainRule.id}`);
+    await codePanel.waitForSelector('.editor-steps [data-step="response"]', { timeout: 5000 });
+    await openEditorStep(codePanel, 'response');
+    await waitForCodeField(codePanel, '[data-code-field="body-replace"]');
+    const editorInfo = await codePanel.evaluate(() => {
+      const content = document.querySelector('[data-code-field="body-replace"] .cm-content');
+      return {
+        label: content?.getAttribute('aria-label'), hint: !!document.getElementById(content?.getAttribute('aria-describedby') ?? '-'),
+        lineNumbers: !!document.querySelector('[data-code-field="body-replace"] .cm-lineNumbers'),
+        background: getComputedStyle(document.querySelector('[data-code-field="body-replace"] .cm-editor')).backgroundColor,
+      };
+    });
+    check('UI/editor de código: CodeMirror só carrega quando aparece um campo de código, com nome acessível, numeração e tema da paleta',
+      !isLoadedBeforeField && !!editorInfo.label && editorInfo.hint && editorInfo.lineNumbers && editorInfo.background !== 'rgba(0, 0, 0, 0)',
+      JSON.stringify({ isLoadedBeforeField, editorInfo }));
+    await codePanel.click('[data-code-field="body-replace"] .cm-content');
+    await codePanel.keyboard.type('{"doc": {{cp');
+    await codePanel.waitForSelector('.cm-tooltip-autocomplete li', { timeout: 3000 }).catch(() => undefined);
+    const completions = await codePanel.$$eval('.cm-tooltip-autocomplete li', (items) => items.map((item) => item.textContent));
+    // O CodeMirror ignora o Enter nos primeiros 75 ms da lista (evita aceitar sem querer).
+    await delay(200);
+    await codePanel.keyboard.press('Enter');
+    await delay(100);
+    const completed = await getCodeFieldValue(codePanel, '[data-code-field="body-replace"]');
+    check('UI/editor de código: digitar {{cp sugere {{cpf}} (dados BR) e Enter completa sem chaves sobrando',
+      completions[0]?.startsWith('{{cpf}}') && completed === '{"doc": {{cpf}}}', JSON.stringify({ completions: completions.slice(0, 5), completed }));
+    await setCodeFieldValue(codePanel, '[data-code-field="body-replace"]', '{\n  "a": 1,\n  "b": ,\n  "c": 3\n}');
+    await codePanel.waitForSelector('[data-code-field="body-replace"] .cm-lintRange-error', { timeout: 3000 }).catch(() => undefined);
+    const lint = await codePanel.evaluate(() => {
+      const field = document.querySelector('[data-code-field="body-replace"]');
+      const range = field.querySelector('.cm-lintRange-error');
+      const marker = field.querySelector('.cm-lint-marker-error');
+      const lines = [...field.querySelectorAll('.cm-line')];
+      return {
+        line: range ? lines.indexOf(range.closest('.cm-line')) + 1 : 0, marker: !!marker,
+        badge: document.querySelector('.json-live-badge')?.textContent ?? '',
+      };
+    });
+    check('UI/editor de código: JSON inválido sublinha o erro na linha 3 e marca a linha no gutter', lint.line === 3 && lint.marker && lint.badge.includes('inválido'),
+      JSON.stringify(lint));
+    await codePanel.screenshot({ path: path.join(shotDir, 'editor-codigo-lint.png') });
+    await codePanel.click('[data-code-field="body-replace"] .cm-content');
+    await codePanel.keyboard.press('Tab');
+    const isStillInside = await codePanel.evaluate(() => document.activeElement?.classList.contains('cm-content'));
+    await codePanel.keyboard.press('Escape');
+    await codePanel.keyboard.press('Tab');
+    const focusAfterEscape = await codePanel.evaluate(() => ({
+      inEditor: !!document.activeElement?.closest('.cm-editor'), tag: document.activeElement?.tagName,
+    }));
+    check('UI/editor de código: Tab indenta dentro do editor; Esc e depois Tab sai do campo', isStillInside && !focusAfterEscape.inEditor,
+      JSON.stringify({ isStillInside, focusAfterEscape }));
+
+    // 4. "Salvar na biblioteca" e "Usar por referência" no editor de regra (salva a regra com a referência).
+    await setCodeFieldValue(codePanel, '[data-code-field="body-replace"]', '{"lista": []}');
+    await codePanel.$eval('.library-save-body', (button) => { button.scrollIntoView({ block: 'center' }); button.click(); });
+    await codePanel.waitForSelector('dialog.app-dialog[open] [data-dialog-field="value"]', { timeout: 3000 });
+    await codePanel.type('dialog.app-dialog[open] [data-dialog-field="value"]', 'Lista vazia');
+    await codePanel.click('dialog.app-dialog[open] [data-dialog-action="confirm"]');
+    await delay(300);
+    await codePanel.waitForSelector('dialog.app-dialog[open] [data-dialog-field="value"]', { timeout: 3000 });
+    await codePanel.type('dialog.app-dialog[open] [data-dialog-field="value"]', 'vazio, lista');
+    await codePanel.click('dialog.app-dialog[open] [data-dialog-action="confirm"]');
+    await delay(400);
+    const savedLibrary = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.responseLibrary'))['webhutt.responseLibrary']);
+    const savedEntry = savedLibrary.find((entry) => entry.name === 'Lista vazia');
+    await codePanel.$eval('details.library-menu > summary', (summary) => { summary.scrollIntoView({ block: 'center' }); summary.click(); });
+    await delay(150);
+    await codePanel.$eval(`[data-library-menu-entry="${savedEntry?.id}"] .library-use-reference`, (button) => button.click());
+    await delay(1500);
+    const referenced = await codePanel.evaluate(() => ({
+      banner: document.querySelector('.library-reference-banner')?.textContent ?? '',
+      readOnly: document.querySelector('[data-code-field="body-replace"] .cm-content')?.getAttribute('aria-readonly'),
+    }));
+    const [savedRule] = await getSavedRules();
+    const libFromRule = await fetchText(pageLib, '/api/editor-codigo');
+    check('UI/biblioteca: "Salvar na biblioteca" guarda nome e etiquetas; "Usar por referência" liga a regra (faixa, só leitura) e a página recebe o body',
+      savedEntry?.body === '{"lista": []}' && savedEntry.tags.join(',') === 'vazio,lista' && referenced.banner.includes('Lista vazia') && referenced.readOnly === 'true'
+        && savedRule?.response.body.libraryEntryId === savedEntry.id && libFromRule.body === '{"lista": []}',
+      JSON.stringify({ savedEntry, referenced, savedBody: savedRule?.response.body, libFromRule }));
+    await codePanel.close();
+
+    // 5. Arquivo local sempre atualizado: handle simulado com OPFS (o headless não abre o seletor do sistema).
+    const fileRule = makeRule({
+      name: 'arquivo vivo', mode: 'mock', match: { url: '/api/arquivo-vivo', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'file', name: '', mimeType: '', dataBase64: '' } },
+    });
+    await setRules([fileRule]);
+    // Sem rascunho pendurado da regra anterior (o painel restauraria a edição em vez de abrir esta regra).
+    await worker.evaluate(() => chrome.storage.session.remove('webhutt.editorDraft'));
+    const filePanel = await browser.newPage();
+    await filePanel.setViewport({ width: 1400, height: 1000 });
+    filePanel.on('pageerror', (e) => codeErrors.push(`arquivo: ${e.message}`));
+    await filePanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${fileRule.id}`);
+    const writeOpfsFile = (text) => filePanel.evaluate(async (content) => {
+      const root = await navigator.storage.getDirectory();
+      const handle = await root.getFileHandle('vivo.json', { create: true });
+      const writable = await handle.createWritable();
+      await writable.write(content);
+      await writable.close();
+    }, text);
+    await writeOpfsFile('{"v":1}');
+    // Simula o seletor do sistema devolvendo o arquivo do OPFS (mesmo tipo de handle, permissão sempre concedida).
+    await filePanel.evaluate(() => {
+      window.showOpenFilePicker = async () => [await (await navigator.storage.getDirectory()).getFileHandle('vivo.json')];
+    });
+    await filePanel.waitForSelector('.editor-steps [data-step="response"]', { timeout: 5000 });
+    await openEditorStep(filePanel, 'response');
+    await filePanel.waitForSelector('.live-file-pick', { timeout: 6000 });
+    await filePanel.$eval('.live-file-pick', (button) => { button.scrollIntoView({ block: 'center' }); button.click(); });
+    await delay(1500);
+    const [linkedRule] = await getSavedRules();
+    const liveId = linkedRule?.response.body.liveFileId;
+    await pageLib.reload();
+    await delay(300);
+    const live1 = await fetchText(pageLib, '/api/arquivo-vivo');
+    await writeOpfsFile('{"v":2,"motor":"page"}');
+    const live2 = await fetchText(pageLib, '/api/arquivo-vivo');
+    check('page/arquivo vivo: regra ligada ao arquivo (handle no IndexedDB) e cada requisição lê o conteúdo atual',
+      !!liveId && live1.body === '{"v":1}' && live2.body === '{"v":2,"motor":"page"}', JSON.stringify({ liveId, live1, live2 }));
+    await setRules([{ ...linkedRule, engine: 'cdp' }]);
+    await delay(800);
+    const liveCdp2 = await fetchText(pageLib, '/api/arquivo-vivo');
+    await writeOpfsFile('{"v":3,"motor":"cdp"}');
+    const liveCdp3 = await fetchText(pageLib, '/api/arquivo-vivo');
+    check('cdp/arquivo vivo: o service worker relê o arquivo a cada requisição', liveCdp2.body.includes('"v":2') && liveCdp3.body === '{"v":3,"motor":"cdp"}',
+      JSON.stringify({ liveCdp2, liveCdp3 }));
+    await delay(300);
+    const liveStatus = await filePanel.evaluate(() => ({
+      name: document.querySelector('.live-file-name')?.textContent ?? '',
+      readAt: document.querySelector('.live-file-read-at')?.textContent ?? '',
+      badge: !!document.querySelector('.live-file-badge'),
+    }));
+    check('UI/arquivo vivo: a regra mostra o arquivo, a última leitura e o selo "Sempre atualizado"',
+      liveStatus.name === 'vivo.json' && liveStatus.readAt.includes('lido às') && liveStatus.badge, JSON.stringify(liveStatus));
+    await filePanel.screenshot({ path: path.join(shotDir, 'editor-arquivo-vivo.png') });
+    // Arquivo apagado: a requisição segue com a última cópia lida e a regra mostra o erro.
+    await filePanel.evaluate(async () => (await navigator.storage.getDirectory()).removeEntry('vivo.json'));
+    const liveAfterDelete = await fetchText(pageLib, '/api/arquivo-vivo');
+    await filePanel.waitForSelector('.live-file-error', { timeout: 3000 }).catch(() => undefined);
+    const liveError = await filePanel.evaluate(() => ({
+      kind: document.querySelector('.live-file-status')?.dataset.liveFileError,
+      text: document.querySelector('.live-file-error')?.textContent ?? '',
+    }));
+    check('arquivo vivo: arquivo apagado serve a última cópia lida e a regra mostra "não encontrado"',
+      liveAfterDelete.body === '{"v":3,"motor":"cdp"}' && liveError.kind === 'notFound' && liveError.text.includes('não encontrado'),
+      JSON.stringify({ liveAfterDelete, liveError }));
+    check('editor de código/biblioteca/arquivo vivo: sem erros de JavaScript', codeErrors.length === 0, codeErrors.join(' | '));
+    await filePanel.close();
+    await libPanel.close();
+    await pageLib.close();
+    await worker.evaluate(() => chrome.storage.local.remove(['webhutt.responseLibrary', 'webhutt.liveFiles']));
     await setRules([]);
   }
 
@@ -5784,7 +6016,8 @@ try {
   const fromCapture = await ui.evaluate(() => ({
     url: document.querySelector('.pm-url')?.value,
     pattern: document.querySelector('.pm-intercept input')?.value,
-    body: [...document.querySelectorAll('.editor textarea')].map((t) => t.value).join('\n'),
+    body: [...document.querySelectorAll('.editor textarea'), ...document.querySelectorAll('.editor [data-code-field]')]
+      .map((t) => t.webHuttBrCodeField?.getValue() ?? t.value).join('\n'),
   }));
   check('UI: regra criada da escuta já vem preenchida', fromCapture.url?.includes('origem=escuta')
     && fromCapture.pattern === `${origin}/api/data` && fromCapture.body.includes('"Ana"'), JSON.stringify(fromCapture).slice(0, 200));
@@ -5918,7 +6151,7 @@ try {
     saved: (await chrome.storage.local.get('webhutt.language'))['webhutt.language'],
   }));
   check('idioma: painel troca para inglês na hora e salva a escolha', panelInEnglish.lang === 'en' && panelInEnglish.saved === 'en'
-    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Collections|Sessions|Personas|Log|Time|Settings|Help' && panelInEnglish.search === 'Search rules or run a command…'
+    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Collections|Responses|Sessions|Personas|Log|Time|Settings|Help' && panelInEnglish.search === 'Search rules or run a command…'
     && panelInEnglish.credit?.includes('with ♥ from Starley - Mestre Jedi') && panelInEnglish.settingsTitle === 'Settings',
     JSON.stringify(panelInEnglish));
   const popupInEnglish = await popupForLanguage.evaluate(() => ({

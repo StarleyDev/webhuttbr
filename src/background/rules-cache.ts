@@ -1,5 +1,6 @@
 import { attachGraphqlSchemasToRules } from '../shared/graphql-schema-rules';
 import { applyGroupStateToRules } from '../shared/page-rules';
+import { attachLibraryResponsesToRules, getResponseLibrary } from '../shared/response-library';
 import { STORAGE_KEYS, getActiveEnvironment, getGraphqlSchemas, getGroups, getRules, getSettings } from '../shared/storage';
 import type { Rule, Settings } from '../shared/types';
 
@@ -16,11 +17,13 @@ const changeListeners: Array<() => void> = [];
 
 export async function getCachedRules(): Promise<Rule[]> {
   if (!cachedRules) {
-    const [rules, groups, activeEnvironment, graphqlSchemas] = await Promise.all([
-      getRules(), getGroups(), getActiveEnvironment(), getGraphqlSchemas(),
+    const [rules, groups, activeEnvironment, graphqlSchemas, responseLibrary] = await Promise.all([
+      getRules(), getGroups(), getActiveEnvironment(), getGraphqlSchemas(), getResponseLibrary(),
     ]);
-    // Os schemas do mock de GraphQL vão junto das regras que os usam.
-    cachedRules = attachGraphqlSchemasToRules(applyGroupStateToRules(rules, groups, activeEnvironment), graphqlSchemas);
+    // Os schemas do mock de GraphQL vão junto das regras que os usam; as respostas da biblioteca
+    // usadas por referência entram com o conteúdo atual.
+    cachedRules = attachLibraryResponsesToRules(
+      attachGraphqlSchemasToRules(applyGroupStateToRules(rules, groups, activeEnvironment), graphqlSchemas), responseLibrary);
   }
   return cachedRules;
 }
@@ -39,7 +42,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   let changed = false;
   const isRulesInputChanged = STORAGE_KEYS.rules in changes || STORAGE_KEYS.groups in changes
     || STORAGE_KEYS.environments in changes || STORAGE_KEYS.activeEnvironmentId in changes
-    || STORAGE_KEYS.graphqlSchemas in changes;
+    || STORAGE_KEYS.graphqlSchemas in changes || STORAGE_KEYS.responseLibrary in changes;
   if (isRulesInputChanged) {
     cachedRules = undefined;
     changed = true;

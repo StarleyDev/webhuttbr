@@ -47,6 +47,13 @@ const options = {
 };
 
 /**
+ * Editor de código (CodeMirror 6): bundle à parte, minificado (o CodeMirror sem minificar passa de
+ * 1 MB), que o painel só carrega quando um campo de código aparece (src/panel/code-field.ts).
+ */
+/** @type {esbuild.BuildOptions} */
+const codeEditorOptions = { ...options, entryPoints: { 'code-editor': 'src/code-editor/code-editor.ts' }, minify: !isWatch };
+
+/**
  * Acrescenta `?v=<hash do arquivo>` às imagens de icons/ referenciadas nos HTML.
  * O navegador guarda o favicon pelo endereço: sem isso, trocar a arte do ícone deixava
  * a aba do painel com o favicon antigo mesmo depois de recarregar a extensão.
@@ -87,6 +94,9 @@ if (isWatch) {
     plugins: [{ name: 'copy-static', setup: (b) => b.onEnd(copyStaticFiles) }],
   });
   await ctx.watch();
+  const codeEditorContext = await esbuild.context(codeEditorOptions);
+  await codeEditorContext.watch();
 } else {
   await esbuild.build(options);
+  await esbuild.build(codeEditorOptions);
 }

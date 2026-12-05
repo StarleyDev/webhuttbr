@@ -44,6 +44,8 @@ import { installConsoleCapture } from './page-console-capture';
 import { installStreamInterception } from './page-stream-engine';
 import { createStreamConnectionRecorder } from './page-stream-capture';
 import { createCrudAndRateLimitRequesters } from './crud-rate-limit-bridge';
+import { createLiveFileRequester } from './live-file-bridge';
+import { applyLiveFileContent, getLiveFileIdOfResponse } from '../shared/live-file';
 
 interface OriginalNetworkApis {
   fetch: typeof window.fetch;
@@ -158,6 +160,17 @@ export function installPageEngine(): void {
 
   /** Mock com memória (CRUD) e limite de chamadas (429): decididos no service worker, pelo content script. */
   const { requestCrudResponse, requestRateLimitDecision } = createCrudAndRateLimitRequesters();
+
+  /** Arquivo local sempre atualizado: o service worker relê o arquivo; sem resposta, vale a cópia da regra. */
+  const requestLiveFileContent = createLiveFileRequester();
+  async function applyCurrentLiveFileContent(rule: PageEngineRule, hitCount: number): Promise<PageEngineRule> {
+    if (!getLiveFileIdOfResponse(rule)) return rule;
+    try {
+      return applyLiveFileContent(rule, await requestLiveFileContent({ ruleId: rule.id, hitCount }));
+    } catch {
+      return rule;
+    }
+  }
 
   /**
    * Alguma regra que pode casar com a requisição (escopo, método, URL, headers, query) olha o body?
@@ -350,6 +363,7 @@ export function installPageEngine(): void {
     sendRequest: (changed: ChangedRequest | undefined) => Promise<Response>,
   ): Promise<RuleResponse> {
     if (rule.mode === 'fail') return failRequestWithRule(rule, request.signal);
+    rule = await applyCurrentLiveFileContent(rule, hitCount);
     await waitForDelay(rule.delayMs);
     const scriptRequest = { url: request.url, method: request.method, headers: request.headers, bodyText: request.bodyText };
 

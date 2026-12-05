@@ -15,7 +15,7 @@ function createBridgeId(): string {
 }
 
 /** Pedido por evento com resposta por outro evento, casada pelo id. Rejeita no tempo esgotado. */
-function createBridgeRequester<TPayload, TResponse>(requestEvent: string, completedEvent: string): (payload: TPayload) => Promise<TResponse> {
+export function createBridgeRequester<TPayload, TResponse>(requestEvent: string, completedEvent: string): (payload: TPayload) => Promise<TResponse> {
   const pending = new Map<string, (response: TResponse | undefined) => void>();
   document.addEventListener(completedEvent, (event) => {
     const detail = parseBridgeEventDetail<{ id: string; response?: TResponse }>(event);
@@ -60,7 +60,7 @@ export function createCrudAndRateLimitRequesters(): CrudAndRateLimitRequesters {
 }
 
 /** Repassa ao service worker e devolve ao MAIN (undefined = sem resposta). */
-function relayToServiceWorker(message: RuntimeMessage, completedEvent: string, id: string): void {
+export function relayToServiceWorker(message: RuntimeMessage, completedEvent: string, id: string): void {
   void (chrome.runtime.sendMessage(message) as Promise<unknown>)
     .catch(() => undefined)
     .then((response) => dispatchBridgeEvent(completedEvent, { id, response: response ?? undefined }));
