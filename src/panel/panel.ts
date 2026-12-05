@@ -79,6 +79,7 @@ import { convertImportedDataToEnvironments } from '../shared/environments';
 import { type OpenTabOption, renderRuleEditor } from './rule-editor';
 import { initBreakpointView, redrawBreakpointView, setBreakpointViewVisible } from './breakpoint-view';
 import { flushCollectionsAutoSave, initCollectionsView, redrawCollectionsView } from './collections-view';
+import { initRecordingsView, redrawRecordingsView } from './recordings-view';
 import { openImportReportDialog } from './import-report-dialog';
 import { convertExternalImport, isXmlImportText, type ExternalImportFormat, type ExternalImportResult } from '../shared/importers';
 import { convertOpenApiOperations, getOpenApiDocumentInfo, getOpenApiGroupName, isOpenApiDocument, parseYaml } from '../shared/importers';
@@ -111,7 +112,7 @@ const EXPORT_FORMAT = 'webhutt-rules';
 const EXPORT_VERSION = 2;
 const NO_GROUP_KEY = '';
 
-type PanelView = 'rules' | 'listen' | 'log' | 'settings' | 'help' | 'collections' | 'sessions' | 'pauses' | 'personas' | 'timeTravel' | 'proxy';
+type PanelView = 'rules' | 'listen' | 'log' | 'settings' | 'help' | 'collections' | 'sessions' | 'pauses' | 'personas' | 'timeTravel' | 'proxy' | 'recordings';
 
 /** Colunas da tabela do log (guarda a chave, não o texto: o idioma pode mudar com o painel aberto). */
 const LOG_COLUMN_KEYS: TranslationKey[] = [
@@ -819,6 +820,7 @@ const VIEW_LABEL_KEYS: Record<PanelView, TranslationKey> = {
   rules: 'tab.rules', listen: 'tab.listen', collections: 'tab.collections', sessions: 'tab.sessions',
   log: 'tab.log', pauses: 'tab.pauses', settings: 'tab.settings', help: 'tab.help', personas: 'tab.personas', timeTravel: 'tab.timeTravel',
   proxy: 'tab.proxy',
+  recordings: 'tab.recordings',
 };
 
 /** Pílula com o total no item da barra lateral (some com 0). Vai em data-count: o CSS desenha. */
@@ -1282,6 +1284,7 @@ function switchView(view: PanelView): void {
   if (view !== 'collections') flushCollectionsAutoSave();
   getElementById('time-travel-view').classList.toggle('hidden', view !== 'timeTravel');
   getElementById('proxy-view').classList.toggle('hidden', view !== 'proxy');
+  getElementById('recordings-view').classList.toggle('hidden', view !== 'recordings');
   if (view === 'log') void renderLog();
   const params = new URLSearchParams(location.search);
   if (view === 'rules') params.delete('view');
@@ -1572,7 +1575,7 @@ async function showPanelTarget(params: URLSearchParams, options: { isInitialLoad
     return;
   }
   if (view === 'listen' || view === 'log' || view === 'settings' || view === 'help' || view === 'collections' || view === 'sessions'
-    || view === 'pauses' || view === 'personas' || view === 'timeTravel' || view === 'proxy') {
+    || view === 'pauses' || view === 'personas' || view === 'timeTravel' || view === 'proxy' || view === 'recordings') {
     switchView(view);
     if (options.isInitialLoad) renderEmptyEditor();
     // Atalhos do popup (Personas, Viagem no tempo): já abrem na aba de onde o usuário veio.
@@ -1657,6 +1660,7 @@ function redrawPanelInCurrentLanguage(): void {
   redrawBreakpointView();
   redrawTimeTravelView();
   void redrawProxyView();
+  redrawRecordingsView();
 }
 
 /** Botão-escudo "LGPD" do cabeçalho: verde com a máscara ligada; o título explica o estado. */
@@ -1930,6 +1934,7 @@ async function initPanel(): Promise<void> {
   initTimeTravelView({ onActiveTabCountChanged: (count) => { timeTravelTabCount = count; renderStatusBar(); } });
   initProxyView({ onActiveProxyChanged: (label) => { activeProxyLabel = label; renderStatusBar(); } });
   await initCollectionsView({ onCreateRule: (partial) => void openNewRuleFromPartial(partial, 'collections.ruleFromRequest') });
+  void initRecordingsView();
   void refreshLogTabCount();
   void getListenState().then((state) => setListenTabRecording(state.active));
   // Menu "⋯" do grupo: fecha com clique fora ou Esc.

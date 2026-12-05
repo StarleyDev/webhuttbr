@@ -31,6 +31,8 @@ import {
   Activity,
   // Proxy e Map Remote (proxy-view.ts)
   Network,
+  // Gravações: replay offline e comparar capturas/ambientes (recordings-view.ts, environment-compare-dialog.ts)
+  Archive, GitCompare, Columns2, Play,
 } from 'lucide';
 
 const ICONS = {
@@ -105,6 +107,10 @@ const ICONS = {
   'panel-left-open': PanelLeftOpen,
   activity: Activity,
   network: Network,
+  archive: Archive,
+  'git-compare': GitCompare,
+  columns: Columns2,
+  play: Play,
 } satisfies Record<string, IconNode>;
 
 export type IconName = keyof typeof ICONS;

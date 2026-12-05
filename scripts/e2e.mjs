@@ -5366,8 +5366,8 @@ try {
     const previewDefault = await readPreview();
     const handles = await panePanel.evaluate(() => [...document.querySelectorAll('.pane-resizer[role="separator"]')].map((h) => h.dataset.pane).sort().join());
     await panePanel.screenshot({ path: path.join(screenshotDir, 'ajustes-layout-editor-1400.png') });
-    check('painéis: divisor em todo painel lateral (regras, prévia, Escuta, Coleções, Sessões, Pausas, Ajuda), separator vertical focável com aria-value*, cursor col-resize',
-      handles === 'collectionsList,helpIndex,listenList,livePreview,pausesList,rules,sessionsList'
+    check('painéis: divisor em todo painel lateral (regras, prévia, Escuta, Coleções, Gravações, Sessões, Pausas, Ajuda), separator vertical focável com aria-value*, cursor col-resize',
+      handles === 'collectionsList,helpIndex,listenList,livePreview,pausesList,recordingsList,rules,sessionsList'
         && previewDefault.role === 'separator' && previewDefault.orientation === 'vertical' && previewDefault.tabIndex === 0
         && previewDefault.cursor === 'col-resize' && previewDefault.label === 'Largura da prévia ao vivo'
         && previewDefault.width === 360 && previewDefault.now === 360 && previewDefault.min === 260 && previewDefault.max > 360 && previewDefault.side,
@@ -6353,6 +6353,414 @@ try {
     await proxyPanel.close();
     for (const srv of [echoA, echoB, openProxy.srv, authProxy.srv]) srv.close();
     await setRules([]);
+  }
+
+  // ── Gravações: salvar a Escuta com nome, comparar duas gravações (diferença conhecida), comparar ambientes
+  //    (Escuta e Coleções) e replay offline com o servidor de teste fora do ar (motores página e CDP) ──
+  {
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.remove(['webhutt.groups', 'webhutt.apiCollections', 'webhutt.environments', 'webhutt.activeEnvironmentId']));
+    // Servidor próprio desta seção: no fim ele sai do ar e o replay precisa responder sozinho.
+    let cmpVersion = 1;
+    let replayCounter = 0;
+    const recServer = http.createServer((req, res) => {
+      const url = new URL(req.url, 'http://localhost');
+      const json = (status, body, headers = {}) => {
+        res.writeHead(status, { 'content-type': 'application/json', 'access-control-allow-origin': '*', ...headers });
+        res.end(JSON.stringify(body));
+      };
+      let requestBody = '';
+      req.on('data', (chunk) => { requestBody += chunk; });
+      req.on('end', () => {
+        if (url.pathname === '/replay/page') {
+          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+          res.end('<!doctype html><title>carregando</title><pre id="out"></pre><script>(async () => { const out = {}; try {'
+            + ' out.items = await (await fetch("/replay/api/items")).json();'
+            + ' out.c1 = await (await fetch("/replay/api/counter")).json(); out.c2 = await (await fetch("/replay/api/counter")).json();'
+            + ' out.a = await (await fetch("/replay/api/search", { method: "POST", body: JSON.stringify({ q: "a" }) })).json();'
+            + ' out.b = await (await fetch("/replay/api/search", { method: "POST", body: JSON.stringify({ q: "b" }) })).json();'
+            + ' } catch (e) { out.error = String(e); } document.getElementById("out").textContent = JSON.stringify(out); document.title = "pronto"; })();</script>');
+        } else if (url.pathname === '/replay/api/items') {
+          replayCounter = 0;
+          json(200, { items: [{ id: 1, name: 'Café' }, { id: 2, name: 'Chá' }] }, { 'x-replay': 'gravado' });
+        } else if (url.pathname === '/replay/api/counter') {
+          json(200, { n: ++replayCounter });
+        } else if (url.pathname === '/replay/api/search') {
+          json(200, { q: JSON.parse(requestBody || '{}').q ?? null, results: requestBody.includes('"a"') ? ['alfa'] : ['beta'] });
+        } else if (url.pathname === '/replay/api/clock') {
+          json(200, { now: new Date().toISOString() });
+        } else if (url.pathname.startsWith('/cmp/users/')) {
+          json(200, cmpVersion === 1 ? { id: 1, name: 'Ana', tags: ['a'] } : { id: '2', tags: ['b'], novo: true });
+        } else if (url.pathname === '/cmp/status') {
+          json(cmpVersion === 1 ? 200 : 500, { ok: cmpVersion === 1 });
+        } else if (url.pathname === '/cmp/slow') {
+          setTimeout(() => json(200, { slow: true }), cmpVersion === 1 ? 0 : 700);
+        } else if (url.pathname === '/cmp/cache') {
+          json(200, { cache: true }, { 'cache-control': cmpVersion === 1 ? 'no-cache' : 'no-store' });
+        } else if (url.pathname === '/cmp/same' || url.pathname === '/cmp/only-a' || url.pathname === '/cmp/only-b') {
+          json(200, { same: true });
+        } else if (url.pathname === '/env/info') {
+          // Ambientes: 127.0.0.1 e localhost são o "mesmo" servidor com respostas diferentes.
+          const isB = (req.headers.host ?? '').startsWith('localhost');
+          json(isB ? 201 : 200, isB ? { env: 'b', price: 12, items: [1, 2], extra: true } : { env: 'a', price: 10, items: [1] }, { 'x-env': isB ? 'b' : 'a' });
+        } else {
+          res.writeHead(404);
+          res.end();
+        }
+      });
+    });
+    await new Promise((resolve) => recServer.listen(0, '127.0.0.1', resolve));
+    const recPort = recServer.address().port;
+    const recOrigin = `http://127.0.0.1:${recPort}`;
+    const recPanel = await browser.newPage();
+    await recPanel.setViewport({ width: 1400, height: 1000 });
+    const recErrors = [];
+    recPanel.on('pageerror', (e) => recErrors.push(e.message));
+    await recPanel.goto(`chrome-extension://${extensionId}/panel.html?view=listen`);
+    await recPanel.evaluate(() => new Promise((resolve) => {
+      const open = indexedDB.open('webhutt-recordings');
+      open.onsuccess = () => { open.result.close(); indexedDB.deleteDatabase('webhutt-recordings').onsuccess = () => resolve(); };
+      open.onerror = () => resolve();
+    }));
+    const clearListenCapture = () => recPanel.evaluate(() => new Promise((resolve) => {
+      const open = indexedDB.open('webhutt-capture');
+      open.onupgradeneeded = () => open.transaction.abort();
+      open.onerror = () => resolve();
+      open.onsuccess = () => {
+        const tx = open.result.transaction(['exchanges', 'bodies'], 'readwrite');
+        tx.objectStore('exchanges').clear();
+        tx.objectStore('bodies').clear();
+        tx.oncomplete = () => { open.result.close(); resolve(); };
+      };
+    }));
+    const setRecListen = (tabId, engine, active = true) => worker.evaluate((id, listenEngine, isActive) => chrome.storage.session.set({
+      'webhutt.listenState': { active: isActive, engine: listenEngine, scope: { type: 'tab', tabId: id }, startedAt: Date.now() },
+    }), tabId, engine, active);
+    /** Recarrega a Escuta, clica em "Salvar gravação" e dá o nome na janela. */
+    const saveListenAsRecording = async (name) => {
+      await recPanel.bringToFront();
+      await recPanel.goto(`chrome-extension://${extensionId}/panel.html?view=listen`);
+      await delay(800);
+      await recPanel.click('#listen-save-recording');
+      await recPanel.waitForSelector('dialog.app-dialog[open] [data-dialog-field="value"]', { timeout: 3000 });
+      await recPanel.click('dialog.app-dialog [data-dialog-field="value"]', { clickCount: 3 });
+      await recPanel.type('dialog.app-dialog [data-dialog-field="value"]', name);
+      await recPanel.click('dialog.app-dialog [data-dialog-action="confirm"]');
+      await delay(600);
+    };
+    const readRecordings = () => recPanel.evaluate(() => new Promise((resolve) => {
+      const open = indexedDB.open('webhutt-recordings');
+      open.onsuccess = () => {
+        const request = open.result.transaction('recordings').objectStore('recordings').getAll();
+        request.onsuccess = () => { open.result.close(); resolve(request.result); };
+      };
+    }));
+
+    // 1) Duas gravações da mesma "tela" com o servidor mudando entre elas (ontem × hoje), pelo motor página.
+    const cmpPage = await browser.newPage();
+    await cmpPage.goto(`${origin}/page?aba=gravacoes`);
+    const cmpTabId = await getTabId('aba=gravacoes');
+    const runCmpCalls = (base, paths) => cmpPage.evaluate(async (b, list) => {
+      for (const p of list) await fetch(b + p).then((r) => r.text()).catch(() => '');
+    }, base, paths);
+    await clearListenCapture();
+    await setRecListen(cmpTabId, 'page');
+    await delay(400);
+    await runCmpCalls(recOrigin, ['/cmp/users/1', '/cmp/status', '/cmp/slow', '/cmp/only-a', '/cmp/cache', '/cmp/same']);
+    await delay(700);
+    await setRecListen(cmpTabId, 'page', false);
+    await saveListenAsRecording('Ontem');
+    cmpVersion = 2;
+    await clearListenCapture();
+    await setRecListen(cmpTabId, 'page');
+    await delay(400);
+    await runCmpCalls(recOrigin, ['/cmp/users/2', '/cmp/status', '/cmp/slow', '/cmp/only-b', '/cmp/cache', '/cmp/same', '/env/info']);
+    await delay(700);
+    await setRecListen(cmpTabId, 'page', false);
+    await saveListenAsRecording('Hoje');
+    const savedRecordings = await readRecordings();
+    check('gravações: "Salvar gravação" na Escuta guarda com nome o que a lista mostra (banco próprio)',
+      savedRecordings.length === 2 && savedRecordings.some((r) => r.name === 'Ontem' && r.exchangeCount === 6)
+        && savedRecordings.some((r) => r.name === 'Hoje' && r.exchangeCount === 7 && r.origins.join() === recOrigin),
+      JSON.stringify(savedRecordings.map((r) => [r.name, r.exchangeCount, r.origins])));
+
+    // 2) Comparar ambientes pelo inspetor da Escuta: a origem da URL vira {{env.baseUrl}} de cada ambiente.
+    const environments = [
+      { id: 'env-a', name: 'Local A', variables: [{ name: 'baseUrl', value: recOrigin }] },
+      { id: 'env-b', name: 'Local B', variables: [{ name: 'baseUrl', value: `http://localhost:${recPort}` }] },
+    ];
+    await worker.evaluate((list) => chrome.storage.local.set({ 'webhutt.environments': list }), environments);
+    await recPanel.reload();
+    await delay(800);
+    await recPanel.evaluate(() => {
+      [...document.querySelectorAll('#listen-list .listen-item')].find((item) => item.querySelector('.listen-item-url')?.textContent.includes('/env/info'))?.click();
+    });
+    await delay(400);
+    await recPanel.click('[data-action="compare-environments"]');
+    await recPanel.waitForSelector('dialog.env-compare-dialog[open]', { timeout: 3000 });
+    const envDialogOpen = await recPanel.evaluate(() => ({
+      focused: document.activeElement?.dataset.action,
+      origin: document.querySelector('dialog.env-compare-dialog [data-field="origin-variable"]')?.value,
+      checked: [...document.querySelectorAll('dialog.env-compare-dialog [data-environment-id]')].filter((box) => box.checked).length,
+    }));
+    await recPanel.keyboard.press('Enter');
+    await recPanel.waitForSelector('dialog.env-compare-dialog .env-compare-columns', { timeout: 8000 });
+    const readEnvCompare = () => recPanel.evaluate(() => {
+      const dialog = document.querySelector('dialog.env-compare-dialog');
+      return {
+        summary: dialog?.querySelector('[data-field="summary"]')?.textContent ?? '',
+        columns: [...(dialog?.querySelectorAll('.env-compare-column') ?? [])].map((column) => ({
+          name: column.dataset.environmentName, status: column.querySelector('[data-field="status"]')?.textContent,
+          url: column.querySelector('.env-compare-url')?.textContent, body: column.querySelector('.env-compare-body')?.textContent ?? '',
+        })),
+        fields: [...(dialog?.querySelectorAll('[data-diff-table="fields"] tbody tr') ?? [])].map((row) => row.dataset.diffName),
+        headers: [...(dialog?.querySelectorAll('[data-diff-table="headers"] tbody tr') ?? [])].map((row) => row.dataset.diffName),
+      };
+    });
+    const listenEnvCompare = await readEnvCompare();
+    await recPanel.screenshot({ path: path.join(screenshotDir, 'replay-comparar-ambientes.png') });
+    check('comparar ambientes (Escuta): Enter compara; origem trocada por {{env.baseUrl}}; respostas lado a lado com o diff por campo e header',
+      envDialogOpen.focused === 'run-environment-compare' && envDialogOpen.origin === 'baseUrl' && envDialogOpen.checked === 2
+        && listenEnvCompare.columns.length === 2
+        && listenEnvCompare.columns[0].status === '200' && listenEnvCompare.columns[0].url.includes(`127.0.0.1:${recPort}/env/info`)
+        && listenEnvCompare.columns[1].status === '201' && listenEnvCompare.columns[1].url.includes(`localhost:${recPort}/env/info`)
+        && listenEnvCompare.columns[1].body.includes('"extra": true')
+        && listenEnvCompare.fields.join() === 'env,price,items[1],extra' && listenEnvCompare.headers.join() === 'x-env'
+        && listenEnvCompare.summary.startsWith('Status diferente'),
+      JSON.stringify({ envDialogOpen, listenEnvCompare }));
+    await recPanel.keyboard.press('Escape');
+    await delay(200);
+    const envFocusBack = await recPanel.evaluate(() => ({
+      isOpen: !!document.querySelector('dialog.env-compare-dialog'), focused: document.activeElement?.dataset.action,
+    }));
+    check('comparar ambientes: Esc fecha e o foco volta ao botão', !envFocusBack.isOpen && envFocusBack.focused === 'compare-environments',
+      JSON.stringify(envFocusBack));
+
+    // 3) Comparar ambientes numa requisição de Coleções com {{env.baseUrl}} na URL.
+    await worker.evaluate((url) => chrome.storage.local.set({ 'webhutt.apiCollections': [{
+      id: 'col-env', name: 'Ambientes', requests: [{ id: 'req-env', name: 'Info', request: { url, method: 'GET', headers: [] } }],
+    }] }), '{{env.baseUrl}}/env/info');
+    await recPanel.goto(`chrome-extension://${extensionId}/panel.html?view=collections`);
+    await delay(700);
+    await recPanel.click('[data-request-id="req-env"]');
+    await delay(300);
+    await recPanel.click('.collection-editor [data-action="compare-environments"]');
+    await recPanel.waitForSelector('dialog.env-compare-dialog[open]', { timeout: 3000 });
+    await recPanel.select('dialog.env-compare-dialog [data-field="origin-variable"]', '');
+    await recPanel.click('dialog.env-compare-dialog [data-action="run-environment-compare"]');
+    await recPanel.waitForSelector('dialog.env-compare-dialog .env-compare-columns', { timeout: 8000 });
+    const collectionEnvCompare = await readEnvCompare();
+    check('comparar ambientes (Coleções): {{env.baseUrl}} trocado em cada ambiente e as diferenças aparecem',
+      collectionEnvCompare.columns.map((column) => column.status).join() === '200,201'
+        && collectionEnvCompare.columns[1].url.includes(`localhost:${recPort}/env/info`) && collectionEnvCompare.fields.length === 4,
+      JSON.stringify(collectionEnvCompare));
+    await recPanel.keyboard.press('Escape');
+    await delay(200);
+
+    // 4) Comparar as duas gravações: diferença conhecida (só numa, status, tempo, formato do JSON e header).
+    await recPanel.goto(`chrome-extension://${extensionId}/panel.html?view=recordings`);
+    await delay(800);
+    await recPanel.evaluate(() => [...document.querySelectorAll('.recordings-item')].find((item) => item.textContent.includes('Ontem'))?.click());
+    await delay(300);
+    await recPanel.click('[data-action="open-compare"]');
+    await delay(300);
+    const otherOption = await recPanel.evaluate(() => [...document.querySelectorAll('[data-field="compare-other"] option')].find((o) => o.textContent.includes('Hoje'))?.value);
+    await recPanel.select('[data-field="compare-other"]', otherOption);
+    await recPanel.click('[data-action="run-compare"]');
+    await recPanel.waitForSelector('[data-field="compare-result"] table', { timeout: 5000 });
+    const readCompareRows = () => recPanel.evaluate(() => [...document.querySelectorAll('[data-field="compare-result"] tbody tr')].map((row) => ({
+      path: new URL(row.dataset.compareKey.split(' ')[1]).pathname, kind: row.dataset.compareKind, changes: row.dataset.compareChanges,
+    })));
+    const compareRows = await readCompareRows();
+    const byPath = Object.fromEntries(compareRows.map((row) => [row.path, row]));
+    const compareSummary = await recPanel.$eval('[data-field="compare-summary"]', (el) => el.textContent);
+    await recPanel.evaluate(() => document.querySelector('[data-field="compare-result"] details')?.setAttribute('open', ''));
+    await recPanel.screenshot({ path: path.join(screenshotDir, 'replay-comparar-gravacoes.png') });
+    check('comparar gravações: só em A, só em B, status, tempo, formato do JSON e header diferentes (iguais escondidos)',
+      compareRows.length === 7 && byPath['/cmp/only-a']?.kind === 'onlyA' && byPath['/cmp/only-b']?.kind === 'onlyB'
+        && byPath['/env/info']?.kind === 'onlyB' && byPath['/cmp/users/:id']?.changes === 'shape'
+        && byPath['/cmp/status']?.changes.includes('status') && byPath['/cmp/slow']?.changes === 'duration'
+        && byPath['/cmp/cache']?.changes === 'headers' && !byPath['/cmp/same']
+        && compareSummary.includes('1 só em A, 2 só em B, 4 diferente(s), 1 igual(is)'),
+      JSON.stringify({ compareRows, compareSummary }));
+    await recPanel.click('[data-compare-filter="onlyB"]');
+    const onlyBRows = await readCompareRows();
+    await recPanel.click('[data-compare-filter="all"]');
+    await recPanel.type('[data-field="compare-search"]', 'same');
+    const searchRows = await readCompareRows();
+    await recPanel.evaluate(() => {
+      Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: async (text) => { window.__copiedText = text; } });
+    });
+    await recPanel.click('[data-field="compare-search"]', { clickCount: 3 });
+    await recPanel.keyboard.press('Backspace');
+    await recPanel.click('[data-compare-filter="differences"]');
+    await recPanel.click('[data-action="copy-compare-markdown"]');
+    await delay(200);
+    const compareMarkdown = await recPanel.evaluate(() => window.__copiedText ?? '');
+    check('comparar gravações: filtro (só em B), busca e Markdown exportado com a tabela',
+      onlyBRows.length === 2 && onlyBRows.every((row) => row.kind === 'onlyB') && searchRows.length === 1 && searchRows[0].kind === 'same'
+        && compareMarkdown.startsWith('# Comparação de capturas') && compareMarkdown.includes('| Requisição | Mudança | Ontem | Hoje | Detalhes |')
+        && compareMarkdown.includes(`\`GET ${recOrigin}/cmp/users/:id\` | formato do JSON |`) && compareMarkdown.includes('`name` sumiu')
+        && compareMarkdown.includes('`cache-control`: no-cache → no-store') && !compareMarkdown.includes('/cmp/same'),
+      JSON.stringify({ onlyBRows, searchRows, compareMarkdown: compareMarkdown.slice(0, 600) }));
+
+    // 5) Gravar para o replay: motor página (fetch da página para o servidor) e completo (CDP, documento incluído).
+    await clearListenCapture();
+    const replayPageTab = await browser.newPage();
+    await replayPageTab.goto(`${origin}/page?aba=replay-pagina`);
+    const replayPageTabId = await getTabId('aba=replay-pagina');
+    await setRecListen(replayPageTabId, 'page');
+    await delay(400);
+    const runReplayCalls = (page, base, isMissingCalled = true) => page.evaluate(async (b, callMissing) => {
+      const read = async (url, init) => {
+        try {
+          return await (await fetch(url, init)).json();
+        } catch {
+          return 'erro';
+        }
+      };
+      return {
+        items: await read(`${b}/replay/api/items`),
+        c1: await read(`${b}/replay/api/counter`), c2: await read(`${b}/replay/api/counter`), c3: await read(`${b}/replay/api/counter`),
+        a: await read(`${b}/replay/api/search`, { method: 'POST', body: JSON.stringify({ q: 'a' }) }),
+        b: await read(`${b}/replay/api/search`, { method: 'POST', body: JSON.stringify({ q: 'b' }) }),
+        clock: await read(`${b}/replay/api/clock`),
+        missing: callMissing ? await read(`${b}/replay/api/nao-gravado`) : undefined,
+      };
+    }, base, isMissingCalled);
+    const recordedCalls = await runReplayCalls(replayPageTab, recOrigin, false);
+    await delay(700);
+    await setRecListen(replayPageTabId, 'page', false);
+    await saveListenAsRecording('Replay página');
+
+    await clearListenCapture();
+    const replayCdpTab = await browser.newPage();
+    await replayCdpTab.goto(`${recOrigin}/replay/page?aba=replay-cdp`);
+    const replayCdpTabId = await getTabId('aba=replay-cdp');
+    await setRecListen(replayCdpTabId, 'cdp');
+    await delay(800);
+    await replayCdpTab.reload();
+    await replayCdpTab.waitForFunction(() => document.title === 'pronto', { timeout: 8000 }).catch(() => undefined);
+    await delay(1000);
+    await setRecListen(replayCdpTabId, 'cdp', false);
+    await delay(300);
+    await saveListenAsRecording('Replay completo');
+
+    // 6) Criar os replays pela tela (estrito, casando pelo body) e ver o relatório.
+    await recPanel.goto(`chrome-extension://${extensionId}/panel.html?view=recordings`);
+    await delay(800);
+    const createReplayFor = async (recordingName) => {
+      await recPanel.evaluate((name) => [...document.querySelectorAll('.recordings-item')].find((item) => item.textContent.includes(name))?.click(), recordingName);
+      await delay(300);
+      await recPanel.click('[data-action="open-replay"]');
+      await recPanel.waitForSelector('[data-field="replay-form"]', { timeout: 3000 });
+      const form = await recPanel.evaluate(() => ({
+        engine: document.querySelector('[data-field="replay-engine"]')?.value,
+        strict: document.querySelector('[data-field="replay-strict"]')?.checked,
+        body: document.querySelector('[data-field="replay-body"]')?.checked,
+      }));
+      await recPanel.click('[data-action="create-replay"]');
+      await recPanel.waitForSelector('[data-field="replay-report"]', { timeout: 5000 });
+      const report = await recPanel.evaluate(() => ({
+        summary: document.querySelector('[data-field="replay-summary"]')?.textContent ?? '',
+        warnings: document.querySelector('[data-field="replay-warnings"]')?.textContent ?? '',
+        skipped: document.querySelector('[data-field="replay-skipped"]')?.textContent ?? '',
+      }));
+      return { form, report };
+    };
+    const pageReplay = await createReplayFor('Replay página');
+    await recPanel.screenshot({ path: path.join(screenshotDir, 'replay-criar.png') });
+    const readReplayState = async () => {
+      const { 'webhutt.rules': rules = [], 'webhutt.groups': groups = [] } = await worker.evaluate(() => chrome.storage.local.get(['webhutt.rules', 'webhutt.groups']));
+      return { rules, groups };
+    };
+    const afterPageReplay = await readReplayState();
+    const pageGroup = afterPageReplay.groups.find((group) => group.name === 'Replay offline: Replay página');
+    const pageRules = afterPageReplay.rules.filter((rule) => rule.groupId === pageGroup?.id);
+    // "Ligar replay" liga o grupo; "Desligar replay" desliga (o teste offline liga de novo abaixo).
+    await recPanel.click('[data-action="toggle-replay"]');
+    await delay(400);
+    const toggledOn = {
+      enabled: (await readReplayState()).groups.find((group) => group.id === pageGroup?.id)?.enabled,
+      label: await recPanel.$eval('[data-action="toggle-replay"]', (el) => el.textContent.trim()),
+    };
+    await recPanel.click('[data-action="toggle-replay"]');
+    await delay(400);
+    const toggledOff = (await readReplayState()).groups.find((group) => group.id === pageGroup?.id)?.enabled;
+    check('replay: "Ligar replay" liga o grupo e vira "Desligar replay"; clicar de novo desliga',
+      toggledOn.enabled === true && toggledOn.label === 'Desligar replay' && toggledOff === false, JSON.stringify({ toggledOn, toggledOff }));
+    check('replay: motor página sugerido, estrito e casando pelo body; grupo desligado com uma regra por chamada + "falhar o resto"',
+      pageReplay.form.engine === 'page' && pageReplay.form.strict && pageReplay.form.body && pageGroup?.enabled === false
+        && pageRules.length === 6 && pageRules.at(-1)?.mode === 'fail' && pageRules.at(-1)?.match.url === `${recOrigin}/`
+        && pageRules.filter((rule) => rule.match.bodyContains).length === 2
+        && pageRules.find((rule) => rule.match.url.endsWith('/counter'))?.sequence?.steps.length === 2
+        && pageReplay.report.summary.includes('6 regra(s)') && pageReplay.report.warnings.includes('datas/horas'),
+      JSON.stringify({ pageReplay, pageRules: pageRules.map((rule) => [rule.mode, rule.match.url, rule.match.bodyContains, rule.sequence?.steps.length]) }));
+    const cdpReplay = await createReplayFor('Replay completo');
+    const afterCdpReplay = await readReplayState();
+    const cdpGroup = afterCdpReplay.groups.find((group) => group.name === 'Replay offline: Replay completo');
+    const cdpRules = afterCdpReplay.rules.filter((rule) => rule.groupId === cdpGroup?.id);
+    check('replay: gravação com documento sugere o motor completo (CDP) e inclui o HTML',
+      cdpReplay.form.engine === 'cdp' && cdpRules.length >= 6 && cdpRules.every((rule) => rule.engine === 'cdp')
+        && cdpRules.some((rule) => rule.match.url === `${recOrigin}/replay/page?aba=replay-cdp`),
+      JSON.stringify({ cdpReplay, cdpRules: cdpRules.map((rule) => [rule.mode, rule.match.url, rule.response.body?.content, rule.sequence?.steps.map((step) => step.body.content)]) }));
+
+    // 7) Servidor fora do ar: sem replay a chamada falha; com o replay (motor página) a aba funciona.
+    await new Promise((resolve) => { recServer.close(resolve); recServer.closeAllConnections(); });
+    const offlinePage = await browser.newPage();
+    await offlinePage.goto(`${origin}/page?aba=replay-offline`);
+    const withoutReplay = await runReplayCalls(offlinePage, recOrigin);
+    await worker.evaluate((groupId) => chrome.storage.local.get('webhutt.groups').then((data) => chrome.storage.local.set({
+      'webhutt.groups': data['webhutt.groups'].map((group) => (group.id === groupId ? { ...group, enabled: true } : group)),
+    })), pageGroup?.id);
+    await delay(500);
+    await offlinePage.bringToFront();
+    await offlinePage.reload();
+    await delay(500);
+    const withPageReplay = await runReplayCalls(offlinePage, recOrigin);
+    check('replay offline (motor página): com o servidor fora do ar a aba recebe as respostas gravadas, em sequência e pelo body',
+      withoutReplay.items === 'erro'
+        && JSON.stringify(withPageReplay.items) === JSON.stringify(recordedCalls.items)
+        && withPageReplay.c1?.n === 1 && withPageReplay.c2?.n === 2 && withPageReplay.c3?.n === 3 && recordedCalls.c3?.n === 3
+        && withPageReplay.a?.results?.[0] === 'alfa' && withPageReplay.b?.results?.[0] === 'beta'
+        && withPageReplay.clock?.now === recordedCalls.clock?.now && withPageReplay.missing === 'erro',
+      JSON.stringify({ withoutReplay: withoutReplay.items, recordedCalls, withPageReplay }));
+    await worker.evaluate((groupId) => chrome.storage.local.get('webhutt.groups').then((data) => chrome.storage.local.set({
+      'webhutt.groups': data['webhutt.groups'].map((group) => (group.id === groupId ? { ...group, enabled: false } : group)),
+    })), pageGroup?.id);
+
+    // Motor completo: o documento também vem do replay (o servidor nem existe mais).
+    await worker.evaluate((groupId) => chrome.storage.local.get('webhutt.groups').then((data) => chrome.storage.local.set({
+      'webhutt.groups': data['webhutt.groups'].map((group) => (group.id === groupId ? { ...group, enabled: true } : group)),
+    })), cdpGroup?.id);
+    await delay(1200);
+    const cdpOfflineTab = await browser.newPage();
+    await delay(800);
+    await cdpOfflineTab.goto(`${recOrigin}/replay/page?aba=replay-cdp`).catch(() => undefined);
+    let isCdpPageReady = await cdpOfflineTab.waitForFunction(() => document.title === 'pronto', { timeout: 6000 }).then(() => true).catch(() => false);
+    if (!isCdpPageReady) {
+      // A 1ª navegação pode sair antes de o debugger prender a aba nova: recarrega uma vez.
+      await cdpOfflineTab.reload().catch(() => undefined);
+      isCdpPageReady = await cdpOfflineTab.waitForFunction(() => document.title === 'pronto', { timeout: 6000 }).then(() => true).catch(() => false);
+    }
+    const cdpOffline = await cdpOfflineTab.evaluate(() => ({ title: document.title, out: document.getElementById('out')?.textContent ?? '' })).catch((e) => ({ error: e.message }));
+    let cdpOut = {};
+    try {
+      cdpOut = JSON.parse(cdpOffline.out);
+    } catch {
+      // checado abaixo
+    }
+    // A ordem da sequência no CDP depende de quando o contador da aba zera (status "loading"): confere as duas respostas gravadas.
+    check('replay offline (motor completo/CDP): o HTML, as duas respostas gravadas da chamada repetida e os POSTs por body vêm do replay com o servidor fora do ar',
+      cdpOffline.title === 'pronto' && cdpOut.items?.items?.length === 2 && [cdpOut.c1?.n, cdpOut.c2?.n].sort().join() === '1,2'
+        && cdpOut.a?.results?.[0] === 'alfa' && cdpOut.b?.results?.[0] === 'beta' && !cdpOut.error,
+      JSON.stringify({ ...cdpOffline, isCdpPageReady }));
+    await cdpOfflineTab.close();
+    check('gravações: sem erros de JavaScript no painel', recErrors.length === 0, recErrors.join(' | '));
+
+    await worker.evaluate(() => chrome.storage.local.remove(['webhutt.groups', 'webhutt.apiCollections', 'webhutt.environments']));
+    await setRules([]);
+    for (const page of [cmpPage, replayPageTab, replayCdpTab, offlinePage, recPanel]) await page.close().catch(() => undefined);
   }
 
   // HAR do DevTools → mocks num grupo novo desligado; editor com lista longa rola depois de 6 linhas.

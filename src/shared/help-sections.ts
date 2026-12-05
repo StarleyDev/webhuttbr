@@ -90,6 +90,10 @@ export const HELP_SECTIONS: HelpSection[] = [
     itemKeys: ['help.listenStart', 'help.listenCreate', 'help.listenLimits', 'help.listenAssertions', 'help.listenContract', 'help.listenTypes', 'help.listenStreams', 'help.listenProtobuf'],
   },
   {
+    id: 'recordings', icon: 'archive', tone: 'outgoing', titleKey: 'help.recordingsTitle', paragraphKeys: ['help.recordingsText'],
+    itemKeys: ['help.recordingsReplay', 'help.recordingsCompare', 'help.recordingsEnvironments'],
+  },
+  {
     id: 'sessions', icon: 'video', tone: 'incoming', titleKey: 'help.sessionsTitle', paragraphKeys: ['help.sessionsText'],
     itemKeys: ['help.sessionsStart', 'help.sessionsPlayer', 'help.sessionsExport', 'help.sessionsPrivacy', 'help.sessionsLimits'],
   },

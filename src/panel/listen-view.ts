@@ -48,6 +48,7 @@ import {
   scheduleAnalyticsPanelRender,
 } from './analytics-panel';
 import { renderJwtInspectorCards } from './jwt-inspector';
+import { openEnvironmentCompareDialog } from './environment-compare-dialog';
 
 export interface ListenViewOptions {
   getOpenTabs: () => OpenTabOption[];
@@ -666,6 +667,10 @@ async function renderExchangeDetail(): Promise<void> {
         class: 'listen-action-button', title: t('collections.saveToCollectionTitle'), 'data-action': 'save-to-collection',
         onclick: () => void openSaveToCollectionDialog(convertExchangeToCurlRequest(exchange, bodies)),
       }, createIcon('folder-plus', { tone: 'ref' }), ` ${t('collections.saveToCollection')}`),
+      createElement('button', {
+        class: 'listen-action-button', title: t('envCompare.buttonTitle'), 'data-action': 'compare-environments',
+        onclick: () => void openEnvironmentCompareDialog(convertExchangeToCurlRequest(exchange, bodies)),
+      }, createIcon('columns', { tone: 'incoming' }), ` ${t('envCompare.button')}`),
       bodies?.responseBody !== undefined && createElement('button', {
         class: 'listen-action-button',
         onclick: async () => {
@@ -965,4 +970,9 @@ export async function initListenView(viewOptions: ListenViewOptions): Promise<vo
       },
     },
   ]);
+}
+
+/** Requisições que a lista mostra agora (busca, tipo, status e chip), da mais antiga à mais nova ("Salvar gravação"). */
+export function getVisibleListenExchanges(): CapturedExchange[] {
+  return getFilteredExchanges();
 }
