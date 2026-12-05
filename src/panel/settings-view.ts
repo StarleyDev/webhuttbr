@@ -1,5 +1,6 @@
 /** Aba Configurações do painel: idioma, paleta de cores (Aparência) e Privacidade (Máscara LGPD). */
 import { PALETTE_OPTIONS, type PaletteOption, applyPaletteToDocument } from '../shared/appearance';
+import { showConfirmDialog } from '../shared/app-dialog';
 import { createElement, getElementById, showToast } from '../shared/dom';
 import { LANGUAGE_OPTIONS, detectBrowserLanguage, isLanguage, setCurrentLanguage, t } from '../shared/i18n';
 import { createIcon } from '../shared/icons';
@@ -103,7 +104,10 @@ function createRuleUsageSection(): HTMLElement {
       createElement('button', {
         type: 'button', class: 'btn btn-danger', id: 'clear-rule-usage',
         onclick: async () => {
-          if (!confirm(t('settings.ruleUsageConfirmClear'))) return;
+          const isConfirmed = await showConfirmDialog({
+            title: t('dialog.clearRuleUsageTitle'), message: t('settings.ruleUsageConfirmClear'), confirmLabel: t('settings.ruleUsageClear'), tone: 'danger',
+          });
+          if (!isConfirmed) return;
           await clearRuleUsage();
           showToast(t('settings.ruleUsageCleared'));
         },

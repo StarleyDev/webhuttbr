@@ -35,7 +35,7 @@ export const HELP_SECTIONS: HelpSection[] = [
   },
   {
     id: 'editor', icon: 'circle-check', tone: 'outgoing', titleKey: 'help.editorTitle', paragraphKeys: ['help.editorText'],
-    itemKeys: ['help.editorAutoSave', 'help.editorSave', 'help.editorSend', 'help.editorSearch', 'help.editorEscape', 'help.editorHistory', 'help.editorTrash'],
+    itemKeys: ['help.editorAutoSave', 'help.editorSave', 'help.editorSend', 'help.editorSearch', 'help.editorEscape', 'help.editorDialogs', 'help.editorHistory', 'help.editorTrash'],
   },
   {
     id: 'engines', icon: 'circle-dot', tone: 'ref', titleKey: 'help.enginesTitle', paragraphKeys: ['help.enginesText'],

@@ -3,6 +3,7 @@
  * e Lixeira (regras excluídas nos últimos 7 dias). Os dois abrem num <dialog>; o painel decide o
  * que fazer ao restaurar (o editor pode estar com a regra aberta).
  */
+import { showConfirmDialog } from '../shared/app-dialog';
 import { createElement, showToast } from '../shared/dom';
 import { diffLines } from '../shared/hit-change';
 import { getCurrentLanguage, t, type TranslationKey } from '../shared/i18n';
@@ -161,7 +162,11 @@ export async function openRuleTrashDialog(onRestored: (rule: Rule) => void): Pro
                 createElement('button', {
                   type: 'button', class: 'icon-button', title: t('trash.deleteForever'), 'aria-label': t('trash.deleteForever'),
                   onclick: async () => {
-                    if (!confirm(t('trash.confirmDeleteForever', { name: item.rule.name }))) return;
+                    const isConfirmed = await showConfirmDialog({
+                      title: t('dialog.deleteForeverTitle'), message: t('trash.confirmDeleteForever', { name: item.rule.name }),
+                      confirmLabel: t('trash.deleteForever'), tone: 'danger',
+                    });
+                    if (!isConfirmed) return;
                     await removeRulesFromTrash([item.rule.id]);
                     await draw();
                   },
@@ -173,7 +178,10 @@ export async function openRuleTrashDialog(onRestored: (rule: Rule) => void): Pro
           trash.length > 0 && createElement('button', {
             type: 'button', class: 'btn btn-danger',
             onclick: async () => {
-              if (!confirm(t('trash.confirmEmpty', { count: trash.length }))) return;
+              const isConfirmed = await showConfirmDialog({
+                title: t('dialog.emptyTrashTitle'), message: t('trash.confirmEmpty', { count: trash.length }), confirmLabel: t('trash.emptyTrash'), tone: 'danger',
+              });
+              if (!isConfirmed) return;
               await removeRulesFromTrash();
               await draw();
             },
