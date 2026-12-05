@@ -1,23 +1,28 @@
 import { buildPageRulesPayload } from '../shared/page-rules';
 import { DEFAULT_LISTEN_STATE, STORAGE_KEYS, getRules, saveListenState, updateRules } from '../shared/storage';
 import type { ListenState, PageRulesPayload, Rule, RuntimeMessage } from '../shared/types';
-import { addStoredExchangeListener, getCachedListenState, savePageCapture, setCachedListenState } from './capture-recorder';
+import { addStoredExchangeListener, getCachedListenState, savePageCapture, savePageStreamCapture, setCachedListenState } from './capture-recorder';
 import { getBreakpointPauses } from './breakpoint-pauses';
 import { getCurrentCdpStatus, reconcileCdpAttachments, resolveBreakpointPause, resumeCdpEngine } from './cdp-engine';
 import { executeCurlRequest } from './curl-executor';
 import { runRuleScriptForTab } from './script-runner';
 import { openPanelWithTarget } from './panel-opener';
-import { resetHitCountForTab, saveRuleHit, setGlobalBadgeForSettings } from './hit-log';
+import { clearAssertionFailuresForTab, resetHitCountForTab, saveRuleHit, setGlobalBadgeForSettings } from './hit-log';
 import { addRulesChangeListener, getCachedRules, getCachedSettings } from './rules-cache';
 import {
   getSessionRecordingTargetForFrame, injectSessionRecorderIntoFrame, saveCdpExchangeToSession, saveSessionBatchFromTab,
   startSessionRecording, stopSessionRecording, stopSessionRecordingOnClosedTab,
 } from './session-recorder';
 import './page-injections';
+import './first-run';
+import { startServiceWorkerLanguageSync } from './service-worker-language';
 
 // storage.session (log com URLs de todas as abas, estado do debugger) fica só para as páginas da
 // extensão. Os content scripts recebem o estado da escuta por mensagem (listenStateChanged).
 void chrome.storage.session.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+
+// Mensagens de erro do SW (código JS, sandbox…) no idioma escolhido, não no do navegador.
+startServiceWorkerLanguageSync();
 
 /** Avisa os content scripts de todas as abas que a escuta mudou. */
 async function sendListenStateToTabs(state: ListenState): Promise<void> {
@@ -90,6 +95,11 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       if (tabId !== undefined) void savePageCapture(tabId, message.capture);
       return false;
     }
+    case 'saveCapturedStream': {
+      const tabId = sender.tab?.id;
+      if (tabId !== undefined) void savePageStreamCapture(tabId, message.capture);
+      return false;
+    }
     case 'getBreakpointPauses':
       sendResponse(getBreakpointPauses());
       return false;
@@ -126,7 +136,10 @@ addRulesChangeListener(() => {
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (changeInfo.status === 'loading' && changeInfo.url) resetHitCountForTab(tabId);
+  if (changeInfo.status === 'loading' && changeInfo.url) {
+    resetHitCountForTab(tabId);
+    clearAssertionFailuresForTab(tabId);
+  }
   // Aba nova ou que saiu de chrome:// para um site: pode precisar do debugger agora.
   if (changeInfo.url || changeInfo.status === 'loading') void reconcileCdpAttachments();
 });
@@ -151,6 +164,7 @@ async function stopListeningOnClosedTab(tabId: number): Promise<void> {
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   resetHitCountForTab(tabId);
+  clearAssertionFailuresForTab(tabId);
   void detachRulesFromClosedTabs(tabId);
   void stopListeningOnClosedTab(tabId);
   void stopSessionRecordingOnClosedTab(tabId);

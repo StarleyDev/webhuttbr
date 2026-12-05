@@ -130,7 +130,17 @@ WebHuttBr lets web developers and testers change the HTTP responses a website re
 | declarativeNetRequestWithHostAccess | `When the user clicks "Send" on a request imported from cURL, a temporary session rule adds headers the browser does not allow fetch() to set (such as Cookie and User-Agent), so the request matches the one the user copied. The rule is removed right after the request.` |
 | scripting | `On install and update, injects the extension's content scripts into tabs that were already open, so rules work there without the user reloading each tab.` |
 | Permissão de host (`<all_urls>`) | `The user decides which sites their rules apply to, so the content scripts must be able to run on any site to change the responses that site receives. They do nothing with a page unless one of the user's rules matches it or the user is recording that tab.` |
+| offscreen (opcional) | `Optional, requested only when the user turns on the "JS code" option in a rule's response body. Manifest V3 forbids eval in the service worker, so the code the user wrote for that rule runs in the extension's own sandboxed page (sandbox.html: no network, no chrome.* APIs, no access to the website), embedded in an offscreen document created on demand (reason IFRAME_SCRIPTING). Without this permission the rule is still saved but its code does not run: the original response goes through and the log says the permission is required.` |
+| userScripts (opcional) | `Optional, requested only when the user creates or turns on a JavaScript injection. The user writes a snippet that should run on pages whose URL matches a pattern they chose; chrome.userScripts is the Manifest V3 way to run user-provided code, registered in the page's MAIN world and removed as soon as the injection is turned off or deleted. Without this permission JavaScript injections are saved but do not run (CSS injections do not need it).` |
 | Código remoto | **Não** ("No, I am not using remote code"): todo o código vai no pacote. |
+
+`offscreen` e `userScripts` estão em `optional_permissions` no manifest: não aparecem na instalação
+nem numa atualização (que, por isso, não desativa a extensão esperando aceite). Quem já tinha as duas
+como obrigatórias (até a v0.3.2) continua com elas concedidas. A
+extensão pede cada uma só no clique em que a pessoa usa o recurso, depois de explicar no editor para
+que serve (aviso com o botão **Permitir**); **Configurações → Permissões** mostra o status de cada uma
+e concede ou revoga a qualquer momento. Se o formulário da loja pedir justificativa para as opcionais,
+use os textos acima.
 
 ### Uso de dados
 

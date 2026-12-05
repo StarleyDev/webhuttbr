@@ -1,8 +1,9 @@
-import { createElement, getElementById, truncateText } from '../shared/dom';
+import { createElement, getElementById, truncateText, watchIconOnlyButtonLabels } from '../shared/dom';
 import { applySavedPaletteAndWatchChanges } from '../shared/appearance';
 import { createMadeByCredit, redrawMadeByCredit } from '../shared/brand';
 import { CAPTURE_CHANNEL_NAME, getCapturedExchanges, type CaptureChannelMessage } from '../shared/capture-db';
 import { createIcon, insertIconsFromDataAttributes } from '../shared/icons';
+import { showConfirmDialog } from '../shared/app-dialog';
 import { getCurrentLanguage, loadSavedLanguage, t, translateStaticElements, watchLanguageChanges } from '../shared/i18n';
 import { getEffectiveInjections, getInjectionsForPageUrl } from '../shared/injections';
 import { isRuleApplicableToTab } from '../shared/match';
@@ -201,7 +202,10 @@ async function getBreakpointPauseCount(): Promise<number> {
 
 /** "Zerar": depois de confirmar, os atrasos ≥1 s dessas regras (e dos passos da sequência) viram 0. */
 async function clearHighDelaysOnTab(ruleIds: string[]): Promise<void> {
-  if (!confirm(t('popup.confirmClearDelays', { count: ruleIds.length }))) return;
+  if (!await showConfirmDialog({
+    title: t('dialog.clearDelaysTitle'), message: t('popup.confirmClearDelays', { count: ruleIds.length }),
+    confirmLabel: t('dialog.clearDelays'), tone: 'primary',
+  })) return;
   const ids = new Set(ruleIds);
   await updateRules((rules) => rules.map((rule) => (ids.has(rule.id) ? { ...removeHighDelaysFromRule(rule), updatedAt: Date.now() } : rule)));
 }
@@ -488,9 +492,11 @@ function createRuleItem(rule: Rule, isGroupDisabled: boolean): HTMLElement {
   return createElement('div', { class: `rule-item${isGroupDisabled ? ' is-group-disabled' : ''}${rule.enabled ? '' : ' is-off'}` },
     createElement('input', {
       type: 'checkbox', class: 'rule-check', checked: rule.enabled, title: t('popup.ruleToggleTitle'),
+      'aria-label': t('panel.ruleToggleAria', { name: rule.name || rule.match.url }),
       onchange: (e: Event) => void saveRuleEnabled(rule.id, (e.target as HTMLInputElement).checked),
     }),
-    createElement('div', { class: 'grow rule-item-body', title: `${rule.name}\n${rule.match.url}`, onclick: () => void openPanel({ rule: rule.id }) },
+    // <button> (Tab + Enter abrem a regra no painel); o CSS tira a aparência de botão.
+    createElement('button', { type: 'button', class: 'grow rule-item-body', title: `${rule.name}\n${rule.match.url}`, onclick: () => void openPanel({ rule: rule.id }) },
       createElement('span', { class: `rule-method mono ${methodClass}` }, methodLabel),
       createElement('span', { class: 'rule-name mono' }, getRuleLineLabel(rule, methodLabel)),
       isGroupDisabled ? createElement('span', { class: 'rule-group-off' }, t('popup.groupDisabled')) : null,
@@ -655,6 +661,11 @@ function addPopupEventListeners(): void {
     e.preventDefault();
     void openPanel({ view: 'listen' });
   });
+  // Galeria de cenários prontos, com a URL desta aba como sugestão.
+  getElementById('open-scenarios').addEventListener('click', (e) => {
+    e.preventDefault();
+    void openPanel({ scenarios: '1', ...(currentTab?.id !== undefined ? { scenarioTab: String(currentTab.id) } : {}) });
+  });
   // Abre o painel com uma regra nova presa a esta aba (o editor completo).
   getElementById('new-tab-rule').addEventListener('click', () => {
     if (currentTab?.id !== undefined && isCurrentTabAllowed()) void openPanel({ newForTab: String(currentTab.id) });
@@ -706,6 +717,7 @@ async function initPopup(): Promise<void> {
     translateStaticElements(); // também revela a página (sem ela, ficaria escondida)
   }
   insertIconsFromDataAttributes();
+  watchIconOnlyButtonLabels();
   getElementById('made-by').replaceWith(createMadeByCredit());
   [currentTab] = await chrome.tabs.query({ active: true, currentWindow: true });
   await renderPrivacyToggle();

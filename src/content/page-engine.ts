@@ -13,6 +13,7 @@ import {
 } from '../shared/body-transform';
 import { buildDocumentCookieAssignments, buildSetCookieValue, isSameCookieHost } from '../shared/cookies';
 import { describeFileBody, getFileBodyBytes } from '../shared/file-body';
+import { buildGraphqlSchemaMockBody } from '../shared/graphql-mock';
 import { buildHitChange } from '../shared/hit-change';
 import { RuleHitCounter } from '../shared/hit-counter';
 import { type RuleMatcher, createRuleMatcher, findMatchingRule } from '../shared/match';
@@ -40,6 +41,7 @@ import {
 } from './page-capture';
 import { installConsoleCapture } from './page-console-capture';
 import { installStreamInterception } from './page-stream-engine';
+import { createStreamConnectionRecorder } from './page-stream-capture';
 
 interface OriginalNetworkApis {
   fetch: typeof window.fetch;
@@ -328,6 +330,9 @@ export function installPageEngine(): void {
       if (rule.response.body.type === 'script') {
         script = await runRuleScriptSafely(rule, { ruleId: rule.id, hitCount, request: scriptRequest });
         body = script.result?.body ?? '';
+      } else if (rule.response.body.type === 'graphqlSchema') {
+        // Mock de GraphQL: a resposta sai da query que a página mandou (body ou ?query=).
+        body = buildGraphqlSchemaMockBody(rule.response.body, rule.graphqlSchemas, request);
       } else {
         body = fileBody ? describeFileBody(fileBody) : buildMockBody(rule.response.body);
       }
@@ -422,7 +427,10 @@ export function installPageEngine(): void {
   /** A regra precisa do body da requisição depois de escolhida? (variáveis ou ação sobre o body) */
   function isRuleUsingRequestBody(rule: PageEngineRule): boolean {
     const isScriptUsed = rule.response.body.type === 'script' || !!rule.sequence?.steps.some((step) => step.body.type === 'script');
-    return !!rule.templatesEnabled || isScriptUsed || (rule.mode === 'modify' && !!rule.request && rule.request.body.type !== 'none');
+    // O mock de GraphQL lê a query do body da requisição.
+    const isGraphqlMockUsed = rule.response.body.type === 'graphqlSchema' || !!rule.sequence?.steps.some((step) => step.body.type === 'graphqlSchema');
+    return !!rule.templatesEnabled || isScriptUsed || isGraphqlMockUsed
+      || (rule.mode === 'modify' && !!rule.request && rule.request.body.type !== 'none');
   }
 
   /** Regra como vale nesta chamada: o passo da sequência e as variáveis {{…}} trocadas. */
@@ -898,5 +906,7 @@ export function installPageEngine(): void {
     },
     reportStreamRuleHit: (rule, url, status) => reportRuleHit(rule, 'GET', url, status),
     warnStreamRuleFailure: warnRuleFailure,
+    isStreamCaptureActive: () => rulesPayload?.captureStreams === true,
+    createStreamRecorder: createStreamConnectionRecorder,
   });
 }

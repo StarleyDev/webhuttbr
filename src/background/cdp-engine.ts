@@ -24,6 +24,7 @@ import {
 import { convertHeaderObjectToEntries, isTextMimeType } from '../shared/capture-to-rule';
 import { buildSetCookieHeaders } from '../shared/cookies';
 import { describeFileBody, getBase64ByteLength, isFileBodyText } from '../shared/file-body';
+import { buildGraphqlSchemaMockBody } from '../shared/graphql-mock';
 import { buildHitChange } from '../shared/hit-change';
 import { RuleHitCounter } from '../shared/hit-counter';
 import { type RuleMatcher, convertRuleToCdpUrlPattern, createRuleMatcher, isRuleApplicableToTab } from '../shared/match';
@@ -297,9 +298,13 @@ async function buildMockResponse(params: FetchRequestPausedParams, prepared: Pre
   const fileBody = rule.response.body.type === 'file' ? rule.response.body : undefined;
   const script = await runRuleScriptSafely(prepared, params);
   // Arquivo local: os bytes vão direto (vale para binário); o Log mostra o texto ou nome e tamanho.
+  const { url, method, postData } = params.request;
   const body = rule.response.body.type === 'script'
     ? script.result?.body ?? ''
-    : fileBody ? describeFileBody(fileBody) : buildMockBody(rule.response.body);
+    : rule.response.body.type === 'graphqlSchema'
+      // Mock de GraphQL: a resposta sai da query da requisição (postData ou ?query=).
+      ? buildGraphqlSchemaMockBody(rule.response.body, rule.graphqlSchemas, { url, method, bodyText: postData })
+      : fileBody ? describeFileBody(fileBody) : buildMockBody(rule.response.body);
   const status = script.result?.status ?? rule.response.status ?? 200;
   const headers = [
     ...mergeScriptHeaders(mergeResponseHeaders([], rule, {

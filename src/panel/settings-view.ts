@@ -1,8 +1,12 @@
-/** Aba Configurações do painel: idioma, paleta de cores (Aparência) e Privacidade (Máscara LGPD). */
+/** Aba Configurações do painel: idioma, paleta de cores (Aparência), Privacidade (Máscara LGPD) e Permissões opcionais. */
 import { PALETTE_OPTIONS, type PaletteOption, applyPaletteToDocument } from '../shared/appearance';
 import { createElement, getElementById, showToast } from '../shared/dom';
-import { LANGUAGE_OPTIONS, detectBrowserLanguage, isLanguage, setCurrentLanguage, t } from '../shared/i18n';
+import { LANGUAGE_OPTIONS, type TranslationKey, detectBrowserLanguage, isLanguage, setCurrentLanguage, t } from '../shared/i18n';
 import { createIcon } from '../shared/icons';
+import {
+  OPTIONAL_PERMISSIONS, type OptionalPermission, getOptionalPermissionStates, removeOptionalPermission, requestOptionalPermission,
+  watchOptionalPermissionChanges,
+} from '../shared/optional-permissions';
 import {
   STORAGE_KEYS, getAppearance, getLanguagePreference, getPrivacySettings, removeLanguagePreference, saveAppearance, saveLanguagePreference,
   savePrivacySettings,
@@ -96,13 +100,62 @@ function createPrivacySection(privacy: PrivacySettings): HTMLElement {
   );
 }
 
+const PERMISSION_TEXT_KEYS: Record<OptionalPermission, { name: TranslationKey; description: TranslationKey }> = {
+  offscreen: { name: 'permissions.offscreenName', description: 'permissions.offscreenDescription' },
+  userScripts: { name: 'permissions.userScriptsName', description: 'permissions.userScriptsDescription' },
+};
+
+/**
+ * Permissões opcionais: status de cada uma e o botão de conceder (pedido nativo no clique) ou
+ * revogar. O cartão se redesenha pelo chrome.permissions.onAdded/onRemoved.
+ */
+function createPermissionsSection(states: Record<OptionalPermission, boolean>): HTMLElement {
+  const rows = OPTIONAL_PERMISSIONS.map((permission) => {
+    const isGranted = states[permission];
+    const keys = PERMISSION_TEXT_KEYS[permission];
+    const button = createElement('button', {
+      type: 'button', class: `btn ${isGranted ? '' : 'btn-primary'} permission-toggle`,
+      onclick: () => {
+        // Conceder: o pedido sai direto no clique (gesto do usuário), sem await antes.
+        if (!isGranted) {
+          void requestOptionalPermission(permission).then((isNowGranted) => {
+            if (!isNowGranted) showToast(t('permissions.denied'), 'error');
+          });
+          return;
+        }
+        void removeOptionalPermission(permission).then((isRemoved) => {
+          showToast(isRemoved ? t('permissions.revokedToast') : t('permissions.removeFailed'), isRemoved ? 'ok' : 'error');
+        });
+      },
+    }, isGranted ? t('permissions.revoke') : t('permissions.grant'));
+    return createElement('div', { class: 'settings-option-row permission-row', 'data-permission': permission },
+      createElement('span', { class: 'settings-option-text' },
+        createElement('span', { class: 'settings-option-stack' },
+          createElement('strong', {}, t(keys.name), ' ', createElement('code', { class: 'permission-api-name' }, permission)),
+          createElement('span', { class: 'settings-option-help' }, t(keys.description)),
+        ),
+      ),
+      createElement('span', { class: 'row permission-row-actions' },
+        createElement('span', { class: `settings-status-badge permission-status ${isGranted ? 'is-on' : ''}` },
+          isGranted ? t('permissions.granted') : t('permissions.notGranted')),
+        button,
+      ),
+    );
+  });
+  return createSettingsCard({ title: t('settings.permissions'), description: t('settings.permissionsHelp'), id: 'permissions-settings' },
+    createElement('div', { class: 'settings-option-list' }, ...rows),
+  );
+}
+
 /** Valor do seletor para "seguir o idioma do navegador" (sem chave salva). */
 const AUTOMATIC_LANGUAGE_VALUE = 'auto';
 
 let onLanguageAppliedInPanel: () => void = () => undefined;
 
 export async function renderSettingsView(): Promise<void> {
-  const [appearance, savedLanguage, privacy] = await Promise.all([getAppearance(), getLanguagePreference(), getPrivacySettings()]);
+  const [appearance, savedLanguage, privacy, permissionStates] = await Promise.all([
+    getAppearance(), getLanguagePreference(), getPrivacySettings(), getOptionalPermissionStates(),
+  ]);
   const selectPalette = async (palette: PaletteId) => {
     if (palette === appearance.palette) return;
     applyPaletteToDocument(palette); // na hora; o popup e outras abas recebem pelo storage
@@ -116,6 +169,7 @@ export async function renderSettingsView(): Promise<void> {
       createElement('h2', { class: 'settings-page-title' }, t('tab.settings')),
       createPrivacySection(privacy),
       createEnvironmentsSection(),
+      createPermissionsSection(permissionStates),
       createLanguageSection(savedLanguage, onLanguageAppliedInPanel),
       createSettingsCard({ title: t('settings.appearance'), description: t('settings.appearanceHelp') },
         createElement('div', { class: 'palette-grid' },
@@ -135,4 +189,6 @@ export function initSettingsView(onLanguageApplied: () => void): void {
     const isWatchedKeyChanged = STORAGE_KEYS.appearance in changes || STORAGE_KEYS.language in changes || STORAGE_KEYS.privacy in changes;
     if (area === 'local' && isWatchedKeyChanged) void renderSettingsView();
   });
+  // Permissão concedida ou revogada (aqui, no editor ou em chrome://extensions): atualiza o status.
+  watchOptionalPermissionChanges(() => void renderSettingsView());
 }

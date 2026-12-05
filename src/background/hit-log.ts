@@ -8,10 +8,41 @@ let pendingWrite: Promise<void> = Promise.resolve();
 /** Abas com requisição pausada por breakpoint e o painel fechado: o badge mostra ⏸ no lugar da contagem. */
 const pausedBadgeTabIds = new Set<number>();
 
+/** Trocas gravadas pela escuta com asserção falhando, por aba (o badge mostra ✕N em vermelho). */
+const assertionFailureCountByTab = new Map<number, number>();
+/** Abas cujo badge ficou vermelho (para voltar à cor padrão quando as falhas somem). */
+const redBadgeTabIds = new Set<number>();
+const BADGE_COLOR_DEFAULT = '#7c3aed';
+const BADGE_COLOR_FAILURE = '#dc2626';
+
 export async function setBadgeForTab(tabId: number): Promise<void> {
   const count = hitCountByTab.get(tabId) ?? 0;
-  const text = pausedBadgeTabIds.has(tabId) ? '⏸' : count > 0 ? String(count) : '';
+  const failures = assertionFailureCountByTab.get(tabId) ?? 0;
+  const text = pausedBadgeTabIds.has(tabId) ? '⏸' : failures > 0 ? `✕${failures}` : count > 0 ? String(count) : '';
+  const isRed = failures > 0 && !pausedBadgeTabIds.has(tabId);
+  if (isRed !== redBadgeTabIds.has(tabId)) {
+    if (isRed) redBadgeTabIds.add(tabId);
+    else redBadgeTabIds.delete(tabId);
+    await chrome.action.setBadgeBackgroundColor({ tabId, color: isRed ? BADGE_COLOR_FAILURE : BADGE_COLOR_DEFAULT }).catch(() => undefined);
+  }
   await chrome.action.setBadgeText({ tabId, text }).catch(() => undefined);
+}
+
+/** Uma troca gravada na aba falhou em alguma asserção. */
+export function addAssertionFailureForTab(tabId: number): void {
+  assertionFailureCountByTab.set(tabId, (assertionFailureCountByTab.get(tabId) ?? 0) + 1);
+  void setBadgeForTab(tabId);
+}
+
+/** Navegação ou aba fechada: zera as falhas de asserção da aba. */
+export function clearAssertionFailuresForTab(tabId: number): void {
+  if (!assertionFailureCountByTab.delete(tabId)) return;
+  void setBadgeForTab(tabId);
+}
+
+/** Escuta limpa no painel: zera as falhas de todas as abas. */
+export function clearAssertionFailuresForAllTabs(): void {
+  for (const tabId of [...assertionFailureCountByTab.keys()]) clearAssertionFailuresForTab(tabId);
 }
 
 /** Liga/desliga o ⏸ do badge da aba (breakpoint esperando o usuário). */

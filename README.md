@@ -64,6 +64,7 @@ Everything below is built, tested end to end in a real browser, and in the exten
 | **Dynamic mocks** | Turn on variables and the rule fills `{{now}}`, `{{date +1d}}`, `{{uuid}}`, `{{randomName}}`, `{{randomEmail}}`, `{{query.id}}`, `{{header.authorization}}`, `{{body.user.id}}`, `{{hit}}` or `{{vars.baseUrl}}` (from the group) on every request. |
 | **Body** | Keep it, replace it all, **change JSON fields by path** (`data.items[0].price`, `$` for the whole document), or swap with a regex. With the *Send* response, the regex shows its matches and the result live, and **Pick a field** builds the JSON path in one click. Switching between the options keeps what you typed. In *Replace*, shortcuts insert `{{…}}` variables at the cursor and a badge tells you live whether the JSON is valid. |
 | **JS code on the response** | A body option where you write a function `async (request, response, context)` that returns the new body (or `{ status, headers, body }`), to paginate, filter, sum or generate data with logic. It runs in an extension sandbox (offscreen document), never in the page: no network, no site DOM and no `chrome.*`; an error or more than 2 s keeps the original response and logs the error. **Test with the Send response** shows the result before saving. |
+| **GraphQL mock from the schema** | Paste an SDL or an introspection JSON (or load a `.graphql`/`.json` file) and a mock rule answers **any** operation on the same `/graphql` with fake data that fits the schema, built only from the requested fields (aliases, fragments, variables, batches and `GET ?query=`): `id` becomes a UUID, `email` an e-mail, `name` a name, `createdAt` a date, lists with 2–3 items; the same query and variables always get the same response, and an unknown field answers `{ errors: [...] }`. **Fixed values** by path (`Query.user.name = "Ana"`) and a query tester right in the editor. Both engines. |
 | **Status, headers, delay** | Turn a 200 into a 401, add or override headers, or hold the response for a few seconds to see your spinners. |
 | **Pause to edit, slow connection** | *Pause to edit* (CDP engine) stops the request on the way out and/or back so you change method, URL, headers, body or status live in the **Paused** tab — then continue, continue unchanged or abort (it continues by itself after 60 s). A **bandwidth limit** (slow 3G 50 kbps, 3G 200, 4G 1500) makes the body arrive bit by bit. |
 | **Cookies, User-Agent, local file** | Set or remove the **cookies sent** and set **cookies on the response** (path, max-age, SameSite); swap the **User-Agent** with a preset (iPhone, Android, Googlebot, IE11) or your own; serve a **file from disk** (up to 2 MB) as the response, with its Content-Type — a local `.js` or `.json` in place of production. With the Full engine all of it is real headers and works for scripts, images and fonts; with Page the browser only allows `document.cookie` (same host, no HttpOnly), no User-Agent, and files on fetch/XHR. |
@@ -92,6 +93,7 @@ Everything below is built, tested end to end in a real browser, and in the exten
 | **A rule in one click** | *Create rule: change response* or *mock* opens the editor with the URL, method, pattern and the **real response body** filled in — you only edit what matters. |
 | **Straight into a scenario** | Pick the group new rules go into, and a whole test scenario comes out of one recording. |
 | **Copy as cURL** | Any recorded request, ready for the terminal or a teammate. |
+| **Assertions and WebSocket/SSE** | *Assertions* checks every recorded request against your contract (status, time, header, JSON field, text in the body): failures get a ✕ in the list, a card in the inspector and a red badge on the icon; *Create assertion from this request* suggests one from real traffic. WebSocket and SSE connections are recorded too, with a message timeline and *Create mock from this connection*, which replays the received messages with the real delays. |
 | **Filter and export** | By text, type (including **GraphQL**, marked with a GQL badge), status range or only those changed by a rule; what is on screen goes out as **HAR**, which opens in DevTools and comes back through Import. The tab shows how many requests were recorded. |
 | **Record a session for a bug report** | *Record session* in the popup films the tab — a DOM video (rrweb) with its network calls and console messages — and the **Sessions** tab plays it back with both lists synced to the timeline; export it as JSON or as a self-contained **HTML player** that opens in any browser. Passwords are never recorded and the LGPD mask also covers text fields, CPF and tokens. |
 
@@ -107,14 +109,17 @@ Everything below is built, tested end to end in a real browser, and in the exten
 
 | | |
 |---|---|
+| **Ready-made scenarios** | A **Scenarios** gallery (rule list, popup and the welcome screen on install): *API down*, *error 500*, *expired session 401*, *no permission 403*, *empty list*, *slow API*, *3G connection*, *intermittent failure*, *retry (fails twice, then works)* and *rate limit 429*. Enter the URL (the current tab is suggested) and it becomes a group, already on, at the top of the list. |
 | **Groups** | One scenario per group (*Payment declined*, *Empty cart*), turned on and off at once. **Drag** a rule onto a group to move it there. |
 | **Priority** | Order is priority: the first active rule that matches wins. Arrows move a rule up and down. |
 | **A list that fits** | Search goes deep: name, URL, response headers, body content, GraphQL operation and header/query conditions. Filter by scope, *active only*, *mock or network failure* or *with delay*, and drag the list's edge to make it wider. `Ctrl/⌘+K` jumps to the search of the current tab. |
 | **Risky rules warning** | With the extension on, an amber strip below the header lists active rules with a delay of 1 s or more or a simulated network failure — click a name to open the rule, or hide it until the list changes. |
+| **Confirmations in the extension's look** | Delete, discard and group/collection names ask in a window of the extension itself (also in the popup), not the browser's grey box: `Enter` confirms, `Esc` cancels, and when something gets deleted the focus starts on *Cancel*. |
 | **Group variables** | `{{vars.baseUrl}}`, `{{vars.token}}`: one set per group. Change a value and every rule in the group follows (dev → staging). |
 | **Environments** | Create as many as you want (Dev, Staging, Localhost…) with variables like `{{env.baseUrl}}` and pick the active one at the top of the panel: every rule with variables switches right away, without saving any. |
 | **Export / import** | Every rule and group in one JSON file, or **just one group** to send a scenario to a teammate. Imports are checked field by field; incomplete rules are skipped and counted. **Import a HAR** from DevTools and every fetch/XHR call becomes a mock, in a new group that starts off. |
 | **Import from other apps** | **Requestly** rules (Redirect, Headers, Modify Response/Request Body, Query Param, Delay, Cancel, User-Agent), **ModHeader** profiles (headers and cookies), **Charles** **Map Remote** and **Rewrite** (.xml/.config) and **Postman v2.1** collections (a request with a response example becomes a mock). They come into new groups that start off; what has no match is listed in a report. |
+| **Mocks from OpenAPI / Swagger** | Import an **OpenAPI 3.0/3.1** or **Swagger 2.0** contract (JSON or YAML), pick the operations from a list (tag, method, path, "select all") and each one becomes a mock: a path with `{parameter}` becomes a regex, 2xx status, `Content-Type` and the example body (or one generated from the schema, with `{{uuid}}`/`{{date}}`). A new group that starts off, named after the API and its version; contract host or any host. |
 | **API collections** | A **Collections** tab with saved requests outside the rules: the same request card (Params, Headers, Body, Send), "Create rule from this request", "Save to collection…" from a rule card or from Listen, import (own format or Postman v2.1) and export with the LGPD Mask. |
 | **Long lists stay short** | Headers, params and JSON operations show six rows and scroll the rest, so a request with twenty headers does not push the editor away. |
 | **Log** | Every response changed in this browser session, with the rule that acted. Click to see **before × after**: original status, redirect and the body line by line. **Export log (JSON)** downloads the entries; the tab shows how many there are. |
@@ -140,6 +145,10 @@ at the right place — the panel you already have open is reused, not duplicated
 the panel and popup · **seven color palettes**, with *Capybara*, the mascot's orange, as the
 default · a **Help** tab that explains every part and its limits, one click from the **?** in the popup.
 
+**Keyboard and contrast:** every action is reachable with Tab and a visible focus ring, ↑/↓ walk the
+rule list, Enter opens a rule, Esc closes menus, and all seven palettes pass WCAG AA contrast
+(checked by `scripts/contrast-check.mjs` on every `npm run check`).
+
 ## Your data stays yours
 
 WebHuttBr has no backend. Rules, recordings and the log live in this browser's extension storage
@@ -156,6 +165,7 @@ request card).
 - **LGPD mask (on by default).** CPF numbers, Bearer/JWT tokens and credential headers are masked in
   copied cURL, the Listen HAR, exported rules' cURL and the Log. The page still receives the original
   data. Toggle it with the **LGPD** button in the header, in Settings or with `Alt+L`.
+- **Permissions only when used.** *JS code* (`offscreen`) and JS injections (`userScripts`) are optional permissions: the browser asks the first time you click **Allow** in the editor, and **Settings → Permissions** shows, grants or revokes each one.
 
 ## Help
 

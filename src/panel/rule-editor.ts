@@ -1,6 +1,7 @@
 import { getDomainPatternFromUrl, getWildcardDomainPattern } from '../shared/domain-scope';
 import { createElement } from '../shared/dom';
 import { createIcon } from '../shared/icons';
+import { showPromptDialog } from '../shared/app-dialog';
 import { t, type TranslationKey } from '../shared/i18n';
 import { NETWORK_FAILURE_REASONS } from '../shared/rule-validation';
 import { createEmptyStreamMock } from '../shared/stream-mock';
@@ -54,10 +55,34 @@ function renderSegmented<T extends string>(
       createElement('button', {
         type: 'button',
         class: option.value === current ? 'active' : '',
+        'aria-pressed': String(option.value === current),
         title: option.title,
         onclick: () => onSelect(option.value),
       }, option.label),
     ),
+  );
+}
+
+/**
+ * Modo da regra: grade 2×2 de cartões (título + 1 linha de descrição), que cabe na coluna estreita
+ * do editor sem quebrar os rótulos. A descrição vai em `data-description` (desenhada pelo CSS): o
+ * texto do botão continua só o título. Mantém `.segmented` e `button.active`.
+ */
+function renderModeCards(
+  options: Array<{ value: RuleMode; label: string; description: string; title: string }>,
+  current: RuleMode,
+  onSelect: (value: RuleMode) => void,
+): HTMLElement {
+  return createElement('div', { class: 'segmented mode-cards', role: 'group', 'aria-label': t('editor.mode') },
+    ...options.map((option) => createElement('button', {
+      type: 'button',
+      class: `mode-card ${option.value === current ? 'active' : ''}`,
+      'aria-pressed': String(option.value === current),
+      'data-mode': option.value,
+      'data-description': option.description,
+      title: option.title,
+      onclick: () => onSelect(option.value),
+    }, option.label)),
   );
 }
 
@@ -172,6 +197,7 @@ function renderResponseEditor(
         sampleLabel: t('editor.sampleResponse'),
         areTemplatesEnabled: !!draft.templatesEnabled,
         isScriptAllowed: true,
+        isGraphqlSchemaAllowed: draft.mode === 'mock',
         getScriptTestInput: () => getScriptTestInput(draft, 1, attachRuntimeVariables),
       }),
     ),
@@ -277,7 +303,9 @@ function renderGroupEditor(draft: Rule, options: RuleEditorOptions, commitDraftC
     onchange: async (e: Event) => {
       const value = (e.target as HTMLSelectElement).value;
       if (value === NEW_GROUP_VALUE) {
-        const name = prompt(t('editor.promptNewGroup'))?.trim();
+        const name = await showPromptDialog({
+          title: t('dialog.newGroupTitle'), label: t('editor.promptNewGroup'), confirmLabel: t('dialog.createGroup'),
+        });
         if (name) draft.groupId = (await options.onCreateGroup(name)).id;
       } else {
         draft.groupId = value || undefined;
@@ -374,12 +402,12 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
     ),
     createElement('div', { class: 'stack editor-mode' },
       createElement('span', { class: 'editor-label' }, t('editor.mode')),
-      renderSegmented<RuleMode>(
+      renderModeCards(
         [
-          { value: 'modify', label: t('editor.modeModify') },
-          { value: 'mock', label: t('editor.modeMock') },
-          { value: 'fail', label: t('editor.modeFail') },
-          { value: 'stream', label: t('editor.modeStream'), title: t('editor.modeStreamTitle') },
+          { value: 'modify', label: t('editor.modeModify'), description: t('editor.modeModifyShort'), title: modeHelp.modify },
+          { value: 'mock', label: t('editor.modeMock'), description: t('editor.modeMockShort'), title: modeHelp.mock },
+          { value: 'fail', label: t('editor.modeFail'), description: t('editor.modeFailShort'), title: modeHelp.fail },
+          { value: 'stream', label: t('editor.modeStream'), description: t('editor.modeStreamShort'), title: t('editor.modeStreamTitle') },
         ],
         draft.mode,
         (mode) => {
@@ -388,7 +416,6 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
           if (mode === 'stream') draft.stream ??= createEmptyStreamMock();
           commitDraftChange();
         },
-        true,
       ),
       createElement('span', { class: 'help' }, modeHelp[draft.mode]),
     ),

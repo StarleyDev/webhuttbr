@@ -17,6 +17,9 @@ function check(name, condition, detail = '') {
   console.log(`${condition ? '✅' : '❌'} ${name}${detail ? ` — ${detail}` : ''}`);
 }
 
+// Conexões que chegaram ao servidor de verdade (o mock criado da escuta não pode conectar).
+let wsRealConnections = 0;
+let sseRealConnections = 0;
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/session-page') {
@@ -51,6 +54,7 @@ const server = http.createServer((req, res) => {
     res.end(JSON.stringify({ code }));
   } else if (url.pathname === '/sse-real') {
     // SSE de verdade para o modify de stream: uma mensagem padrão e uma com evento nomeado.
+    sseRealConnections++;
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
     res.write('data: tick 1\n\n');
     res.write('event: preco\ndata: {"price":1}\n\n');
@@ -90,6 +94,7 @@ server.on('upgrade', (req, socket) => {
     socket.destroy();
     return;
   }
+  wsRealConnections++;
   const accept = createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
   socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
   sendWebSocketText(socket, JSON.stringify({ price: 1, item: 'a' }));
@@ -136,6 +141,26 @@ try {
   // As páginas da extensão no headless dizem en-US mesmo com --lang: fixa o português,
   // que é o idioma dos textos conferidos abaixo (a seção 16 testa a troca para inglês).
   await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.language': 'pt-BR' }));
+
+  // A instalação abre o painel na boas-vindas. Fecha logo (pelo X, que grava a chave): as checagens
+  // seguintes contam e reaproveitam abas do painel. A tela é testada na seção "Boas-vindas e cenários".
+  let installWelcome = { found: false };
+  for (let attempt = 0; attempt < 25 && !installWelcome.found; attempt++) {
+    const welcomePage = (await browser.pages()).find((p) => p.url().includes('/panel.html'));
+    if (welcomePage) {
+      const isOpen = await welcomePage.waitForSelector('dialog.welcome-dialog[open]', { timeout: 3000 }).then(() => true).catch(() => false);
+      if (isOpen) await welcomePage.click('#welcome-close');
+      await delay(200);
+      const dismissed = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.welcomeDismissed'))['webhutt.welcomeDismissed']);
+      installWelcome = { found: true, isOpen, dismissed };
+      await welcomePage.close();
+    } else {
+      await delay(200);
+    }
+  }
+  check('instalação: abre o painel na boas-vindas; o X fecha e grava a chave', installWelcome.isOpen && installWelcome.dismissed === true,
+    JSON.stringify(installWelcome));
+  await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.welcomeDismissed': true }));
   const setRules = (rules) => worker.evaluate((r) => chrome.storage.local.set({ 'webhutt.rules': r }), rules);
   const getTabId = (urlPart) =>
     worker.evaluate(async (part) => (await chrome.tabs.query({})).find((t) => t.url?.includes(part))?.id, urlPart);
@@ -769,7 +794,12 @@ try {
     const tabPopup = await browser.newPage();
     const tabPopupErrors = [];
     tabPopup.on('pageerror', (e) => tabPopupErrors.push(e.message));
-    tabPopup.on('dialog', (dialog) => void dialog.accept());
+    // Nenhuma janela nativa: o "Zerar" pergunta na janela própria da extensão.
+    const tabPopupNativeDialogs = [];
+    tabPopup.on('dialog', (dialog) => {
+      tabPopupNativeDialogs.push(dialog.type());
+      void dialog.dismiss();
+    });
     await tabPopup.setViewport({ width: 376, height: 900 });
     await tabPopup.goto(`chrome-extension://${extensionId}/popup.html`);
     await pageB.bringToFront();
@@ -785,10 +815,26 @@ try {
       && hazardState.tabId === `#${tabB}` && hazardState.badge === '+2500ms', JSON.stringify(hazardState));
     await tabPopup.screenshot({ path: path.join(screenshotDir, 'popup-aviso.png'), fullPage: true });
 
-    // O Chrome segura o confirm() de aba em segundo plano: traz o popup para a frente (a "aba atual"
-    // já foi lida ao abrir, então continua sendo a aba B).
+    // A "aba atual" já foi lida ao abrir, então continua sendo a aba B com o popup na frente.
     await tabPopup.bringToFront();
     await tabPopup.click('#clear-high-delays');
+    await tabPopup.waitForSelector('dialog.app-dialog[open]', { timeout: 3000 });
+    const popupDialogLayout = await tabPopup.evaluate(() => {
+      const rect = document.querySelector('dialog.app-dialog').getBoundingClientRect();
+      return {
+        left: Math.round(rect.left), right: Math.round(rect.right), width: Math.round(rect.width),
+        title: document.querySelector('.app-dialog-title')?.textContent,
+        message: document.querySelector('.app-dialog-message')?.textContent,
+        buttons: [...document.querySelectorAll('.app-dialog-actions .btn')].map((b) => b.textContent),
+      };
+    });
+    check('popup: "Zerar" pergunta na janela própria, que cabe em 376 px',
+      popupDialogLayout.left >= 0 && popupDialogLayout.right <= 376 && popupDialogLayout.width >= 300
+        && popupDialogLayout.title === 'Zerar atrasos altos' && popupDialogLayout.message.includes('1 regra')
+        && popupDialogLayout.buttons.join('|') === 'Cancelar|Zerar', JSON.stringify(popupDialogLayout));
+    await delay(200); // fim da animação de entrada
+    await tabPopup.screenshot({ path: path.join(screenshotDir, 'popup-janela-zerar.png') });
+    await tabPopup.click('[data-dialog-action="confirm"]');
     await delay(500);
     const [clearedRule] = await readStoredRules();
     check('popup: "Zerar" zera os atrasos ≥1 s da regra e dos passos da sequência', clearedRule.delayMs === 0
@@ -826,6 +872,7 @@ try {
       JSON.stringify(popupLayout));
     await tabPopup.screenshot({ path: path.join(screenshotDir, 'popup.png'), fullPage: true });
     check('popup: sem erros de JavaScript no redesenho', tabPopupErrors.length === 0, tabPopupErrors.join(' | '));
+    check('popup: nenhuma janela nativa do navegador', tabPopupNativeDialogs.length === 0, tabPopupNativeDialogs.join(', '));
     // Por último: o popup se fecha sozinho depois de abrir o painel.
     // "+ Regra na aba" abre o painel (editor completo) com uma regra nova presa a esta aba.
     const tabRulePanelTarget = browser.waitForTarget((target) => target.url().includes('panel.html')
@@ -1199,6 +1246,8 @@ try {
   check('UI/editor: modo WebSocket/SSE mostra as mensagens com atraso, evento e conteúdo',
     streamEditor.activeMode === 'WebSocket / SSE' && streamEditor.messages === 2 && streamEditor.events.join() === ',preco'
       && streamEditor.data[1] === '{"preco":5}' && !streamEditor.hasSequence, JSON.stringify(streamEditor));
+  // Rola até o botão: na borda de baixo ele fica sob a barra fixa de Salvar (o clique cairia nela).
+  await streamPanel.$eval('.stream-add-message', (el) => el.scrollIntoView({ block: 'center' }));
   await streamPanel.click('.stream-add-message');
   await delay(200);
   const messagesAfterAdd = await streamPanel.$$eval('.stream-message', (items) => items.length);
@@ -1218,6 +1267,58 @@ try {
   await cdpStreamPanel.close();
   await worker.evaluate(() => chrome.storage.session.remove('webhutt.editorDraft'));
   await setRules([]);
+
+  /** Permissão opcional concedida? (offscreen = Código JS; userScripts = injeções JS) */
+  const hasOptionalPermission = (name) => worker.evaluate((n) => chrome.permissions.contains({ permissions: [n] }), name);
+
+  // ── Permissões opcionais: sem "offscreen" o Código JS não roda e a resposta segue original ──
+  {
+    const startStates = { offscreen: await hasOptionalPermission('offscreen'), userScripts: await hasOptionalPermission('userScripts') };
+    check('permissões: offscreen e userScripts são opcionais (começam sem conceder)', !startStates.offscreen && !startStates.userScripts,
+      JSON.stringify(startStates));
+    const noPermissionCode = "return { trocado: true }";
+    const readPermissionError = async (ruleName) => {
+      const hits = await worker.evaluate(async () => (await chrome.storage.session.get('webhutt.hitLog'))['webhutt.hitLog'] ?? []);
+      return hits.find((hit) => hit.ruleName === ruleName)?.change?.scriptError ?? '';
+    };
+    for (const engine of ['page', 'cdp']) {
+      const ruleName = `script sem permissão ${engine}`;
+      await setRules([makeRule({ name: ruleName, engine, match: { url: '/api/data?sem-permissao', matchType: 'contains', methods: [] },
+        response: { headers: [], body: { type: 'script', code: noPermissionCode } } })]);
+      if (engine === 'page') await pageB.reload();
+      await delay(engine === 'page' ? 300 : 800);
+      const body = await pageB.evaluate(() => fetch('/api/data?sem-permissao=1').then((r) => r.json()));
+      await delay(300);
+      const scriptError = await readPermissionError(ruleName);
+      // O service worker do headless fala inglês (como as outras mensagens de erro do código).
+      check(`${engine}: Código JS sem a permissão segue com a resposta original e o Log diz "permissão necessária"`,
+        body.user?.name === 'Ana' && body.trocado === undefined && /^(Permissão necessária|Permission required)/.test(scriptError), JSON.stringify({ body, scriptError }));
+    }
+    // Editor: o aviso explica e o "Permitir" faz o pedido nativo no clique (o headless aceita sozinho).
+    const permissionRule = makeRule({ name: 'código JS sem permissão', match: { url: '/api/data', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'script', code: noPermissionCode } } });
+    await setRules([permissionRule]);
+    const permissionPanel = await browser.newPage();
+    await permissionPanel.setViewport({ width: 1400, height: 1100 });
+    const permissionPanelErrors = [];
+    permissionPanel.on('pageerror', (e) => permissionPanelErrors.push(e.message));
+    await permissionPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${permissionRule.id}`);
+    await delay(500);
+    const isScriptNoticeShown = await permissionPanel.$('.permission-notice[data-permission="offscreen"]') !== null;
+    check('UI/código JS: sem a permissão, o editor mostra o aviso com "Permitir"', isScriptNoticeShown);
+    if (isScriptNoticeShown) {
+      const scriptNotice = await permissionPanel.$('.permission-notice[data-permission="offscreen"]');
+      await scriptNotice.scrollIntoView();
+      await scriptNotice.screenshot({ path: path.join(screenshotDir, 'editor-codigo-js-permissao.png') });
+      await permissionPanel.click('.permission-notice[data-permission="offscreen"] .permission-notice-allow');
+      await delay(600);
+    }
+    const isScriptNoticeGone = await permissionPanel.$('.permission-notice[data-permission="offscreen"]') === null;
+    check('UI/código JS: "Permitir" concede a permissão e o aviso some', await hasOptionalPermission('offscreen') && isScriptNoticeGone);
+    check('UI/permissão: sem erros de JavaScript', permissionPanelErrors.length === 0, permissionPanelErrors.join(' | '));
+    await permissionPanel.close();
+    await setRules([]);
+  }
 
   // ── Código JS na resposta: sandbox (offscreen) nos dois motores, erro e tempo esgotado ──
   {
@@ -1367,13 +1468,16 @@ try {
     await injPanel.goto(`chrome-extension://${extensionId}/panel.html`);
     await delay(500);
     // Injeção CSS criada pelo editor (salvamento automático ao sair do campo).
-    await injPanel.click('#new-injection');
+    // A lista é redesenhada quando o painel termina de carregar: clica no botão que existir na hora.
+    await injPanel.waitForSelector('#new-injection');
+    await injPanel.evaluate(() => document.querySelector('#new-injection')?.click());
     await injPanel.waitForSelector('.injection-editor', { timeout: 3000 });
     await injPanel.click('.injection-editor .editor-title-input', { clickCount: 3 });
     await injPanel.keyboard.type('Título vermelho');
     await injPanel.type('.injection-pattern', '/page?inj=');
     await injPanel.type('.injection-code', '#t { color: rgb(255, 0, 0) !important; }');
-    await injPanel.click('.injection-editor h3');
+    // Sair do campo dispara o salvamento; o editor pode ser redesenhado, então não clica num nó dele.
+    await injPanel.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined));
     await delay(1600);
     const [cssInjection] = await getInjections();
     check('injeção/editor: CSS novo salvo sozinho ao sair do campo', cssInjection?.kind === 'css' && cssInjection.name === 'Título vermelho'
@@ -1422,6 +1526,17 @@ try {
     await delay(400);
     await injPanel.evaluate(() => [...document.querySelectorAll('.injection-row')].find((row) => row.textContent.includes('Flag no localStorage'))?.click());
     await delay(300);
+    // Primeiro a permissão opcional "userScripts" (aviso com "Permitir"); depois a chave do navegador.
+    const jsNotices = await injPanel.evaluate(() => ({
+      permission: !!document.querySelector('.permission-notice[data-permission="userScripts"]'),
+      steps: !!document.querySelector('.injection-blocked'),
+    }));
+    check('injeção/JS: sem a permissão opcional, o editor mostra o aviso com "Permitir" (antes do passo a passo)',
+      jsNotices.permission && !jsNotices.steps, JSON.stringify(jsNotices));
+    await injPanel.screenshot({ path: path.join(screenshotDir, 'painel-injecao-js-permissao.png') });
+    await injPanel.click('.permission-notice[data-permission="userScripts"] .permission-notice-allow');
+    await delay(600);
+    check('injeção/JS: "Permitir" concede a permissão userScripts', await hasOptionalPermission('userScripts'));
     const isNoticeShown = await injPanel.$('.injection-blocked') !== null;
     check('injeção/JS: sem "Permitir scripts de usuário", o editor mostra o aviso com o passo a passo', isNoticeShown);
     await injPanel.screenshot({ path: path.join(screenshotDir, 'painel-injecao-js-bloqueada.png') });
@@ -1489,7 +1604,11 @@ try {
     await importPanel.setViewport({ width: 1400, height: 900 });
     const importErrors = [];
     importPanel.on('pageerror', (e) => importErrors.push(e.message));
-    importPanel.on('dialog', (dialog) => void dialog.accept(dialog.type() === 'prompt' ? 'Minha API' : undefined));
+    const importNativeDialogs = [];
+    importPanel.on('dialog', (dialog) => {
+      importNativeDialogs.push(dialog.type());
+      void dialog.dismiss();
+    });
     await importPanel.goto(`chrome-extension://${extensionId}/panel.html`);
     await delay(300);
     await (await importPanel.$('#import-file')).uploadFile(requestlyPath);
@@ -1529,6 +1648,10 @@ try {
     // Coleções: cria coleção, requisição, Enviar e confere a resposta.
     await importPanel.click('.view-tabs .btn[data-view="collections"]');
     await importPanel.click('#new-collection');
+    // Nome da coleção na janela própria: o campo já vem com o nome padrão selecionado.
+    await importPanel.waitForSelector('dialog.app-dialog [data-dialog-field="value"]', { timeout: 3000 });
+    await importPanel.keyboard.type('Minha API');
+    await importPanel.click('dialog.app-dialog [data-dialog-action="confirm"]');
     await importPanel.waitForSelector('.collection-card [data-action="add-request"]', { timeout: 3000 });
     await importPanel.click('.collection-card [data-action="add-request"]');
     await importPanel.waitForSelector('#collection-editor .pm-url', { timeout: 3000 });
@@ -1564,6 +1687,7 @@ try {
     const afterSave = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.apiCollections'))['webhutt.apiCollections']);
     check('regra: "Salvar na coleção…" guarda a requisição na coleção escolhida', afterSave?.[0]?.requests.length === 2, JSON.stringify(afterSave?.[0]?.requests.map((r) => r.name)));
     check('importar/coleções: sem erros de JavaScript', importErrors.length === 0, importErrors.join(' | '));
+    check('importar/coleções: nenhuma janela nativa do navegador', importNativeDialogs.length === 0, importNativeDialogs.join(', '));
     await importPanel.close();
     await worker.evaluate(() => chrome.storage.local.remove('webhutt.apiCollections'));
     await worker.evaluate(() => chrome.storage.session.remove('webhutt.editorDraft'));
@@ -1870,6 +1994,908 @@ try {
     check('editor/breakpoint: sem erros de JavaScript', editorErrors.length === 0, editorErrors.join(' | '));
     await editorPanel.close();
     await slowPage.close();
+    await setRules([]);
+  }
+
+  // ── Permissões opcionais nas Configurações: status, revogar e conceder de novo ──
+  {
+    const settingsPanel = await browser.newPage();
+    await settingsPanel.setViewport({ width: 1400, height: 1100 });
+    const settingsPanelErrors = [];
+    settingsPanel.on('pageerror', (e) => settingsPanelErrors.push(e.message));
+    await settingsPanel.goto(`chrome-extension://${extensionId}/panel.html`);
+    await delay(400);
+    await settingsPanel.click('.view-tabs .btn[data-view="settings"]');
+    await delay(400);
+    const readPermissionRows = () => settingsPanel.$$eval('#permissions-settings .permission-row', (rows) => rows.map((row) => ({
+      permission: row.dataset.permission, status: row.querySelector('.permission-status')?.textContent, button: row.querySelector('.permission-toggle')?.textContent,
+    })));
+    const grantedRows = await readPermissionRows();
+    check('permissões/Configurações: lista offscreen e userScripts como concedidas',
+      grantedRows.map((row) => `${row.permission}:${row.status}:${row.button}`).join() === 'offscreen:Concedida:Revogar,userScripts:Concedida:Revogar',
+      JSON.stringify(grantedRows));
+    await (await settingsPanel.$('#permissions-settings')).screenshot({ path: path.join(screenshotDir, 'configuracoes-permissoes.png') });
+    // Uma injeção JS registrada, para ver o service worker desfazer e refazer o registro com a permissão.
+    const permissionInjection = {
+      id: 'injecao-permissao', name: 'Permissão', enabled: true, match: { url: '/page?perm=', matchType: 'contains' }, kind: 'js',
+      code: 'window.__perm = 1;', runAt: 'document_idle', createdAt: Date.now(), updatedAt: Date.now(),
+    };
+    await worker.evaluate((i) => chrome.storage.local.set({ 'webhutt.injections': [i] }), permissionInjection);
+    await delay(500);
+    // Sem a permissão, o getScripts lança na hora ("not available in this context").
+    const readUserScriptIds = () => worker.evaluate(async () => {
+      try {
+        return (await chrome.userScripts.getScripts()).map((script) => script.id);
+      } catch {
+        return 'sem API';
+      }
+    });
+    const idsBeforeRevoke = await readUserScriptIds();
+    await settingsPanel.click('#permissions-settings .permission-row[data-permission="userScripts"] .permission-toggle');
+    await delay(600);
+    const revokedRow = (await readPermissionRows()).find((row) => row.permission === 'userScripts');
+    const idsAfterRevoke = await readUserScriptIds();
+    check('permissões/userScripts: revogar desfaz os registros', Array.isArray(idsBeforeRevoke) && idsBeforeRevoke.includes('webhuttbr-injection-injecao-permissao')
+      && (idsAfterRevoke === 'sem API' || idsAfterRevoke.length === 0), JSON.stringify({ idsBeforeRevoke, idsAfterRevoke }));
+    check('permissões/Configurações: "Revogar" tira a permissão e o status muda',
+      !(await hasOptionalPermission('userScripts')) && revokedRow?.status === 'Não concedida' && revokedRow?.button === 'Conceder', JSON.stringify(revokedRow));
+    await settingsPanel.click('#permissions-settings .permission-row[data-permission="userScripts"] .permission-toggle');
+    await delay(600);
+    const regrantedRow = (await readPermissionRows()).find((row) => row.permission === 'userScripts');
+    const idsAfterGrant = await readUserScriptIds();
+    check('permissões/userScripts: conceder de novo sincroniza os scripts', Array.isArray(idsAfterGrant)
+      && idsAfterGrant.includes('webhuttbr-injection-injecao-permissao'), JSON.stringify(idsAfterGrant));
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.injections': [] }));
+    check('permissões/Configurações: "Conceder" pede de novo no clique', await hasOptionalPermission('userScripts') && regrantedRow?.status === 'Concedida',
+      JSON.stringify(regrantedRow));
+    check('permissões/Configurações: sem erros de JavaScript', settingsPanelErrors.length === 0, settingsPanelErrors.join(' | '));
+    await settingsPanel.close();
+  }
+
+  // ── Escuta: asserções (passa e falha, badge, criar da requisição) e gravação de WebSocket/SSE com "Criar mock" ──
+  {
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.trafficAssertions': [
+      {
+        id: 'assert-ok', name: 'contrato ok', enabled: true, match: { url: 'assercao=ok', matchType: 'contains', methods: ['GET'] },
+        checks: [{ type: 'status', statuses: '2xx' }, { type: 'jsonField', path: 'user.name', condition: 'equals', value: '"Ana"' },
+          { type: 'jsonField', path: 'price', condition: 'type', valueType: 'number' }],
+        createdAt: 1, updatedAt: 1,
+      },
+      {
+        id: 'assert-falha', name: 'contrato falha', enabled: true, match: { url: 'assercao=falha', matchType: 'contains', methods: [] },
+        checks: [{ type: 'status', statuses: '2xx' }, { type: 'jsonField', path: 'code', condition: 'type', valueType: 'string' },
+          { type: 'header', name: 'content-type', value: 'application/json' }],
+        createdAt: 1, updatedAt: 1,
+      },
+    ] }));
+    const assertPanel = await browser.newPage();
+    await assertPanel.setViewport({ width: 1400, height: 1000 });
+    const assertErrors = [];
+    assertPanel.on('pageerror', (e) => assertErrors.push(e.message));
+    await assertPanel.goto(`chrome-extension://${extensionId}/panel.html?view=listen`);
+    // Começa com a escuta vazia (as seções anteriores gravaram outras requisições).
+    await assertPanel.evaluate(() => new Promise((resolve) => {
+      const open = indexedDB.open('webhutt-capture');
+      // Banco ainda não criado: não cria aqui (sem as stores, a extensão não conseguiria gravar).
+      open.onupgradeneeded = () => open.transaction.abort();
+      open.onerror = () => resolve();
+      open.onsuccess = () => {
+        const tx = open.result.transaction(['exchanges', 'bodies'], 'readwrite');
+        tx.objectStore('exchanges').clear();
+        tx.objectStore('bodies').clear();
+        tx.oncomplete = () => { open.result.close(); resolve(); };
+      };
+    }));
+    const assertPage = await browser.newPage();
+    const assertPageErrors = [];
+    assertPage.on('pageerror', (e) => assertPageErrors.push(e.message));
+    await assertPage.goto(`${origin}/page?aba=assercoes`);
+    const assertTabId = await getTabId('aba=assercoes');
+    await worker.evaluate((tabId) => chrome.storage.session.set({
+      'webhutt.listenState': { active: true, engine: 'page', scope: { type: 'tab', tabId }, startedAt: Date.now() },
+    }), assertTabId);
+    await delay(400);
+    const recorded = await assertPage.evaluate(async () => {
+      await fetch('/api/data?assercao=ok').then((r) => r.text());
+      await fetch('/api/status?code=500&assercao=falha').then((r) => r.text());
+      const ws = await new Promise((resolve) => {
+        const received = [];
+        const socket = new WebSocket('/ws-real');
+        socket.onmessage = (e) => {
+          received.push(e.data);
+          if (received.length === 2) {
+            socket.send('ola servidor');
+            setTimeout(() => socket.close(), 150);
+          }
+        };
+        socket.onclose = () => resolve(received);
+        setTimeout(() => resolve([...received, 'timeout']), 3000);
+      });
+      const sse = await new Promise((resolve) => {
+        const received = [];
+        const source = new EventSource('/sse-real');
+        const collect = (e) => {
+          received.push(`${e.type}:${e.data}`);
+          if (received.length === 2) { source.close(); resolve(received); }
+        };
+        source.onmessage = collect;
+        source.addEventListener('preco', collect);
+        setTimeout(() => resolve([...received, 'timeout']), 3000);
+      });
+      return { ws, sse };
+    });
+    check('escuta/stream: a página recebe WebSocket e SSE normalmente com a escuta ligada',
+      recorded.ws.join('|') === '{"price":1,"item":"a"}|tick 2' && recorded.sse.join('|') === 'message:tick 1|preco:{"price":1}', JSON.stringify(recorded));
+    await delay(900);
+    const badgeText = await worker.evaluate((tabId) => chrome.action.getBadgeText({ tabId }), assertTabId);
+    check('asserções: badge do ícone mostra ✕ na aba com falha', badgeText === '✕1', badgeText);
+
+    const captures = await assertPanel.evaluate(() => new Promise((resolve) => {
+      const open = indexedDB.open('webhutt-capture');
+      open.onsuccess = () => {
+        const tx = open.result.transaction(['exchanges', 'bodies']);
+        const all = tx.objectStore('exchanges').getAll();
+        const bodies = tx.objectStore('bodies').getAll();
+        tx.oncomplete = () => { open.result.close(); resolve({ exchanges: all.result, bodies: bodies.result }); };
+      };
+    }));
+    const wsCapture = captures.exchanges.find((e) => e.resourceType === 'websocket');
+    const sseCapture = captures.exchanges.find((e) => e.resourceType === 'eventsource');
+    const wsMessages = captures.bodies.find((b) => b.id === wsCapture?.id)?.streamMessages ?? [];
+    const sseMessages = captures.bodies.find((b) => b.id === sseCapture?.id)?.streamMessages ?? [];
+    check('escuta/WebSocket: conexão gravada com mensagens recebidas e enviadas, fechada',
+      wsCapture?.stream?.protocol === 'websocket' && wsCapture.stream.isOpen === false && wsCapture.stream.closeCode === 1005
+        && wsMessages.map((m) => `${m.direction}:${m.data}`).join('|') === 'in:{"price":1,"item":"a"}|in:tick 2|out:ola servidor',
+      JSON.stringify({ stream: wsCapture?.stream, wsMessages }));
+    check('escuta/SSE: conexão gravada com o evento nomeado',
+      sseCapture?.stream?.protocol === 'sse' && sseMessages.map((m) => `${m.event ?? 'message'}:${m.data}`).join('|') === 'message:tick 1|preco:{"price":1}',
+      JSON.stringify({ stream: sseCapture?.stream, sseMessages }));
+
+    // O painel ficou atrás da página de teste: sem foco, o clique do puppeteer espera um quadro que não vem.
+    await assertPanel.bringToFront();
+    await assertPanel.reload();
+    await delay(800);
+    const listState = await assertPanel.evaluate(() => {
+      const items = [...document.querySelectorAll('#listen-list .listen-item')];
+      const find = (part) => items.find((item) => item.querySelector('.listen-item-url')?.textContent.includes(part));
+      return {
+        okBadge: find('assercao=ok')?.querySelector('.listen-assertion-badge')?.textContent ?? null,
+        failBadge: find('assercao=falha')?.querySelector('.listen-assertion-badge')?.textContent ?? null,
+        streamMethods: items.map((item) => item.querySelector('.listen-method')?.textContent).filter((m) => m === 'WS' || m === 'SSE').sort().join(),
+        tabFailures: document.querySelector('.view-tabs .btn[data-view="listen"]')?.dataset.failures,
+        chip: [...document.querySelectorAll('#listen-quick-filters .listen-chip')].map((chip) => chip.textContent).find((text) => text.includes('Asserções')),
+      };
+    });
+    check('asserções: selo ✕ na requisição que falha, nada na que passa, e contador na aba Escuta',
+      listState.failBadge === '✕ 2' && listState.okBadge === null && listState.tabFailures === '1' && listState.chip === '✕ Asserções (1)',
+      JSON.stringify(listState));
+    check('escuta/stream: conexões aparecem na lista como WS e SSE', listState.streamMethods === 'SSE,WS', listState.streamMethods);
+
+    const clickListItem = (part) => assertPanel.evaluate((p) => {
+      [...document.querySelectorAll('#listen-list .listen-item')].find((item) => item.querySelector('.listen-item-url')?.textContent.includes(p))?.click();
+    }, part);
+    await clickListItem('assercao=falha');
+    await delay(400);
+    const failCard = await assertPanel.evaluate(() => ({
+      fails: [...document.querySelectorAll('.listen-assertions-card .listen-assertion-check-result.is-fail')].map((row) => row.textContent),
+      passes: document.querySelectorAll('.listen-assertions-card .listen-assertion-check-result.is-pass').length,
+    }));
+    check('asserções/inspetor: cartão mostra cada check ✓/✕ com o motivo',
+      failCard.fails.length === 2 && failCard.passes === 1 && failCard.fails[0].includes('veio 500') && failCard.fails[1].includes('veio number'),
+      JSON.stringify(failCard));
+    await assertPanel.screenshot({ path: path.join(screenshotDir, 'escuta-assercoes.png') });
+
+    await clickListItem('assercao=ok');
+    await delay(400);
+    const okCard = await assertPanel.evaluate(() => ({
+      fails: document.querySelectorAll('.listen-assertions-card .listen-assertion-check-result.is-fail').length,
+      passes: document.querySelectorAll('.listen-assertions-card .listen-assertion-check-result.is-pass').length,
+    }));
+    check('asserções/inspetor: asserção que passa mostra só ✓', okCard.fails === 0 && okCard.passes === 3, JSON.stringify(okCard));
+    await assertPanel.click('[data-action="create-assertion"]');
+    await delay(700);
+    const storedAssertions = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.trafficAssertions'))['webhutt.trafficAssertions']);
+    const created = storedAssertions?.[2];
+    const createdEditor = await assertPanel.evaluate(() => ({
+      isOpen: !document.querySelector('#listen-assertions')?.classList.contains('hidden'),
+      name: document.querySelector('#listen-assertions .assertion-name')?.value,
+      checks: document.querySelectorAll('#listen-assertions .listen-assertion-check').length,
+    }));
+    check('asserções: "Criar asserção desta requisição" sugere status, tempo < 2× e os campos JSON',
+      storedAssertions?.length === 3 && created.match.url === `${origin}/api/data` && created.match.methods.join() === 'GET'
+        && created.checks.map((c) => c.type === 'jsonField' ? `json:${c.path}` : c.type).join() === 'status,duration,json:user,json:price'
+        && created.checks[0].statuses === '200' && created.checks[1].maxMs >= 1
+        && createdEditor.isOpen && createdEditor.name === created.name && createdEditor.checks === 4,
+      JSON.stringify({ created, createdEditor }));
+    // Editar no painel salva sozinho.
+    await assertPanel.click('#listen-assertions .assertion-name', { clickCount: 3 });
+    await assertPanel.type('#listen-assertions .assertion-name', 'dados do usuário');
+    await delay(900);
+    const renamed = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.trafficAssertions'))['webhutt.trafficAssertions'][2].name);
+    check('asserções: editor salva sozinho', renamed === 'dados do usuário', renamed);
+    await assertPanel.screenshot({ path: path.join(screenshotDir, 'escuta-assercoes-editor.png') });
+
+    // Conexão WebSocket no inspetor e "Criar mock desta conexão".
+    await assertPanel.evaluate(() => document.querySelector('#listen-assertions-toggle')?.click());
+    await clickListItem('/ws-real');
+    await delay(400);
+    const wsDetail = await assertPanel.evaluate(() => ({
+      messages: [...document.querySelectorAll('.listen-stream-message')].map((row) => `${row.classList.contains('is-in') ? 'in' : 'out'}`).join(),
+      hasMockButton: !!document.querySelector('[data-action="create-stream-mock"]:not([disabled])'),
+    }));
+    check('escuta/WebSocket: inspetor mostra a linha do tempo das mensagens', wsDetail.messages === 'in,in,out' && wsDetail.hasMockButton, JSON.stringify(wsDetail));
+    await assertPanel.screenshot({ path: path.join(screenshotDir, 'escuta-websocket.png') });
+    const saveRuleFromEditor = async () => {
+      const [saveButton] = await assertPanel.$$('xpath/.//div[contains(@class,"sticky-actions")]//button[contains(., "Criar regra")]');
+      await saveButton.click();
+      await delay(500);
+    };
+    await assertPanel.click('[data-action="create-stream-mock"]');
+    await delay(500);
+    const wsEditor = await assertPanel.evaluate(() => [...document.querySelectorAll('.stream-message-data')].map((input) => input.value));
+    check('escuta/WebSocket: "Criar mock desta conexão" abre o editor com as mensagens recebidas',
+      wsEditor.join('|') === '{"price":1,"item":"a"}|tick 2', JSON.stringify(wsEditor));
+    await saveRuleFromEditor();
+    await assertPanel.goto(`chrome-extension://${extensionId}/panel.html?view=listen`);
+    await delay(700);
+    await clickListItem('/sse-real');
+    await delay(400);
+    await assertPanel.click('[data-action="create-stream-mock"]');
+    await delay(500);
+    await saveRuleFromEditor();
+    const streamRules = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules']);
+    const wsMockFromCapture = streamRules.find((rule) => rule.stream?.protocol === 'websocket');
+    const sseMockFromCapture = streamRules.find((rule) => rule.stream?.protocol === 'sse');
+    check('escuta/stream: mocks criados das conexões (mensagens recebidas, evento SSE e fechar no fim)',
+      wsMockFromCapture?.mode === 'stream' && wsMockFromCapture.stream.behavior === 'mock' && wsMockFromCapture.stream.closeAfter === true
+        && wsMockFromCapture.stream.messages.length === 2 && wsMockFromCapture.stream.messages.every((m) => m.delayMs >= 0 && m.delayMs < 5000)
+        && sseMockFromCapture?.stream.messages.map((m) => `${m.event ?? 'message'}:${m.data}`).join('|') === 'message:tick 1|preco:{"price":1}',
+      JSON.stringify(streamRules.map((rule) => rule.stream)));
+    check('asserções e stream/painel: sem erros de JavaScript', assertErrors.length === 0, assertErrors.join(' | '));
+
+    // O mock repete as mensagens sem conectar ao servidor.
+    await worker.evaluate(() => chrome.storage.session.set({ 'webhutt.listenState': { active: false, engine: 'page', scope: { type: 'global' } } }));
+    const connectionsBefore = { ws: wsRealConnections, sse: sseRealConnections };
+    await assertPage.reload();
+    await delay(500);
+    const replayed = await assertPage.evaluate(async () => {
+      const ws = await new Promise((resolve) => {
+        const received = [];
+        const socket = new WebSocket('/ws-real');
+        socket.onmessage = (e) => received.push(e.data);
+        socket.onclose = (e) => resolve([...received, `close:${e.code}`]);
+        setTimeout(() => resolve([...received, 'timeout']), 3000);
+      });
+      const sse = await new Promise((resolve) => {
+        const received = [];
+        const source = new EventSource('/sse-real');
+        source.onmessage = (e) => received.push(`message:${e.data}`);
+        source.addEventListener('preco', (e) => received.push(`preco:${e.data}`));
+        source.onerror = () => resolve(received);
+        setTimeout(() => resolve([...received, 'timeout']), 3000);
+      });
+      return { ws, sse };
+    });
+    check('escuta/stream: o mock criado reproduz as mensagens sem conectar ao servidor',
+      replayed.ws.join('|') === '{"price":1,"item":"a"}|tick 2|close:1000' && replayed.sse.join('|') === 'message:tick 1|preco:{"price":1}'
+        && wsRealConnections === connectionsBefore.ws && sseRealConnections === connectionsBefore.sse,
+      JSON.stringify({ replayed, connectionsBefore, after: { ws: wsRealConnections, sse: sseRealConnections } }));
+    check('asserções e stream/página: sem erros de JavaScript', assertPageErrors.length === 0, assertPageErrors.join(' | '));
+    await assertPage.close();
+    await assertPanel.close();
+    await worker.evaluate(() => chrome.storage.session.remove('webhutt.editorDraft'));
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.trafficAssertions'));
+    await setRules([]);
+  }
+
+  // ── Acessibilidade: teclado na lista (Tab, Enter, setas, Esc no menu), ARIA, Modo/Body e idioma do SW ──
+  {
+    const a11yGroup = { id: crypto.randomUUID(), name: 'grupo teclado', enabled: true, collapsed: false, createdAt: Date.now() };
+    const a11yRules = [
+      makeRule({ name: 'teclado 1', groupId: a11yGroup.id, match: { url: '/api/teclado-1', matchType: 'contains', methods: [] } }),
+      makeRule({ name: 'teclado 2', groupId: a11yGroup.id, match: { url: '/api/teclado-2', matchType: 'contains', methods: [] } }),
+    ];
+    await worker.evaluate((g) => chrome.storage.local.set({ 'webhutt.groups': g }), [a11yGroup]);
+    await setRules(a11yRules);
+    const a11yPanel = await browser.newPage();
+    await a11yPanel.setViewport({ width: 1400, height: 900 });
+    const a11yErrors = [];
+    a11yPanel.on('pageerror', (e) => a11yErrors.push(e.message));
+    await a11yPanel.goto(`chrome-extension://${extensionId}/panel.html`);
+    await delay(500);
+    const getActive = () => a11yPanel.evaluate(() => {
+      const active = document.activeElement;
+      return {
+        focusKey: active?.dataset?.focusKey ?? '', role: active?.getAttribute('role') ?? '',
+        isRuleRow: !!active?.matches('.rule-row'), text: active?.querySelector?.('.rule-title')?.textContent ?? '',
+        outline: active ? getComputedStyle(active).outlineStyle : '',
+        isMenuItem: active?.getAttribute('role') === 'menuitem', isMenuButton: !!active?.matches('.group-menu-button'),
+      };
+    });
+
+    // Tab a partir da busca até a primeira regra (passa pelos botões do topo da lista e do grupo).
+    await a11yPanel.focus('#rule-search');
+    let tabPresses = 0;
+    let active = await getActive();
+    while (!active.isRuleRow && tabPresses < 25) {
+      await a11yPanel.keyboard.press('Tab');
+      tabPresses++;
+      active = await getActive();
+    }
+    check('a11y: Tab chega na primeira regra, com papel de botão e anel de foco',
+      active.isRuleRow && active.text === 'teclado 1' && active.role === 'button' && active.outline === 'solid', JSON.stringify({ tabPresses, active }));
+    await a11yPanel.keyboard.press('Enter');
+    await delay(300);
+    const afterEnter = await a11yPanel.evaluate(() => ({
+      url: location.search, selected: document.querySelector('.rule-row.selected .rule-title')?.textContent,
+      current: document.querySelector('.rule-row[aria-current="true"] .rule-title')?.textContent,
+      editorName: document.querySelector('.editor-title-input')?.value,
+    }));
+    const focusAfterEnter = await getActive();
+    check('a11y: Enter abre a regra no editor e o foco fica na linha',
+      afterEnter.url.includes(a11yRules[0].id) && afterEnter.selected === 'teclado 1' && afterEnter.current === 'teclado 1'
+        && afterEnter.editorName === 'teclado 1' && focusAfterEnter.text === 'teclado 1',
+      JSON.stringify({ afterEnter, focusAfterEnter }));
+    await a11yPanel.keyboard.press('ArrowDown');
+    const afterArrow = await getActive();
+    await a11yPanel.keyboard.press('ArrowUp');
+    const afterArrowUp = await getActive();
+    check('a11y: setas ↑/↓ andam pelas regras da lista',
+      afterArrow.text === 'teclado 2' && afterArrowUp.text === 'teclado 1', JSON.stringify({ afterArrow, afterArrowUp }));
+
+    // Menu "⋯" do grupo: Enter abre com o foco no 1º item, Esc fecha e devolve o foco ao "⋯".
+    await a11yPanel.focus('.group-menu-button');
+    await a11yPanel.keyboard.press('Enter');
+    await delay(100);
+    const menuOpen = await a11yPanel.evaluate(() => !!document.querySelector('.group-menu'));
+    const focusInMenu = await getActive();
+    await a11yPanel.keyboard.press('ArrowDown');
+    const focusSecondItem = await a11yPanel.evaluate(() => document.activeElement?.textContent ?? '');
+    await a11yPanel.keyboard.press('Escape');
+    await delay(100);
+    const menuClosed = await a11yPanel.evaluate(() => !document.querySelector('.group-menu'));
+    const focusAfterEsc = await getActive();
+    check('a11y: menu "⋯" abre pelo teclado no 1º item, setas andam, Esc fecha e volta ao botão',
+      menuOpen && focusInMenu.isMenuItem && focusSecondItem.includes('Descer') && menuClosed && focusAfterEsc.isMenuButton,
+      JSON.stringify({ menuOpen, focusInMenu, focusSecondItem, menuClosed, focusAfterEsc }));
+
+    const aria = await a11yPanel.evaluate(() => {
+      const tabs = [...document.querySelectorAll('.view-tabs [role="tab"]')];
+      const iconOnly = [...document.querySelectorAll('button, a[href]')]
+        .filter((el) => el.getClientRects().length && !el.textContent.trim() && !el.getAttribute('aria-label'))
+        .map((el) => el.className || el.id);
+      return {
+        tabs: tabs.length, selectedTab: tabs.find((tab) => tab.getAttribute('aria-selected') === 'true')?.dataset.view,
+        pressedEngine: document.querySelector('.editor-where-grid .segmented button[aria-pressed="true"]')?.textContent,
+        modeCards: [...document.querySelectorAll('.editor-mode .mode-card')].map((b) => `${b.dataset.mode}:${b.getAttribute('aria-pressed')}`),
+        activeMode: document.querySelector('.editor-mode .segmented button.active')?.textContent,
+        caretExpanded: document.querySelector('.group-header .caret')?.getAttribute('aria-expanded'),
+        iconOnly,
+      };
+    });
+    check('a11y: abas com role=tab/aria-selected, segmentados com aria-pressed, botões só com ícone com nome',
+      aria.tabs >= 7 && aria.selectedTab === 'rules' && aria.pressedEngine?.startsWith('Página') && aria.caretExpanded === 'true'
+        && aria.modeCards.join() === 'modify:true,mock:false,fail:false,stream:false' && aria.activeMode === 'Alterar resposta real'
+        && aria.iconOnly.length === 0,
+      JSON.stringify(aria));
+    // ←/→ nas abas do topo.
+    await a11yPanel.focus('.view-tabs [data-view="rules"]');
+    await a11yPanel.keyboard.press('ArrowRight');
+    const tabAfterArrow = await a11yPanel.evaluate(() => ({
+      focused: document.activeElement?.dataset.view, listenVisible: !document.getElementById('listen-view').classList.contains('hidden'),
+    }));
+    check('a11y: seta → nas abas vai para a Escuta', tabAfterArrow.focused === 'listen' && tabAfterArrow.listenVisible, JSON.stringify(tabAfterArrow));
+    await a11yPanel.click('.view-tabs [data-view="rules"]');
+
+    // Modo em 2×2 e Body em chips: sem rótulo cortado nem botão em duas linhas, em 1400 e 1100 px.
+    const readEditorLayout = () => a11yPanel.evaluate(() => {
+      const modeButtons = [...document.querySelectorAll('.editor-mode .mode-card')];
+      const rows = new Set(modeButtons.map((b) => Math.round(b.getBoundingClientRect().top)));
+      const columns = new Set(modeButtons.map((b) => Math.round(b.getBoundingClientRect().left)));
+      const chips = [...document.querySelectorAll('.body-type-chips button')];
+      const lineHeight = (el) => parseFloat(getComputedStyle(el).lineHeight) || 16;
+      return {
+        modeRows: rows.size, modeColumns: columns.size,
+        chips: chips.length,
+        chipsSingleLine: chips.every((chip) => chip.getBoundingClientRect().height <= lineHeight(chip) + 12),
+        chipsOverflow: chips.some((chip) => chip.scrollWidth > chip.clientWidth + 1),
+        pageOverflow: document.documentElement.scrollWidth > window.innerWidth,
+      };
+    });
+    await a11yPanel.$eval('.editor-mode', (el) => el.scrollIntoView({ block: 'start' }));
+    const layoutWide = await readEditorLayout();
+    await a11yPanel.screenshot({ path: path.join(screenshotDir, 'a11y-editor-1400.png') });
+    await a11yPanel.setViewport({ width: 1100, height: 900 });
+    await delay(300);
+    await a11yPanel.$eval('.editor-mode', (el) => el.scrollIntoView({ block: 'start' }));
+    const layoutNarrow = await readEditorLayout();
+    await a11yPanel.screenshot({ path: path.join(screenshotDir, 'a11y-editor-1100.png') });
+    check('a11y/layout: Modo em cartões 2×2 (ou 4 lado a lado) e Body em chips de uma linha, em 1400 e 1100 px',
+      [layoutWide, layoutNarrow].every((layout) => layout.modeRows * layout.modeColumns === 4 && layout.chips >= 5
+        && layout.chipsSingleLine && !layout.chipsOverflow && !layout.pageOverflow),
+      JSON.stringify({ layoutWide, layoutNarrow }));
+    check('a11y: sem erros de JavaScript', a11yErrors.length === 0, a11yErrors.join(' | '));
+    await a11yPanel.close();
+
+    // Idioma do service worker: com inglês salvo, o erro do código JS chega ao Log em inglês.
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.language': 'en' }));
+    await setRules([makeRule({
+      name: 'idioma do SW', match: { url: '/api/status?code=200&a11y=idioma', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'script', code: 'return { status: 42 }' } },
+    })]);
+    await pageB.reload();
+    await delay(300);
+    const languageResponse = await pageB.evaluate(() => fetch('/api/status?code=200&a11y=idioma').then((r) => r.status));
+    await delay(300);
+    const languageError = await worker.evaluate(async () => ((await chrome.storage.session.get('webhutt.hitLog'))['webhutt.hitLog'] ?? [])
+      .filter((hit) => hit.ruleName === 'idioma do SW').at(-1)?.change?.scriptError ?? '');
+    check('a11y/idioma: erro gerado no service worker sai no idioma escolhido (inglês)',
+      languageResponse === 200 && languageError.includes('status returned by the code is invalid'), JSON.stringify({ languageResponse, languageError }));
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.language': 'pt-BR' }));
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.groups': [] }));
+    await setRules([]);
+  }
+
+  // ── Mock GraphQL a partir do schema: duas queries diferentes no mesmo /graphql, nos dois motores, e o editor ──
+  {
+    const gqlSdl = [
+      'type Query { user(id: ID!): User  products(first: Int): [Product!]! }',
+      'type User { id: ID! name: String! email: String! createdAt: String }',
+      'type Product { id: ID! title: String! price: Float! }',
+    ].join('\n');
+    await worker.evaluate((schema) => chrome.storage.local.set({ 'webhutt.graphqlSchemas': [schema] }), { id: 'gql-e2e', name: 'Loja e2e', sdl: gqlSdl });
+    const makeGqlRule = (engine) => makeRule({
+      name: `gql schema ${engine}`, engine, mode: 'mock', match: { url: '/graphql-schema', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'graphqlSchema', schemaId: 'gql-e2e', overrides: [{ path: 'Query.user.name', value: '"Ana"' }] } },
+    });
+    const runGqlCases = (page) => page.evaluate(async () => {
+      const post = (body) => fetch('/graphql-schema', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+        .then(async (r) => ({ status: r.status, type: r.headers.get('content-type'), body: await r.json() }));
+      const user = await post({ operationName: 'GetUser', query: 'query GetUser($id: ID!) { user(id: $id) { id nome: name email } }', variables: { id: '42' } });
+      const products = await post({ query: '{ products(first: 2) { id title price } }' });
+      const again = await post({ query: '{ products(first: 2) { id title price } }' });
+      const unknown = await post({ query: '{ orders { id } }' });
+      const viaGet = await fetch(`/graphql-schema?query=${encodeURIComponent('{ user(id: "7") { id } }')}`).then((r) => r.json());
+      const xhr = await new Promise((resolve) => {
+        const request = new XMLHttpRequest();
+        request.open('POST', '/graphql-schema');
+        request.onload = () => resolve(JSON.parse(request.responseText));
+        request.send(JSON.stringify({ query: '{ user(id: "9") { email } }' }));
+      });
+      return { user, products, again, unknown, viaGet, xhr };
+    });
+    const checkGqlCases = (engine, cases) => {
+      const user = cases.user.body.data?.user;
+      check(`${engine}: mock GraphQL responde a query do usuário só com os campos pedidos (alias, variável, valor fixo)`,
+        cases.user.status === 200 && cases.user.type?.includes('application/json')
+          && JSON.stringify(Object.keys(user ?? {})) === '["id","nome","email"]' && user.id === '42' && user.nome === 'Ana' && /@exemplo\.com$/.test(user.email),
+        JSON.stringify(cases.user));
+      const products = cases.products.body.data?.products ?? [];
+      check(`${engine}: outra query no mesmo /graphql recebe produtos coerentes (2–3 itens, tipos certos) e é estável`,
+        products.length >= 2 && products.length <= 3
+          && products.every((p) => JSON.stringify(Object.keys(p)) === '["id","title","price"]' && typeof p.price === 'number' && typeof p.title === 'string')
+          && JSON.stringify(cases.again.body) === JSON.stringify(cases.products.body),
+        JSON.stringify(cases.products.body));
+      check(`${engine}: campo que o schema não tem vira { errors }, GET ?query= e XHR também respondem`,
+        cases.unknown.body.errors?.[0]?.message === 'Cannot query field "orders" on type "Query".' && !cases.unknown.body.data
+          && cases.viaGet.data?.user?.id === '7' && /@exemplo\.com$/.test(cases.xhr.data?.user?.email ?? ''),
+        JSON.stringify({ unknown: cases.unknown.body, viaGet: cases.viaGet, xhr: cases.xhr }));
+    };
+
+    await setRules([makeGqlRule('page')]);
+    await pageB.reload();
+    await delay(300);
+    checkGqlCases('page', await runGqlCases(pageB));
+    await setRules([makeGqlRule('cdp')]);
+    await delay(800);
+    checkGqlCases('cdp', await runGqlCases(pageB));
+
+    // Editor: cria o schema pela UI (erro legível antes), escolhe, testa a query e salva a regra.
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.graphqlSchemas': [] }));
+    const gqlRule = makeRule({
+      name: 'mock GraphQL no editor', mode: 'mock', match: { url: '/graphql-schema', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'graphqlSchema', schemaId: '' } },
+    });
+    await setRules([gqlRule]);
+    const gqlPanel = await browser.newPage();
+    await gqlPanel.setViewport({ width: 1400, height: 1100 });
+    const gqlPanelErrors = [];
+    gqlPanel.on('pageerror', (e) => gqlPanelErrors.push(e.message));
+    await gqlPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${gqlRule.id}`);
+    await delay(500);
+    const gqlOption = await gqlPanel.evaluate(() => [...document.querySelectorAll('.segmented button.active')].some((b) => b.textContent === 'Mock GraphQL'));
+    const fillSchemaForm = (name, text) => gqlPanel.evaluate((n, value) => {
+      const nameInput = document.querySelector('.graphql-schema-name');
+      nameInput.value = n;
+      nameInput.dispatchEvent(new Event('input'));
+      const textarea = document.querySelector('.graphql-schema-text');
+      textarea.value = value;
+      textarea.dispatchEvent(new Event('input'));
+    }, name, text);
+    await gqlPanel.click('.graphql-schema-new');
+    await delay(200);
+    await fillSchemaForm('Loja', 'type Query { user: Usuario }');
+    await gqlPanel.click('.graphql-schema-save');
+    await delay(300);
+    const schemaError = await gqlPanel.$eval('.graphql-schema-error', (el) => el.textContent).catch(() => '');
+    await fillSchemaForm('Loja', gqlSdl);
+    await gqlPanel.click('.graphql-schema-save');
+    await delay(600);
+    const savedSchemas = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.graphqlSchemas'))['webhutt.graphqlSchemas'] ?? []);
+    const selectedSchemaId = await gqlPanel.$eval('.graphql-schema-select', (el) => el.value);
+    await gqlPanel.evaluate(() => {
+      const textarea = document.querySelector('.graphql-test-query');
+      textarea.value = 'query { user(id: "5") { id name } products { title } }';
+      textarea.dispatchEvent(new Event('input'));
+    });
+    await gqlPanel.$eval('.graphql-test-run', (el) => el.scrollIntoView({ block: 'center' }));
+    await gqlPanel.click('.graphql-test-run');
+    await delay(300);
+    const gqlTest = await gqlPanel.evaluate(() => ({
+      status: document.querySelector('.graphql-test-status')?.textContent ?? '',
+      output: document.querySelector('.graphql-test-output')?.textContent ?? '',
+    }));
+    await delay(1600); // salvamento automático
+    const savedGqlRule = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'][0]);
+    check('UI/mock GraphQL: schema inválido mostra o erro; válido é salvo, escolhido e a regra guarda o schemaId',
+      gqlOption && schemaError.includes('Usuario') && savedSchemas.length === 1 && savedSchemas[0].name === 'Loja'
+        && selectedSchemaId === savedSchemas[0].id && savedGqlRule.response.body.schemaId === savedSchemas[0].id && !savedGqlRule.graphqlSchemas,
+      JSON.stringify({ gqlOption, schemaError, savedSchemas: savedSchemas.map((s) => s.name), selectedSchemaId, body: savedGqlRule.response.body }));
+    let gqlTestOutput;
+    try {
+      gqlTestOutput = JSON.parse(gqlTest.output);
+    } catch {
+      gqlTestOutput = undefined;
+    }
+    check('UI/mock GraphQL: "Gerar resposta" mostra o data só com os campos pedidos',
+      gqlTestOutput?.data?.user?.id === '5' && typeof gqlTestOutput.data.user.name === 'string' && gqlTestOutput.data.products.length >= 2,
+      JSON.stringify(gqlTest));
+    await gqlPanel.click('.graphql-override-add');
+    await delay(200);
+    await gqlPanel.evaluate(() => {
+      const [path] = document.querySelectorAll('.graphql-override-path');
+      path.value = 'User.name';
+      path.dispatchEvent(new Event('input'));
+      const [value] = document.querySelectorAll('.graphql-override-value');
+      value.value = '"Ana"';
+      value.dispatchEvent(new Event('input'));
+    });
+    const gqlEditorSection = await gqlPanel.evaluateHandle(() => document.querySelector('.graphql-schema-editor').closest('.editor-subsection'));
+    await gqlEditorSection.screenshot({ path: path.join(screenshotDir, 'editor-mock-graphql.png') });
+    check('UI/mock GraphQL: sem erros de JavaScript', gqlPanelErrors.length === 0, gqlPanelErrors.join(' | '));
+    await gqlPanel.close();
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.graphqlSchemas'));
+  }
+
+  // Contrato OpenAPI (YAML) → escolher 2 operações na janela → mocks num grupo novo desligado.
+  {
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.groups'));
+    const openApiPath = path.join(userDataDir, 'petstore.yaml');
+    await writeFile(openApiPath, [
+      'openapi: 3.0.3',
+      'info:',
+      '  title: Petstore E2E',
+      '  version: 1.2.0',
+      'servers:',
+      '  - url: https://api.example.com',
+      'paths:',
+      '  /pets:',
+      '    get:',
+      '      operationId: listPets',
+      '      tags: [pets]',
+      '      responses:',
+      "        '200':",
+      '          description: ok',
+      '          content:',
+      '            application/json:',
+      '              schema:',
+      '                type: array',
+      "                items: { $ref: '#/components/schemas/Pet' }",
+      '    post:',
+      '      operationId: createPet',
+      '      tags: [pets]',
+      '      responses:',
+      "        '201': { description: criado }",
+      '  /pets/{petId}:',
+      '    get:',
+      '      operationId: showPetById',
+      '      tags: [pets]',
+      '      responses:',
+      "        '200':",
+      '          description: ok',
+      '          content:',
+      '            application/json:',
+      '              schema:',
+      "                $ref: '#/components/schemas/Pet'",
+      '  /store/inventory:',
+      '    get:',
+      '      tags: [store]',
+      '      responses:',
+      '        default: { description: ok }',
+      'components:',
+      '  schemas:',
+      '    Pet:',
+      '      type: object',
+      '      required: [id, name]',
+      '      properties:',
+      '        id: { type: integer, example: 1 }',
+      '        name: { type: string, example: Rex }',
+      '        uid: { type: string, format: uuid }',
+      '',
+    ].join('\n'));
+    const openApiPanel = await browser.newPage();
+    await openApiPanel.setViewport({ width: 1400, height: 900 });
+    const openApiErrors = [];
+    openApiPanel.on('pageerror', (e) => openApiErrors.push(e.message));
+    const openApiNativeDialogs = [];
+    openApiPanel.on('dialog', (dialog) => { openApiNativeDialogs.push(dialog.type()); void dialog.dismiss(); });
+    await openApiPanel.goto(`chrome-extension://${extensionId}/panel.html`);
+    await delay(300);
+    await (await openApiPanel.$('#import-file')).uploadFile(openApiPath);
+    await openApiPanel.waitForSelector('dialog.openapi-import-dialog', { timeout: 3000 }).catch(() => null);
+    const dialogState = await openApiPanel.evaluate(() => ({
+      rows: document.querySelectorAll('dialog.openapi-import-dialog [data-operation-row]').length,
+      checked: document.querySelectorAll('dialog.openapi-import-dialog [data-operation-key]:checked').length,
+      title: document.querySelector('.openapi-import-api')?.textContent ?? '',
+      server: document.querySelector('.openapi-import-server')?.textContent ?? '',
+    }));
+    // Desmarca todas, marca 2 e escolhe "qualquer host" (o teste roda em 127.0.0.1, não no host do contrato).
+    await openApiPanel.click('[data-action="select-all-operations"]');
+    await openApiPanel.click('[data-operation-key="GET /pets/{petId}"]');
+    await openApiPanel.click('[data-operation-key="GET /pets"]');
+    await openApiPanel.click('[data-host-mode="any"]');
+    const confirmText = await openApiPanel.$eval('[data-action="confirm-openapi-import"]', (b) => b.textContent);
+    const activeHost = await openApiPanel.$$eval('[data-host-mode].active', (buttons) => buttons.map((b) => b.dataset.hostMode).join());
+    await delay(250); // transição do segmentado
+    await openApiPanel.screenshot({ path: path.join(screenshotDir, 'importar-openapi.png') });
+    await openApiPanel.click('[data-action="confirm-openapi-import"]');
+    await delay(600);
+    const afterOpenApi = await worker.evaluate(async () => chrome.storage.local.get(['webhutt.rules', 'webhutt.groups']));
+    const openApiGroup = (afterOpenApi['webhutt.groups'] ?? []).find((g) => g.name === 'Petstore E2E v1.2.0');
+    const openApiRules = (afterOpenApi['webhutt.rules'] ?? []).filter((r) => r.groupId === openApiGroup?.id);
+    check('OpenAPI: janela lista as 4 operações já marcadas, com título, versão e servidor',
+      dialogState.rows === 4 && dialogState.checked === 4 && dialogState.title.includes('Petstore E2E') && dialogState.title.includes('1.2.0')
+        && dialogState.server.includes('https://api.example.com'), JSON.stringify(dialogState));
+    check('OpenAPI: só as 2 operações escolhidas viram mock, num grupo novo desligado',
+      openApiGroup?.enabled === false && openApiRules.length === 2 && confirmText.includes('2') && activeHost === 'any'
+        && openApiRules.every((r) => r.mode === 'mock' && r.match.matchType === 'regex')
+        && openApiRules.map((r) => r.name).sort().join() === 'listPets,showPetById',
+      JSON.stringify({ group: openApiGroup, rules: openApiRules.map((r) => [r.name, r.match.url]), confirmText, activeHost }));
+
+    // Liga o grupo e confere no motor página: /pets/1 recebe o mock gerado; /pets/1/fotos não casa.
+    await worker.evaluate((id) => chrome.storage.local.get('webhutt.groups').then((data) => chrome.storage.local.set({
+      'webhutt.groups': data['webhutt.groups'].map((g) => (g.id === id ? { ...g, enabled: true } : g)),
+    })), openApiGroup?.id);
+    await delay(400);
+    const petResponse = await pageB.evaluate(async () => {
+      const response = await fetch('/pets/1?full=1');
+      return { status: response.status, type: response.headers.get('content-type'), body: await response.json() };
+    });
+    const nestedStatus = await pageB.evaluate(async () => (await fetch('/pets/1/fotos')).status);
+    const listResponse = await fetchJson(pageB, '/pets');
+    check('OpenAPI importado: fetch de /pets/1 recebe o mock gerado do schema (uuid trocado a cada chamada)',
+      petResponse.status === 200 && petResponse.type === 'application/json' && petResponse.body.id === 1 && petResponse.body.name === 'Rex'
+        && /^[0-9a-f-]{36}$/.test(petResponse.body.uid ?? ''),
+      JSON.stringify(petResponse));
+    check('OpenAPI importado: /pets/1/fotos não casa (um segmento por parâmetro) e GET /pets devolve lista com 2 itens',
+      nestedStatus === 404 && Array.isArray(listResponse) && listResponse.length === 2, JSON.stringify({ nestedStatus, listResponse }));
+    check('OpenAPI: painel sem erros de JavaScript e sem janela nativa', openApiErrors.length === 0 && openApiNativeDialogs.length === 0,
+      JSON.stringify({ openApiErrors, openApiNativeDialogs }));
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.groups'));
+    await openApiPanel.close();
+  }
+
+  // ── Boas-vindas e cenários prontos: boas-vindas → galeria → cenário 500 criado ligado e agindo na página ──
+  {
+    await worker.evaluate(() => chrome.storage.local.remove(['webhutt.welcomeDismissed', 'webhutt.groups']));
+    await setRules([]);
+    const welcomePanel = await browser.newPage();
+    await welcomePanel.setViewport({ width: 1280, height: 900 });
+    const welcomeErrors = [];
+    welcomePanel.on('pageerror', (e) => welcomeErrors.push(e.message));
+    const welcomeNativeDialogs = [];
+    welcomePanel.on('dialog', (dialog) => {
+      welcomeNativeDialogs.push(dialog.type());
+      void dialog.dismiss();
+    });
+    await welcomePanel.goto(`chrome-extension://${extensionId}/panel.html?welcome=1`);
+    await welcomePanel.waitForSelector('dialog.welcome-dialog[open]', { timeout: 3000 }).catch(() => undefined);
+    const welcomeText = await welcomePanel.$eval('dialog.welcome-dialog', (d) => d.textContent).catch(() => '');
+    check('boas-vindas: o que faz, os dois motores, cenário, gravar e Ajuda',
+      ['Comece por um cenário pronto', 'Gravar o tráfego de uma aba', 'Motor página', 'Motor CDP', 'Ajuda'].every((text) => welcomeText.includes(text)),
+      welcomeText.slice(0, 200));
+    await welcomePanel.screenshot({ path: path.join(screenshotDir, 'boas-vindas.png') });
+
+    await welcomePanel.click('#welcome-scenarios');
+    await welcomePanel.waitForSelector('dialog.scenario-gallery-dialog[open]', { timeout: 3000 }).catch(() => undefined);
+    await delay(200);
+    const gallery = await welcomePanel.evaluate(() => ({
+      welcomeOpen: !!document.querySelector('dialog.welcome-dialog'),
+      openDialogs: document.querySelectorAll('dialog[open]').length,
+      cards: document.querySelectorAll('.scenario-card').length,
+      icons: document.querySelectorAll('.scenario-card svg.icon').length,
+    }));
+    const welcomeDismissed = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.welcomeDismissed'))['webhutt.welcomeDismissed']);
+    check('boas-vindas: "Comece por um cenário pronto" fecha a tela (não volta) e abre a galeria com 10 cenários',
+      !gallery.welcomeOpen && gallery.openDialogs === 1 && gallery.cards === 10 && gallery.icons === 10 && welcomeDismissed === true, JSON.stringify({ gallery, welcomeDismissed }));
+
+    await welcomePanel.click('.scenario-card[data-scenario="server-error-500"]');
+    await welcomePanel.waitForSelector('#scenario-url', { timeout: 2000 });
+    await welcomePanel.$eval('#scenario-url', (input) => { input.value = ''; });
+    await welcomePanel.type('#scenario-url', `${origin}/api/data`);
+    const preview = await welcomePanel.$eval('.scenario-preview', (el) => el.textContent);
+    check('galeria: pré-visualização mostra o grupo, a regra e a URL', preview.includes('Servidor com erro 500') && preview.includes('status 500')
+      && preview.includes(`${origin}/api/data`), preview);
+    await welcomePanel.screenshot({ path: path.join(screenshotDir, 'cenarios.png') });
+    await welcomePanel.click('#scenario-create');
+    await delay(700);
+    const created = await worker.evaluate(async () => chrome.storage.local.get(['webhutt.rules', 'webhutt.groups']));
+    const scenarioGroup = (created['webhutt.groups'] ?? [])[0];
+    const scenarioRule = (created['webhutt.rules'] ?? [])[0];
+    const editorName = await welcomePanel.$eval('.editor input', (el) => el.value).catch(() => undefined);
+    check('galeria: cria o grupo ligado com a regra e abre a regra no editor',
+      scenarioGroup?.enabled === true && scenarioGroup.name.startsWith('Servidor com erro 500') && scenarioRule?.groupId === scenarioGroup.id
+      && scenarioRule.mode === 'mock' && scenarioRule.response.status === 500 && scenarioRule.match.matchType === 'startsWith'
+      && editorName === scenarioRule.name && welcomePanel.url().includes(`rule=${scenarioRule.id}`),
+      JSON.stringify({ scenarioGroup, rule: scenarioRule?.match, editorName, url: welcomePanel.url() }));
+
+    const scenarioPage = await browser.newPage();
+    await scenarioPage.goto(`${origin}/page?aba=cenario`);
+    const scenarioResult = await scenarioPage.evaluate(async () => {
+      const r = await fetch('/api/data');
+      return { status: r.status, body: await r.json() };
+    });
+    check('cenário "Servidor com erro 500" age na página', scenarioResult.status === 500 && scenarioResult.body.error === 'Internal Server Error',
+      JSON.stringify(scenarioResult));
+    await scenarioPage.close();
+
+    // Fechada uma vez, não volta (nem com ?welcome=1); o botão "Cenários" da lista abre a galeria.
+    await welcomePanel.goto(`chrome-extension://${extensionId}/panel.html?welcome=1`);
+    await delay(500);
+    const welcomeAgain = await welcomePanel.$('dialog.welcome-dialog');
+    await welcomePanel.click('#open-scenarios');
+    const galleryFromList = await welcomePanel.waitForSelector('dialog.scenario-gallery-dialog[open]', { timeout: 2000 }).then(() => true).catch(() => false);
+    await welcomePanel.keyboard.press('Escape');
+    await delay(200);
+    check('boas-vindas não volta; botão "Cenários" da lista abre a galeria; Esc fecha',
+      !welcomeAgain && galleryFromList && !(await welcomePanel.$('dialog.scenario-gallery-dialog')), JSON.stringify({ welcomeAgain: !!welcomeAgain, galleryFromList }));
+
+    // Atualização: faixa discreta "Novidades da vX" com link para o changelog; o X fecha de vez.
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.releaseNotesVersion': '9.9.9' }));
+    await delay(300);
+    const releaseBanner = await welcomePanel.$eval('#release-notes-banner', (el) => ({
+      hidden: el.classList.contains('hidden'), text: el.textContent, href: el.querySelector('a')?.getAttribute('href'),
+    }));
+    await welcomePanel.click('.release-notes-dismiss');
+    await delay(300);
+    const releaseAfter = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.releaseNotesVersion'))['webhutt.releaseNotesVersion']);
+    const releaseHidden = await welcomePanel.$eval('#release-notes-banner', (el) => el.classList.contains('hidden'));
+    check('atualização: faixa "Novidades da v9.9.9" leva ao CHANGELOG e fecha de vez',
+      !releaseBanner.hidden && releaseBanner.text.includes('Novidades da v9.9.9') && releaseBanner.href?.endsWith('/CHANGELOG.md')
+      && releaseAfter === undefined && releaseHidden, JSON.stringify({ releaseBanner, releaseAfter, releaseHidden }));
+    check('boas-vindas/cenários: nenhuma janela nativa e sem erros de JavaScript', welcomeNativeDialogs.length === 0 && welcomeErrors.length === 0,
+      JSON.stringify({ welcomeNativeDialogs, welcomeErrors }));
+    await welcomePanel.close();
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.groups'));
+  }
+
+  // ── Janelas próprias: excluir regra e criar grupo perguntam no visual da extensão (sem confirm/prompt nativos) ──
+  {
+    const dialogRule = makeRule({ name: 'Regra da janela', match: { url: '/api/janela', matchType: 'contains', methods: ['GET'] } });
+    await setRules([dialogRule]);
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.groups'));
+    await worker.evaluate(() => chrome.storage.session.remove('webhutt.editorDraft'));
+    const dialogPanel = await browser.newPage();
+    await dialogPanel.setViewport({ width: 1400, height: 900 });
+    const dialogErrors = [];
+    dialogPanel.on('pageerror', (e) => dialogErrors.push(e.message));
+    const nativeDialogs = [];
+    dialogPanel.on('dialog', (dialog) => {
+      nativeDialogs.push(dialog.type());
+      void dialog.dismiss();
+    });
+    await dialogPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${dialogRule.id}`);
+    await delay(400);
+    const readStoredRuleIds = () => worker.evaluate(async () => ((await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'] ?? []).map((r) => r.id));
+    const readStoredGroupNames = () => worker.evaluate(async () => ((await chrome.storage.local.get('webhutt.groups'))['webhutt.groups'] ?? []).map((g) => g.name));
+    // Clique de verdade (mouse): o botão fica com o foco, que deve voltar para ele quando a janela fechar.
+    const clickDeleteRule = async () => {
+      await dialogPanel.evaluate(() => {
+        const button = [...document.querySelectorAll('#editor-container .btn-danger')].find((b) => b.textContent.trim() === 'Excluir');
+        button.dataset.e2e = 'delete-rule';
+        button.scrollIntoView({ block: 'center' });
+      });
+      await dialogPanel.click('[data-e2e="delete-rule"]');
+    };
+    const readDialogState = () => dialogPanel.evaluate(() => {
+      const dialogs = document.querySelectorAll('dialog.app-dialog');
+      const dialog = dialogs[0];
+      return {
+        count: dialogs.length,
+        open: !!dialog?.open,
+        title: dialog?.querySelector('.app-dialog-title')?.textContent ?? '',
+        message: dialog?.querySelector('.app-dialog-message')?.textContent ?? '',
+        error: dialog?.querySelector('.app-dialog-error')?.textContent ?? '',
+        confirmClass: dialog?.querySelector('[data-dialog-action="confirm"]')?.className ?? '',
+        confirmLabel: dialog?.querySelector('[data-dialog-action="confirm"]')?.textContent ?? '',
+        focus: document.activeElement?.dataset.dialogAction ?? document.activeElement?.dataset.dialogField ?? document.activeElement?.dataset.e2e ?? '',
+      };
+    });
+
+    // Excluir: janela própria, tom de perigo, foco em Cancelar; Esc cancela e devolve o foco ao botão.
+    await clickDeleteRule();
+    await dialogPanel.waitForSelector('dialog.app-dialog[open]', { timeout: 3000 });
+    const deleteDialog = await readDialogState();
+    await delay(200); // fim da animação de entrada
+    await dialogPanel.screenshot({ path: path.join(screenshotDir, 'janela-excluir-regra.png') });
+    check('janela: excluir regra pergunta na janela própria (perigo, foco em Cancelar)',
+      deleteDialog.open && deleteDialog.count === 1 && deleteDialog.title === 'Excluir regra'
+        && deleteDialog.message === 'Excluir a regra "Regra da janela"?' && deleteDialog.confirmClass.includes('btn-danger')
+        && deleteDialog.confirmLabel === 'Excluir' && deleteDialog.focus === 'cancel', JSON.stringify(deleteDialog));
+    await dialogPanel.keyboard.press('Escape');
+    await delay(300);
+    const afterEscape = { dialog: await readDialogState(), ruleIds: await readStoredRuleIds() };
+    check('janela: Esc cancela (regra continua) e o foco volta ao botão Excluir',
+      afterEscape.dialog.count === 0 && afterEscape.ruleIds.includes(dialogRule.id) && afterEscape.dialog.focus === 'delete-rule',
+      JSON.stringify(afterEscape));
+    await clickDeleteRule();
+    await dialogPanel.waitForSelector('dialog.app-dialog[open]', { timeout: 3000 });
+    await dialogPanel.keyboard.press('Enter');
+    await delay(500);
+    const afterEnter = { dialog: await readDialogState(), ruleIds: await readStoredRuleIds() };
+    check('janela: Enter confirma (regra excluída)', afterEnter.dialog.count === 0 && !afterEnter.ruleIds.includes(dialogRule.id),
+      JSON.stringify(afterEnter));
+
+    // Novo grupo: foco no campo; vazio não passa; Enter cria; Esc não cria.
+    await dialogPanel.click('#new-group');
+    await dialogPanel.waitForSelector('dialog.app-dialog[open] [data-dialog-field="value"]', { timeout: 3000 });
+    const promptOpened = await readDialogState();
+    await dialogPanel.keyboard.press('Enter');
+    await delay(200);
+    const emptyAttempt = { dialog: await readDialogState(), groups: await readStoredGroupNames() };
+    await dialogPanel.screenshot({ path: path.join(screenshotDir, 'janela-novo-grupo.png') });
+    check('janela: prompt abre com foco no campo e não aceita nome vazio',
+      promptOpened.focus === 'value' && promptOpened.title === 'Novo grupo' && promptOpened.confirmLabel === 'Criar grupo'
+        && emptyAttempt.dialog.open && emptyAttempt.dialog.error === 'Preencha este campo.' && emptyAttempt.groups.length === 0,
+      JSON.stringify({ promptOpened, emptyAttempt }));
+    await dialogPanel.keyboard.type('  Grupo da janela ');
+    await dialogPanel.keyboard.press('Enter');
+    await delay(400);
+    const afterCreate = { dialog: await readDialogState(), groups: await readStoredGroupNames() };
+    check('janela: Enter no prompt cria o grupo com o nome sem espaços nas pontas',
+      afterCreate.dialog.count === 0 && JSON.stringify(afterCreate.groups) === '["Grupo da janela"]', JSON.stringify(afterCreate));
+    await dialogPanel.click('#new-group');
+    await dialogPanel.waitForSelector('dialog.app-dialog[open] [data-dialog-field="value"]', { timeout: 3000 });
+    await dialogPanel.keyboard.type('Não criar');
+    await dialogPanel.keyboard.press('Escape');
+    await delay(300);
+    check('janela: Esc no prompt não cria o grupo', (await readStoredGroupNames()).length === 1 && (await readDialogState()).count === 0);
+
+    // Fila: dois pedidos seguidos abrem uma janela por vez.
+    await dialogPanel.evaluate(() => {
+      document.getElementById('new-group').click();
+      document.getElementById('new-group').click();
+    });
+    await dialogPanel.waitForSelector('dialog.app-dialog[open]', { timeout: 3000 });
+    await delay(150);
+    const firstInQueue = await readDialogState();
+    await dialogPanel.click('dialog.app-dialog [data-dialog-action="cancel"]');
+    await dialogPanel.waitForSelector('dialog.app-dialog[open]', { timeout: 3000 });
+    const secondInQueue = await readDialogState();
+    await dialogPanel.click('dialog.app-dialog [data-dialog-action="cancel"]');
+    await delay(200);
+    check('janela: nunca duas abertas ao mesmo tempo (a segunda espera na fila)',
+      firstInQueue.count === 1 && secondInQueue.count === 1 && secondInQueue.open && (await readDialogState()).count === 0,
+      JSON.stringify({ firstInQueue, secondInQueue }));
+    check('janela: nenhuma janela nativa e sem erros de JavaScript', nativeDialogs.length === 0 && dialogErrors.length === 0,
+      JSON.stringify({ nativeDialogs, dialogErrors }));
+    await dialogPanel.close();
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.groups'));
     await setRules([]);
   }
 
@@ -2364,6 +3390,8 @@ try {
     await oldTab.goto(`http://127.0.0.1:${server2.address().port}/page`);
     const id = await freshBrowser.installExtension(extensionPath);
     await delay(1500);
+    // A instalação abriu o painel na boas-vindas: fecha, para o teste do popup real contar só o painel abaixo.
+    for (const page of await freshBrowser.pages()) if (page.url().includes('/panel.html')) await page.close();
     const extensionPage = await freshBrowser.newPage();
     await extensionPage.goto(`chrome-extension://${id}/panel.html`);
     await extensionPage.evaluate(() => chrome.storage.local.set({ 'webhutt.language': 'pt-BR' }));

@@ -46,12 +46,19 @@ export function convertRuleToPageEngineRule(rule: Rule): PageEngineRule {
     // Variáveis do grupo só vão para a página quando a regra usa variáveis.
     ...(rule.templatesEnabled && rule.groupVariables?.length ? { groupVariables: rule.groupVariables } : {}),
     ...(rule.templatesEnabled && rule.environmentVariables?.length ? { environmentVariables: rule.environmentVariables } : {}),
+    // Mock de GraphQL: só os schemas que a regra usa (attachGraphqlSchemasToRules já filtrou).
+    ...(rule.graphqlSchemas?.length ? { graphqlSchemas: rule.graphqlSchemas } : {}),
   };
 }
 
 /** Escuta vale para a aba? (mesma regra de escopo das regras: global ou a aba escolhida). */
 export function isListeningOnTab(state: ListenState, tabId: number, engine: ListenState['engine']): boolean {
   return state.active && state.engine === engine && (state.scope.type === 'global' || state.scope.tabId === tabId);
+}
+
+/** Escuta ativa na aba em qualquer motor (WebSocket/SSE são sempre gravados pelo motor página). */
+export function isListeningOnTabInAnyEngine(state: ListenState, tabId: number): boolean {
+  return isListeningOnTab(state, tabId, state.engine);
 }
 
 /**
@@ -74,5 +81,6 @@ export function buildPageRulesPayload(
       .map(convertRuleToPageEngineRule),
     ...(pageUrl ? { pageUrl } : {}),
     capture: isListeningOnTab(listenState, tabId, 'page'),
+    captureStreams: isListeningOnTabInAnyEngine(listenState, tabId),
   };
 }
