@@ -1669,3 +1669,20 @@ details.script-help[open] > summary::before { transform: rotate(90deg); }
 .injection-blocked p { margin: 0; line-height: 1.5; }
 .injection-blocked-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; line-height: 1.5; }
 .popup-injections-count { margin-left: 6px; color: var(--tone-incoming); }
+/* ───── Mock GraphQL a partir do schema (src/panel/graphql-schema-editor.ts) ───── */
+.graphql-schema-picker { gap: 8px; align-items: center; }
+.editor .graphql-schema-picker select { flex: 1; min-width: 180px; width: auto; }
+.graphql-schema-form {
+  padding: 12px; border-radius: var(--radius-lg); background: var(--bg-sunken); border: 1px solid var(--border);
+}
+.editor textarea.graphql-schema-text { min-height: 200px; tab-size: 2; white-space: pre; overflow-wrap: normal; overflow-x: auto; }
+.graphql-schema-summary {
+  gap: 6px; padding: 10px 12px; border-radius: var(--radius); background: var(--bg-sunken); border: 1px solid var(--border);
+}
+.graphql-root-fields { gap: 6px; align-items: center; }
+.graphql-root-fields .badge { text-transform: none; letter-spacing: 0; color: var(--tone-incoming); }
+.graphql-root-field {
+  padding: 1px 6px; border-radius: 4px; background: var(--bg-input); border: 1px solid var(--border); color: var(--text-soft);
+}
+.editor textarea.graphql-test-query { min-height: 96px; tab-size: 2; white-space: pre; overflow-wrap: normal; overflow-x: auto; }
+.graphql-test-output { margin: 0; }

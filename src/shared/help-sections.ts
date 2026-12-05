@@ -34,6 +34,10 @@ export const HELP_SECTIONS: HelpSection[] = [
     itemKeys: ['help.scriptContract', 'help.scriptTest', 'help.scriptIsolation'],
   },
   {
+    id: 'graphql-mock', icon: 'code', tone: 'incoming', titleKey: 'help.graphqlMockTitle', paragraphKeys: ['help.graphqlMockText'],
+    itemKeys: ['help.graphqlMockSchema', 'help.graphqlMockData', 'help.graphqlMockOverrides'],
+  },
+  {
     id: 'editor', icon: 'circle-check', tone: 'outgoing', titleKey: 'help.editorTitle', paragraphKeys: ['help.editorText'],
     itemKeys: ['help.editorAutoSave', 'help.editorSave', 'help.editorSend', 'help.editorSearch', 'help.editorEscape'],
   },

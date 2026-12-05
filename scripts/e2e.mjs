@@ -1873,6 +1873,138 @@ try {
     await setRules([]);
   }
 
+  // ── Mock GraphQL a partir do schema: duas queries diferentes no mesmo /graphql, nos dois motores, e o editor ──
+  {
+    const gqlSdl = [
+      'type Query { user(id: ID!): User  products(first: Int): [Product!]! }',
+      'type User { id: ID! name: String! email: String! createdAt: String }',
+      'type Product { id: ID! title: String! price: Float! }',
+    ].join('\n');
+    await worker.evaluate((schema) => chrome.storage.local.set({ 'webhutt.graphqlSchemas': [schema] }), { id: 'gql-e2e', name: 'Loja e2e', sdl: gqlSdl });
+    const makeGqlRule = (engine) => makeRule({
+      name: `gql schema ${engine}`, engine, mode: 'mock', match: { url: '/graphql-schema', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'graphqlSchema', schemaId: 'gql-e2e', overrides: [{ path: 'Query.user.name', value: '"Ana"' }] } },
+    });
+    const runGqlCases = (page) => page.evaluate(async () => {
+      const post = (body) => fetch('/graphql-schema', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+        .then(async (r) => ({ status: r.status, type: r.headers.get('content-type'), body: await r.json() }));
+      const user = await post({ operationName: 'GetUser', query: 'query GetUser($id: ID!) { user(id: $id) { id nome: name email } }', variables: { id: '42' } });
+      const products = await post({ query: '{ products(first: 2) { id title price } }' });
+      const again = await post({ query: '{ products(first: 2) { id title price } }' });
+      const unknown = await post({ query: '{ orders { id } }' });
+      const viaGet = await fetch(`/graphql-schema?query=${encodeURIComponent('{ user(id: "7") { id } }')}`).then((r) => r.json());
+      const xhr = await new Promise((resolve) => {
+        const request = new XMLHttpRequest();
+        request.open('POST', '/graphql-schema');
+        request.onload = () => resolve(JSON.parse(request.responseText));
+        request.send(JSON.stringify({ query: '{ user(id: "9") { email } }' }));
+      });
+      return { user, products, again, unknown, viaGet, xhr };
+    });
+    const checkGqlCases = (engine, cases) => {
+      const user = cases.user.body.data?.user;
+      check(`${engine}: mock GraphQL responde a query do usuário só com os campos pedidos (alias, variável, valor fixo)`,
+        cases.user.status === 200 && cases.user.type?.includes('application/json')
+          && JSON.stringify(Object.keys(user ?? {})) === '["id","nome","email"]' && user.id === '42' && user.nome === 'Ana' && /@exemplo\.com$/.test(user.email),
+        JSON.stringify(cases.user));
+      const products = cases.products.body.data?.products ?? [];
+      check(`${engine}: outra query no mesmo /graphql recebe produtos coerentes (2–3 itens, tipos certos) e é estável`,
+        products.length >= 2 && products.length <= 3
+          && products.every((p) => JSON.stringify(Object.keys(p)) === '["id","title","price"]' && typeof p.price === 'number' && typeof p.title === 'string')
+          && JSON.stringify(cases.again.body) === JSON.stringify(cases.products.body),
+        JSON.stringify(cases.products.body));
+      check(`${engine}: campo que o schema não tem vira { errors }, GET ?query= e XHR também respondem`,
+        cases.unknown.body.errors?.[0]?.message === 'Cannot query field "orders" on type "Query".' && !cases.unknown.body.data
+          && cases.viaGet.data?.user?.id === '7' && /@exemplo\.com$/.test(cases.xhr.data?.user?.email ?? ''),
+        JSON.stringify({ unknown: cases.unknown.body, viaGet: cases.viaGet, xhr: cases.xhr }));
+    };
+
+    await setRules([makeGqlRule('page')]);
+    await pageB.reload();
+    await delay(300);
+    checkGqlCases('page', await runGqlCases(pageB));
+    await setRules([makeGqlRule('cdp')]);
+    await delay(800);
+    checkGqlCases('cdp', await runGqlCases(pageB));
+
+    // Editor: cria o schema pela UI (erro legível antes), escolhe, testa a query e salva a regra.
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.graphqlSchemas': [] }));
+    const gqlRule = makeRule({
+      name: 'mock GraphQL no editor', mode: 'mock', match: { url: '/graphql-schema', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'graphqlSchema', schemaId: '' } },
+    });
+    await setRules([gqlRule]);
+    const gqlPanel = await browser.newPage();
+    await gqlPanel.setViewport({ width: 1400, height: 1100 });
+    const gqlPanelErrors = [];
+    gqlPanel.on('pageerror', (e) => gqlPanelErrors.push(e.message));
+    await gqlPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${gqlRule.id}`);
+    await delay(500);
+    const gqlOption = await gqlPanel.evaluate(() => [...document.querySelectorAll('.segmented button.active')].some((b) => b.textContent === 'Mock GraphQL'));
+    const fillSchemaForm = (name, text) => gqlPanel.evaluate((n, value) => {
+      const nameInput = document.querySelector('.graphql-schema-name');
+      nameInput.value = n;
+      nameInput.dispatchEvent(new Event('input'));
+      const textarea = document.querySelector('.graphql-schema-text');
+      textarea.value = value;
+      textarea.dispatchEvent(new Event('input'));
+    }, name, text);
+    await gqlPanel.click('.graphql-schema-new');
+    await delay(200);
+    await fillSchemaForm('Loja', 'type Query { user: Usuario }');
+    await gqlPanel.click('.graphql-schema-save');
+    await delay(300);
+    const schemaError = await gqlPanel.$eval('.graphql-schema-error', (el) => el.textContent).catch(() => '');
+    await fillSchemaForm('Loja', gqlSdl);
+    await gqlPanel.click('.graphql-schema-save');
+    await delay(600);
+    const savedSchemas = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.graphqlSchemas'))['webhutt.graphqlSchemas'] ?? []);
+    const selectedSchemaId = await gqlPanel.$eval('.graphql-schema-select', (el) => el.value);
+    await gqlPanel.evaluate(() => {
+      const textarea = document.querySelector('.graphql-test-query');
+      textarea.value = 'query { user(id: "5") { id name } products { title } }';
+      textarea.dispatchEvent(new Event('input'));
+    });
+    await gqlPanel.$eval('.graphql-test-run', (el) => el.scrollIntoView({ block: 'center' }));
+    await gqlPanel.click('.graphql-test-run');
+    await delay(300);
+    const gqlTest = await gqlPanel.evaluate(() => ({
+      status: document.querySelector('.graphql-test-status')?.textContent ?? '',
+      output: document.querySelector('.graphql-test-output')?.textContent ?? '',
+    }));
+    await delay(1600); // salvamento automático
+    const savedGqlRule = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'][0]);
+    check('UI/mock GraphQL: schema inválido mostra o erro; válido é salvo, escolhido e a regra guarda o schemaId',
+      gqlOption && schemaError.includes('Usuario') && savedSchemas.length === 1 && savedSchemas[0].name === 'Loja'
+        && selectedSchemaId === savedSchemas[0].id && savedGqlRule.response.body.schemaId === savedSchemas[0].id && !savedGqlRule.graphqlSchemas,
+      JSON.stringify({ gqlOption, schemaError, savedSchemas: savedSchemas.map((s) => s.name), selectedSchemaId, body: savedGqlRule.response.body }));
+    let gqlTestOutput;
+    try {
+      gqlTestOutput = JSON.parse(gqlTest.output);
+    } catch {
+      gqlTestOutput = undefined;
+    }
+    check('UI/mock GraphQL: "Gerar resposta" mostra o data só com os campos pedidos',
+      gqlTestOutput?.data?.user?.id === '5' && typeof gqlTestOutput.data.user.name === 'string' && gqlTestOutput.data.products.length >= 2,
+      JSON.stringify(gqlTest));
+    await gqlPanel.click('.graphql-override-add');
+    await delay(200);
+    await gqlPanel.evaluate(() => {
+      const [path] = document.querySelectorAll('.graphql-override-path');
+      path.value = 'User.name';
+      path.dispatchEvent(new Event('input'));
+      const [value] = document.querySelectorAll('.graphql-override-value');
+      value.value = '"Ana"';
+      value.dispatchEvent(new Event('input'));
+    });
+    const gqlEditorSection = await gqlPanel.evaluateHandle(() => document.querySelector('.graphql-schema-editor').closest('.editor-subsection'));
+    await gqlEditorSection.screenshot({ path: path.join(screenshotDir, 'editor-mock-graphql.png') });
+    check('UI/mock GraphQL: sem erros de JavaScript', gqlPanelErrors.length === 0, gqlPanelErrors.join(' | '));
+    await gqlPanel.close();
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.graphqlSchemas'));
+  }
+
   // HAR do DevTools → mocks num grupo novo desligado; editor com lista longa rola depois de 6 linhas.
   const harPath = path.join(userDataDir, 'tela.har');
   await writeFile(harPath, JSON.stringify({ log: { entries: [

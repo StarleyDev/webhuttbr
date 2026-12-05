@@ -95,6 +95,10 @@ export function applyBodyAction(body: string, action: BodyAction): string {
     case 'file':
       // Texto do arquivo. Os motores servem os bytes direto (getFileBodyBytes), o que vale para binário.
       return new TextDecoder().decode(getFileBodyBytes(action));
+    case 'graphqlSchema':
+      // Precisa da query da requisição e do schema anexado à regra: os motores tratam no mock
+      // (buildGraphqlSchemaMockBody). Fora do mock, a validação não deixa salvar.
+      throw new Error('mock de GraphQL só no modo mock');
   }
 }
 
