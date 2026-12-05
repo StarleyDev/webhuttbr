@@ -92,6 +92,7 @@
     <nav class="view-tabs" role="tablist">
       <button class="btn active" data-view="rules" data-icon="clipboard" data-i18n="tab.rules">Regras</button>
       <button class="btn" data-view="listen" data-icon="radio" data-i18n="tab.listen">Escuta</button>
+      <button class="btn" data-view="collections" data-icon="folder" data-i18n="tab.collections">Coleções</button>
       <button class="btn" data-view="sessions" data-icon="video" data-i18n="tab.sessions">Sessões</button>
       <button class="btn" data-view="log" data-icon="clock" data-i18n="tab.log">Log</button>
       <button class="btn" data-view="settings" data-icon="settings" data-i18n="tab.settings">Configurações</button>
@@ -103,7 +104,7 @@
       <button class="btn privacy-toggle" id="privacy-toggle" type="button" data-icon="lock" data-i18n="privacy.toggleLabel">LGPD</button>
       <button class="btn" id="export-rules" data-icon="upload" data-tone="outgoing" data-i18n-title="panel.exportTitle" data-i18n="panel.export">Exportar</button>
       <button class="btn" id="import-rules" data-icon="download" data-tone="shelf" data-i18n-title="panel.importTitle" data-i18n="panel.import">Importar</button>
-      <input type="file" id="import-file" accept="application/json,.json,.har" class="hidden" />
+      <input type="file" id="import-file" accept="application/json,.json,.har,.xml,.config,text/xml,application/xml" class="hidden" />
       <div class="topbar-power">
         <span id="global-label"></span>
         <label class="switch switch-lg" title="Liga/desliga a extensão em todas as abas" data-i18n-title="common.globalToggleTitle">
@@ -130,6 +131,7 @@
           <option value="all" data-i18n="panel.filterAll">Todas as regras</option>
           <option value="global" data-i18n="panel.filterGlobal">Só globais</option>
           <option value="tab" data-i18n="panel.filterTab">Só de aba</option>
+          <option value="domain" data-i18n="panel.filterDomain">Só de domínio</option>
           <option value="active" data-i18n="panel.filterActive">Só ativas</option>
           <option value="mockOrFail" data-i18n="panel.filterMockOrFail">Mock ou falha de rede</option>
           <option value="delayed" data-i18n="panel.filterDelayed">Com atraso</option>
@@ -164,6 +166,27 @@
 
   <!-- Sessões gravadas (lista, player, exportar): sessions-view.ts -->
   <div id="sessions-view" class="hidden"></div>
+
+  <!-- Coleções de API: lista e editor em collections-view.ts -->
+  <div class="layout hidden" id="collections-view">
+    <aside>
+      <div class="filters stack">
+        <div class="sidebar-actions">
+          <div class="search-field grow">
+            <input type="search" id="collection-search" placeholder="Buscar (Ctrl+K)" data-i18n-placeholder="collections.searchPlaceholder" />
+            <span class="search-field-icon" data-icon="search"></span>
+          </div>
+          <button class="btn btn-primary" id="new-collection" data-icon="plus" data-i18n="collections.newCollection">Coleção</button>
+          <button class="btn btn-icon" id="import-collection" data-icon="download" data-tone="shelf" title="Importar coleção" data-i18n-title="collections.importTitle"></button>
+          <button class="btn btn-icon" id="export-collections" data-icon="upload" data-tone="outgoing" title="Exportar coleções" data-i18n-title="collections.exportAllTitle"></button>
+          <input type="file" id="import-collection-file" accept="application/json,.json" class="hidden" />
+        </div>
+        <div class="help sidebar-help" data-i18n="collections.sidebarHelp">Requisições salvas para reenviar quando quiser, fora das regras.</div>
+      </div>
+      <div id="collection-list" class="collection-list"></div>
+    </aside>
+    <main id="collection-editor"></main>
+  </div>
 
   <div id="log-view" class="hidden">
     <div class="log-head">

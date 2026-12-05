@@ -1,3 +1,4 @@
+import { isPageUrlInDomainScope } from './domain-scope';
 import { isRequestBodyConditionMatching } from './request-transform';
 import type { HeaderEntry, NameValueCondition, Rule, RuleEngine, UrlMatchType } from './types';
 
@@ -47,8 +48,17 @@ export function isUrlMatching(url: string, pattern: string, matchType: UrlMatchT
   }
 }
 
-export function isRuleApplicableToTab(rule: Pick<Rule, 'scope'>, tabId: number): boolean {
-  return rule.scope.type === 'global' || rule.scope.tabId === tabId;
+/**
+ * A regra vale na aba? `pageUrl` é a URL da página de topo da aba, usada só no escopo por domínio:
+ * sem ela, regra de domínio não vale.
+ */
+export function isRuleApplicableToTab(rule: Pick<Rule, 'scope'>, tabId: number, pageUrl?: string): boolean {
+  switch (rule.scope.type) {
+    case 'global': return true;
+    case 'tab': return rule.scope.tabId === tabId;
+    case 'domain': return isPageUrlInDomainScope(pageUrl, rule.scope.pattern);
+    default: return false;
+  }
 }
 
 /** Valor da condição: vazio = qualquer; com `*` = curinga; senão, igual. */
@@ -105,6 +115,8 @@ export interface RequestToMatch {
   url: string;
   method: string;
   tabId: number;
+  /** URL da página de topo da aba (escopo por domínio). Ausente = regras de domínio não valem. */
+  pageUrl?: string;
   engine: RuleEngine;
   /** Body em texto, para as condições de body (GraphQL, "body contém"). */
   bodyText?: string;
@@ -129,7 +141,7 @@ export function findMatchingRule<T extends Pick<Rule, 'id' | 'updatedAt' | 'enab
     (rule) =>
       rule.enabled &&
       rule.engine === request.engine &&
-      isRuleApplicableToTab(rule, request.tabId) &&
+      isRuleApplicableToTab(rule, request.tabId, request.pageUrl) &&
       (rule.match.methods.length === 0 || rule.match.methods.includes(method)) &&
       isUrlMatching(request.url, rule.match.url, rule.match.matchType) &&
       isRequestBodyConditionMatching(rule, request) &&

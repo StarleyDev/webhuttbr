@@ -18,6 +18,9 @@ const entryPoints = {
   // (rrweb-player) só é carregado pelo painel na aba Sessões e embutido no HTML exportado.
   'session-recorder': 'src/content/session-recorder.ts',
   'session-player': 'src/session-player/standalone.ts',
+  // Código JS das regras: documento offscreen (embute a sandbox) e a página sandbox.
+  offscreen: 'src/offscreen/offscreen.ts',
+  sandbox: 'src/sandbox/sandbox.ts',
 };
 
 /** @type {esbuild.BuildOptions} */

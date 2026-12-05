@@ -59,20 +59,25 @@ Tudo abaixo está pronto, testado de ponta a ponta num navegador de verdade, e n
 | **Respostas em sequência** | A 1ª chamada recebe uma resposta, a 2ª outra, a 3ª outra: *falha, falha, sucesso* numa regra só, repetindo a última ou recomeçando. |
 | **Só quando o servidor responder** | No modo alterar, mexa só nas respostas `5xx` (ou `500, 502-504`) e troque o erro por uma mensagem amigável; o resto chega como veio. |
 | **Alterar, mockar ou derrubar** | *Alterar a resposta real*: a requisição vai ao servidor e o que volta é alterado. *Mock*: a requisição nem sai do navegador e a regra é a resposta. *Falha de rede*: offline, timeout, conexão recusada ou uma requisição que nunca responde. |
+| **WebSocket / SSE** | Modo *WebSocket / SSE* (motor Página): simula um WebSocket ou EventSource sem servidor (mensagens com atraso, eventos SSE nomeados, loop, fechar no fim) ou conecta de verdade e altera cada mensagem recebida (substituir, campos JSON, regex). |
 | **Alterar a requisição** | Antes de sair: **redirecionar** para outra URL (produção → `localhost`; com *começa com* só o prefixo é trocado, com regex os grupos mantêm o caminho), definir ou remover headers e query params, reescrever o body. |
 | **Mocks dinâmicos** | Ligue as variáveis e a regra preenche `{{now}}`, `{{date +1d}}`, `{{uuid}}`, `{{randomName}}`, `{{randomEmail}}`, `{{query.id}}`, `{{header.authorization}}`, `{{body.user.id}}`, `{{hit}}` ou `{{vars.baseUrl}}` (do grupo) a cada requisição. |
 | **Body** | Manter, trocar tudo, **alterar campos do JSON pelo caminho** (`data.items[0].price`, `$` para o documento inteiro) ou substituir por regex. Com a resposta do *Enviar*, o regex mostra as ocorrências e o resultado ao vivo, e **Escolher campo** monta o caminho JSON com um clique. Ir e voltar entre as opções não perde nada. Em *Substituir*, atalhos inserem variáveis `{{…}}` no cursor e um selo diz ao vivo se o JSON é válido. |
+| **Código JS na resposta** | Opção do body em que você escreve uma função `async (request, response, context)` que devolve o novo body (ou `{ status, headers, body }`), para paginar, filtrar, somar ou gerar dados com lógica. Roda numa sandbox da extensão (documento offscreen), nunca na página: sem rede, sem DOM do site e sem `chrome.*`; erro ou mais de 2 s mantém a resposta original e registra o erro no Log. **Testar com a resposta do Enviar** mostra o resultado antes de salvar. |
 | **Status, headers, atraso** | Transforme um 200 em 401, adicione ou sobrescreva headers, ou segure a resposta alguns segundos para ver os loadings. |
+| **Cookies, User-Agent, arquivo local** | Defina ou remova os **cookies enviados** e grave **cookies na resposta** (path, validade, SameSite); troque o **User-Agent** por um preset (iPhone, Android, Googlebot, IE11) ou um seu; sirva um **arquivo do disco** (até 2 MB) como resposta, com o Content-Type dele — um `.js` ou `.json` local no lugar do de produção. No motor Completo tudo vira header de verdade e vale para script, imagem e fonte; no Página o navegador só deixa `document.cookie` (mesmo host, sem HttpOnly), não deixa trocar o User-Agent, e o arquivo vale para fetch/XHR. |
 | **Prévia antes de salvar** | *Com a regra aplicada* compara a resposta real com o que a página vai receber: status original → novo, atraso e o body linha a linha (respeita a sequência e o *Só alterar quando*). Fechou o painel sem salvar? O rascunho volta ao reabrir. `Ctrl+S` salva, `Ctrl+Enter` envia. |
 | **Regras que falham com segurança** | Uma regra que não consegue ser aplicada deixa passar a resposta original — regra quebrada nunca quebra o site. |
+| **Injetar JS e CSS nas páginas** | Trechos que rodam em toda página cuja URL casa com um padrão — ligar uma feature flag no `localStorage`, esconder um banner, preencher um formulário de teste. O CSS entra nas abas abertas na hora e sai ao desligar; o JavaScript roda na página pela API de scripts de usuário do Chrome (ligue *Permitir scripts de usuário* nos detalhes da extensão — o editor mostra como). Mesmos grupos, exportadas junto com as regras. |
 
-### Dois motores, dois escopos
+### Dois motores, três escopos
 
 | | |
 |---|---|
 | **Página (fetch/XHR)** | Troca as chamadas JavaScript do site dentro da própria página. Sem aviso, nada a anexar. |
 | **Completo (CDP)** | Usa o protocolo do DevTools: HTML, scripts, CSS, imagens e fetch/XHR. O navegador mostra a barra de depuração enquanto ele está ligado; fechar a barra pausa, e o popup oferece *Retomar*. |
 | **Global ou uma aba** | A regra vale para todas as abas ou só para a aba escolhida. Quando essa aba fecha, a regra se desliga e pode ser ligada a outra aba. |
+| **Domínio da página** | A regra vale só enquanto a página aberta na aba é de um host como `*.meusite.com` ou `localhost:3000`, em qualquer aba, seja qual for o host da requisição. |
 
 ### Escute e clique
 
@@ -108,6 +113,8 @@ Tudo abaixo está pronto, testado de ponta a ponta num navegador de verdade, e n
 | **Variáveis do grupo** | `{{vars.baseUrl}}`, `{{vars.token}}`: um conjunto por grupo. Troque o valor e todas as regras do grupo mudam juntas (dev → homologação). |
 | **Ambientes** | Cadastre quantos quiser (Dev, Homologação, Localhost…) com variáveis como `{{env.baseUrl}}` e escolha o ativo no topo do painel: todas as regras com variáveis mudam na hora, sem salvar nenhuma. |
 | **Exportar / importar** | Todas as regras e grupos num JSON, ou **só um grupo** para mandar um cenário a um colega. A importação confere campo a campo; regras incompletas são ignoradas e contadas. **Importe um HAR** do DevTools e cada chamada fetch/XHR vira um mock, num grupo novo que começa desligado. |
+| **Importar de outros apps** | Regras do **Requestly** (Redirect, Headers, Modify Response/Request Body, Query Param, Delay, Cancel, User-Agent), perfis do **ModHeader** (headers e cookies), **Map Remote** e **Rewrite** do **Charles** (.xml/.config) e coleções do **Postman v2.1** (requisição com exemplo de resposta vira mock). Entram em grupos novos desligados; o que não tiver equivalente é listado num relatório. |
+| **Coleções de API** | Aba **Coleções** com requisições salvas fora das regras: mesmo card de requisição (Params, Headers, Body, Enviar), "Criar regra a partir desta requisição", "Salvar na coleção…" pelo card da regra ou pela Escuta, importação (formato próprio ou Postman v2.1) e exportação com a Máscara LGPD. |
 | **Listas longas ficam curtas** | Headers, params e operações JSON mostram seis linhas e rolam o resto: uma requisição com vinte headers não empurra o editor para longe. |
 | **Log** | Toda resposta alterada nesta sessão do navegador, com a regra que agiu. Clique para ver o **antes × depois**: status original, redirecionamento e o body linha a linha. **Exportar log (JSON)** baixa as entradas; a aba mostra quantas são. |
 

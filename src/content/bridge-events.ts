@@ -15,6 +15,10 @@ export const BRIDGE_EVENTS = {
   exchangeCaptured: `${prefix}:exchange-captured`,
   /** MAIN → ISOLATED: mensagem do console ou erro não tratado, durante a gravação de sessão. */
   consoleCaptured: `${prefix}:console-captured`,
+  /** MAIN → ISOLATED: rodar o código JS de uma regra (vai id da regra e dados, nunca o código). */
+  scriptRunRequested: `${prefix}:script-run-requested`,
+  /** ISOLATED → MAIN: resultado do código JS (body/status/headers ou o erro). */
+  scriptRunCompleted: `${prefix}:script-run-completed`,
 } as const;
 
 interface OriginalBridgeApis {

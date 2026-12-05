@@ -5,9 +5,9 @@
 import type { BodyAction, Rule } from './types';
 
 /** Valores do select `#scope-filter`. */
-export type RuleListFilter = 'all' | 'global' | 'tab' | 'active' | 'mockOrFail' | 'delayed';
+export type RuleListFilter = 'all' | 'global' | 'tab' | 'active' | 'mockOrFail' | 'delayed' | 'domain';
 
-export const RULE_LIST_FILTERS: RuleListFilter[] = ['all', 'global', 'tab', 'active', 'mockOrFail', 'delayed'];
+export const RULE_LIST_FILTERS: RuleListFilter[] = ['all', 'global', 'tab', 'active', 'mockOrFail', 'delayed', 'domain'];
 
 export function isRuleListFilter(value: string): value is RuleListFilter {
   return (RULE_LIST_FILTERS as string[]).includes(value);
@@ -24,17 +24,22 @@ export function isRuleMatchingListFilter(rule: Rule, filter: RuleListFilter): bo
     case 'global': return rule.scope.type === 'global';
     case 'tab': return rule.scope.type === 'tab';
     case 'active': return rule.enabled;
-    case 'mockOrFail': return rule.mode !== 'modify' || steps.some((step) => step.mode !== 'modify');
+    case 'mockOrFail':
+      if (rule.mode === 'stream') return rule.stream?.behavior !== 'modify';
+      return rule.mode !== 'modify' || steps.some((step) => step.mode !== 'modify');
     case 'delayed': return rule.delayMs > 0 || steps.some((step) => step.delayMs > 0);
+    case 'domain': return rule.scope.type === 'domain';
   }
 }
 
-/** Textos que o usuário digitou num body (substituir, regex ou campos JSON). */
+/** Textos que o usuário digitou num body (substituir, regex, campos JSON ou código JS). */
 function getBodyActionTexts(body: BodyAction): string[] {
   switch (body.type) {
     case 'replace': return [body.content];
     case 'regex': return [body.pattern, body.replacement];
+    case 'file': return [body.name];
     case 'jsonPatch': return body.operations.flatMap((op) => [op.path, op.value ?? '']);
+    case 'script': return [body.code];
     default: return [];
   }
 }
@@ -48,12 +53,15 @@ export function getRuleSearchTexts(rule: Rule): string[] {
   return [
     rule.name,
     rule.match.url,
+    rule.scope.type === 'domain' ? rule.scope.pattern : '',
     rule.match.graphqlOperation ?? '',
     rule.match.bodyContains ?? '',
     ...conditions.flatMap((c) => [c.name, c.value]),
     ...rule.response.headers.flatMap((h) => [h.name, h.value]),
     ...getBodyActionTexts(rule.response.body),
     ...(rule.sequence?.steps ?? []).flatMap((step) => getBodyActionTexts(step.body)),
+    ...(rule.stream?.messages ?? []).flatMap((message) => [message.data, message.event ?? '']),
+    ...(rule.stream?.incoming ? getBodyActionTexts(rule.stream.incoming) : []),
   ].filter(Boolean);
 }
 

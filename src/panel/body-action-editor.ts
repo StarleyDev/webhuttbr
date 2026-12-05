@@ -1,14 +1,19 @@
 /**
- * Seletor de ação de body (manter / substituir / alterar campos JSON / regex) e o campo de cada
- * uma. Serve ao body da resposta e ao body da requisição.
+ * Seletor de ação de body (manter / substituir / alterar campos JSON / regex / código JS) e o campo
+ * de cada uma. Serve ao body da resposta e ao body da requisição (este sem o código JS).
  */
+import { encodeBytesToBase64 } from '../shared/base64';
 import { switchBodyActionType } from '../shared/body-action-switch';
 import { createElement } from '../shared/dom';
-import { t } from '../shared/i18n';
+import { FILE_BODY_MAX_BYTES, type FileBodyAction, formatByteSize, getBase64ByteLength, getFileBodyContentType } from '../shared/file-body';
+import { getCurrentLanguage, t } from '../shared/i18n';
+import { createIcon } from '../shared/icons';
+import { type ScriptArgumentsInput, SCRIPT_EXAMPLE, SCRIPT_TIMEOUT_MS } from '../shared/script-action';
 import { isJsonTextIgnoringTemplates, TEMPLATE_VARIABLES } from '../shared/template';
-import type { BodyAction } from '../shared/types';
+import type { BodyAction, ScriptResult } from '../shared/types';
 import { renderJsonPathPicker } from './json-path-picker';
 import { type ListEditorCallbacks, renderJsonPatchEditor } from './list-editors';
+import { runScriptInPanelSandbox } from './script-sandbox';
 
 /** Abertura do seletor de campos JSON por editor, preservada entre redesenhos. */
 const isJsonPickerOpenByScrollKey = new Map<string, boolean>();
@@ -31,6 +36,15 @@ export interface BodyActionEditorOptions extends ListEditorCallbacks {
   sampleLabel?: string;
   /** A regra tem "Usar variáveis" ligado? Desligado = os atalhos de variável mostram uma dica. */
   areTemplatesEnabled?: boolean;
+  /** Mostra a opção "Código JS" (só no body da resposta e nos passos da sequência). */
+  isScriptAllowed?: boolean;
+  /**
+   * Dados para o "Testar" do código JS (requisição e resposta do Enviar). undefined = ainda sem
+   * resposta: o botão fica desligado com a dica.
+   */
+  getScriptTestInput?: () => ScriptArgumentsInput | undefined;
+  /** Mostra a opção "Arquivo" (arquivo local como body). Só no body da resposta; padrão: sim. */
+  isFileAllowed?: boolean;
 }
 
 function renderSegmentedBodyTypes(options: BodyActionEditorOptions): HTMLElement {
@@ -39,6 +53,12 @@ function renderSegmentedBodyTypes(options: BodyActionEditorOptions): HTMLElement
     { value: 'replace', label: t('editor.bodyReplace') },
     { value: 'jsonPatch', label: t('editor.bodyJsonPatch') },
     { value: 'regex', label: 'Regex' },
+    ...(options.isScriptAllowed || options.action.type === 'script'
+      ? [{ value: 'script' as const, label: t('editor.bodyScript') }]
+      : []),
+    ...(options.isFileAllowed !== false || options.action.type === 'file'
+      ? [{ value: 'file' as const, label: t('editor.bodyFile') }]
+      : []),
   ];
   return createElement('div', { class: 'segmented' },
     ...types.map((type) =>
@@ -253,11 +273,181 @@ function renderJsonPatchWithPicker(action: Extract<BodyAction, { type: 'jsonPatc
   return createElement('div', { class: 'stack' }, editor, details);
 }
 
+/** Resultado do "Testar": status/headers trocados (se houver) e o body formatado. */
+function describeScriptResult(result: ScriptResult): string {
+  const lines: string[] = [];
+  if (result.status !== undefined) lines.push(`Status: ${result.status}`);
+  for (const header of result.headers ?? []) lines.push(`${header.name}: ${header.value}`);
+  if (lines.length) lines.push('');
+  if (result.body === undefined) lines.push(t('editor.scriptBodyKept'));
+  else {
+    try {
+      lines.push(JSON.stringify(JSON.parse(result.body), null, 2));
+    } catch {
+      lines.push(result.body);
+    }
+  }
+  const text = lines.join('\n');
+  return text.length > REGEX_PREVIEW_LIMIT ? `${text.slice(0, REGEX_PREVIEW_LIMIT)}…` : text;
+}
+
+/** Contrato da função e o isolamento, num "Como funciona" recolhido. */
+function renderScriptHelp(): HTMLElement {
+  return createElement('details', { class: 'script-help' },
+    createElement('summary', { class: 'small' }, t('editor.scriptHelpTitle')),
+    createElement('ul', { class: 'help script-help-list' },
+      createElement('li', {}, t('editor.scriptHelpRequest')),
+      createElement('li', {}, t('editor.scriptHelpResponse')),
+      createElement('li', {}, t('editor.scriptHelpContext')),
+      createElement('li', {}, t('editor.scriptHelpReturn')),
+      createElement('li', {}, t('editor.scriptHelpErrors', { ms: SCRIPT_TIMEOUT_MS })),
+      createElement('li', {}, t('editor.scriptHelpIsolation')),
+    ),
+  );
+}
+
+/** Editor do código JS: textarea, "Testar com a resposta do Enviar", exemplo e o contrato. */
+function renderScriptEditor(action: Extract<BodyAction, { type: 'script' }>, options: BodyActionEditorOptions): HTMLElement {
+  const { onValueChanged } = options;
+  const textarea = createElement('textarea', {
+    class: 'mono script-code', rows: 10, spellcheck: 'false', placeholder: SCRIPT_EXAMPLE,
+    oninput: (e: Event) => {
+      action.code = (e.target as HTMLTextAreaElement).value;
+      onValueChanged();
+    },
+  });
+  textarea.value = action.code;
+  // Tab no código insere 2 espaços em vez de sair do campo.
+  textarea.addEventListener('keydown', (event) => {
+    if (event.key !== 'Tab' || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+    event.preventDefault();
+    insertTextAtCursor(textarea, '  ');
+    action.code = textarea.value;
+    onValueChanged();
+  });
+  const status = createElement('span', { class: 'small script-test-status' });
+  const output = createElement('pre', { class: 'code script-test-output', style: 'max-height: 260px' });
+  output.hidden = true;
+  const testInput = options.getScriptTestInput?.();
+  const testButton = createElement('button', {
+    type: 'button', class: 'btn btn-primary script-test-button', disabled: !testInput,
+    title: testInput ? t('editor.scriptTestTitle') : t('editor.scriptTestNoSample'),
+    onclick: async () => {
+      const input = options.getScriptTestInput?.();
+      if (!input) return;
+      if (!action.code.trim()) {
+        status.textContent = t('validation.scriptRequired');
+        status.className = 'small script-test-status status-warn';
+        return;
+      }
+      status.textContent = t('editor.scriptTestRunning');
+      status.className = 'small script-test-status muted';
+      output.hidden = true;
+      try {
+        const result = await runScriptInPanelSandbox(action.code, input);
+        status.textContent = t('editor.scriptTestOk');
+        status.className = 'small script-test-status status-ok';
+        output.textContent = describeScriptResult(result);
+        output.hidden = false;
+      } catch (error) {
+        status.textContent = t('editor.scriptTestError', { error: error instanceof Error ? error.message : String(error) });
+        status.className = 'small script-test-status status-error';
+      }
+    },
+  }, createIcon('send'), ` ${t('editor.scriptTest')}`);
+  const exampleButton = createElement('button', {
+    type: 'button', class: 'btn',
+    onclick: () => {
+      if (action.code.trim() && !confirm(t('editor.scriptExampleConfirm'))) return;
+      action.code = SCRIPT_EXAMPLE;
+      textarea.value = action.code;
+      onValueChanged();
+    },
+  }, t('editor.scriptInsertExample'));
+  return createElement('div', { class: 'stack script-editor' },
+    createElement('div', { class: 'help' }, t('editor.scriptIntro')),
+    textarea,
+    createElement('div', { class: 'row wrap' }, testButton, exampleButton, status),
+    testInput ? null : createElement('div', { class: 'help muted small' }, t('editor.scriptTestNoSample')),
+    output,
+    renderScriptHelp(),
+  );
+}
+
+/** Lê o arquivo escolhido e guarda na ação (base64). Arquivo acima do limite é recusado com aviso. */
+async function readFileIntoAction(file: File, action: FileBodyAction): Promise<string | undefined> {
+  if (file.size > FILE_BODY_MAX_BYTES) {
+    return t('editor.fileTooLarge', {
+      size: formatByteSize(file.size, getCurrentLanguage()),
+      max: formatByteSize(FILE_BODY_MAX_BYTES, getCurrentLanguage()),
+    });
+  }
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  action.name = file.name;
+  action.mimeType = file.type;
+  action.dataBase64 = encodeBytesToBase64(bytes);
+  return undefined;
+}
+
+/** Arquivo local: escolher no disco, ver nome/tamanho/tipo e trocar. */
+function renderFileEditor(action: FileBodyAction, options: BodyActionEditorOptions): HTMLElement {
+  const error = createElement('div', { class: 'small status-error', role: 'alert' });
+  error.hidden = true;
+  const input = createElement('input', {
+    type: 'file', class: 'file-body-input',
+    onchange: async () => {
+      const file = input.files?.[0];
+      input.value = '';
+      if (!file) return;
+      try {
+        const problem = await readFileIntoAction(file, action);
+        if (problem) {
+          error.textContent = problem;
+          error.hidden = false;
+          return;
+        }
+      } catch (readError) {
+        error.textContent = t('editor.fileReadError', { error: (readError as Error).message });
+        error.hidden = false;
+        return;
+      }
+      options.onStructureChanged();
+    },
+  });
+  input.hidden = true;
+  const hasFile = action.dataBase64 !== '' || action.name !== '';
+  const chooseButton = createElement('button', {
+    type: 'button', class: hasFile ? 'btn' : 'btn btn-primary',
+    onclick: () => input.click(),
+  }, createIcon('upload'), ` ${hasFile ? t('editor.fileChange') : t('editor.fileChoose')}`);
+
+  const info = hasFile
+    ? createElement('div', { class: 'file-body-info' },
+        createIcon('file-json', { tone: 'incoming' }),
+        createElement('div', { class: 'file-body-meta' },
+          createElement('span', { class: 'mono file-body-name' }, action.name || t('editor.fileUnnamed')),
+          createElement('span', { class: 'muted small' },
+            `${formatByteSize(getBase64ByteLength(action.dataBase64), getCurrentLanguage())} · ${getFileBodyContentType(action)}`),
+        ),
+      )
+    : createElement('div', { class: 'muted small' }, t('editor.fileEmpty'));
+
+  return createElement('div', { class: 'stack file-body-editor' },
+    createElement('div', { class: 'row wrap file-body-row' }, info, chooseButton, input),
+    error,
+    createElement('div', { class: 'help' }, t('editor.fileHelp', {
+      max: formatByteSize(FILE_BODY_MAX_BYTES, getCurrentLanguage()),
+    })),
+  );
+}
+
 export function renderBodyActionEditor(options: BodyActionEditorOptions): HTMLElement {
   const { action, onValueChanged } = options;
   let content: HTMLElement | null = null;
   if (action.type === 'replace') content = renderReplaceEditor(action, options);
   else if (action.type === 'jsonPatch') content = renderJsonPatchWithPicker(action, options);
   else if (action.type === 'regex') content = renderRegexEditor(action, onValueChanged, options);
+  else if (action.type === 'script') content = renderScriptEditor(action, options);
+  else if (action.type === 'file') content = renderFileEditor(action, options);
   return createElement('div', { class: 'stack' }, createElement('div', {}, renderSegmentedBodyTypes(options)), content);
 }

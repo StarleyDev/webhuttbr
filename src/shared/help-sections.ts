@@ -27,7 +27,11 @@ export const HELP_SECTIONS: HelpSection[] = [
   },
   {
     id: 'rules', icon: 'pencil', titleKey: 'help.rulesTitle', paragraphKeys: ['help.rulesText'],
-    itemKeys: ['help.rulesMatch', 'help.rulesConditions', 'help.rulesMode', 'help.rulesBody', 'help.rulesRequest', 'help.rulesSequence', 'help.rulesWhenStatus', 'help.rulesTemplates', 'help.rulesExtras'],
+    itemKeys: ['help.rulesMatch', 'help.rulesConditions', 'help.rulesMode', 'help.rulesBody', 'help.rulesRequest', 'help.rulesSequence', 'help.rulesStream', 'help.rulesWhenStatus', 'help.rulesTemplates', 'help.rulesExtras', 'help.rulesFile', 'help.rulesCookies', 'help.rulesUserAgent'],
+  },
+  {
+    id: 'script', icon: 'braces', tone: 'incoming', titleKey: 'help.scriptTitle', paragraphKeys: ['help.scriptText'],
+    itemKeys: ['help.scriptContract', 'help.scriptTest', 'help.scriptIsolation'],
   },
   {
     id: 'editor', icon: 'circle-check', tone: 'outgoing', titleKey: 'help.editorTitle', paragraphKeys: ['help.editorText'],
@@ -39,7 +43,7 @@ export const HELP_SECTIONS: HelpSection[] = [
   },
   {
     id: 'scope', icon: 'globe', tone: 'outgoing', titleKey: 'help.scopeTitle', paragraphKeys: [],
-    itemKeys: ['help.scopeGlobal', 'help.scopeTab'],
+    itemKeys: ['help.scopeGlobal', 'help.scopeTab', 'help.scopeDomain'],
   },
   {
     id: 'groups', icon: 'folder', tone: 'ref', titleKey: 'help.groupsTitle', paragraphKeys: ['help.groupsText'],
@@ -48,6 +52,10 @@ export const HELP_SECTIONS: HelpSection[] = [
   {
     id: 'lists', icon: 'warning', tone: 'guard', titleKey: 'help.listsTitle', paragraphKeys: [],
     itemKeys: ['help.listsHazard', 'help.listsFilters', 'help.listsSearch', 'help.listsCounters'],
+  },
+  {
+    id: 'injections', icon: 'code', tone: 'incoming', titleKey: 'help.injectionsTitle', paragraphKeys: ['help.injectionsText'],
+    itemKeys: ['help.injectionsCss', 'help.injectionsJs', 'help.injectionsUserScripts', 'help.injectionsData'],
   },
   {
     id: 'listen', icon: 'radio', tone: 'incoming', titleKey: 'help.listenTitle', paragraphKeys: ['help.listenText'],
@@ -62,11 +70,15 @@ export const HELP_SECTIONS: HelpSection[] = [
     itemKeys: ['help.requestCurl', 'help.requestSend', 'help.requestTest'],
   },
   {
+    id: 'collections', icon: 'folder', tone: 'ref', titleKey: 'help.collectionsTitle', paragraphKeys: ['help.collectionsText'],
+    itemKeys: ['help.collectionsEdit', 'help.collectionsSave', 'help.collectionsRule', 'help.collectionsFiles'],
+  },
+  {
     id: 'popup', icon: 'panel', tone: 'ref', titleKey: 'help.popupTitle', paragraphKeys: ['help.popupText'],
   },
   {
     id: 'data', icon: 'file-json', tone: 'outgoing', titleKey: 'help.dataTitle', paragraphKeys: [],
-    itemKeys: ['help.dataExport', 'help.dataImport', 'help.dataLog', 'help.dataLogExport', 'help.dataSettings', 'help.dataPrivacy'],
+    itemKeys: ['help.dataExport', 'help.dataImport', 'help.dataImportApps', 'help.dataLog', 'help.dataLogExport', 'help.dataSettings', 'help.dataPrivacy'],
   },
   {
     id: 'limits', icon: 'warning', tone: 'shelf', titleKey: 'help.limitsTitle', paragraphKeys: ['help.limitsText'],

@@ -13,6 +13,7 @@ import {
   getActiveEnvironment,
   getEnvironments,
   getGroups,
+  getInjections,
   getHitLog,
   getListenState,
   getEditorDraft,
@@ -25,8 +26,10 @@ import {
   saveRule,
   updateGroups,
   updateEnvironments,
+  updateInjections,
   updateRules,
   saveSettings,
+  updateApiCollections,
 } from '../shared/storage';
 import { convertImportedDataToRule } from '../shared/rule-validation';
 import { convertHarToRules, isHarFile } from '../shared/har-import';
@@ -37,6 +40,7 @@ import { stringifyWithSortedKeys } from '../shared/stable-json';
 import { buildHitLogExport } from '../shared/hit-log-export';
 import { applyGroupStateToRules } from '../shared/page-rules';
 import { isRuleListFilter, isRuleMatchingListFilter, isRuleMatchingSearch } from '../shared/panel-lists';
+import { normalizeDomainPattern } from '../shared/domain-scope';
 import { getRuleHazards, type RuleHazard } from '../shared/rule-hazards';
 import { maskRuleCurl, maskSensitiveText } from '../shared/sensitive-data';
 import { openGroupVariablesDialog } from './group-variables-dialog';
@@ -52,13 +56,21 @@ import { initEnvironmentSelector, renderEnvironmentSelector } from './environmen
 import { ENVIRONMENTS_SECTION_ID } from './environments-settings';
 import { convertImportedDataToEnvironments } from '../shared/environments';
 import { type OpenTabOption, renderRuleEditor } from './rule-editor';
+import { flushCollectionsAutoSave, initCollectionsView, redrawCollectionsView } from './collections-view';
+import { openImportReportDialog } from './import-report-dialog';
+import { convertExternalImport, isXmlImportText, type ExternalImportFormat, type ExternalImportResult } from '../shared/importers';
+import { convertImportedDataToApiCollections, isApiCollectionsExport } from '../shared/api-collections';
+import {
+  closeInjectionEditor, initInjectionsView, isInjectionEditorOpen, redrawInjectionEditor, renderInjectionSection, saveInjectionDraftNow,
+} from './injections-view';
+import { convertImportedDataToInjection } from '../shared/injection-validation';
 
 /** Formato do arquivo exportado (o identificador antigo continua, para importar exportações anteriores). */
 const EXPORT_FORMAT = 'webhutt-rules';
 const EXPORT_VERSION = 2;
 const NO_GROUP_KEY = '';
 
-type PanelView = 'rules' | 'listen' | 'log' | 'settings' | 'help' | 'sessions';
+type PanelView = 'rules' | 'listen' | 'log' | 'settings' | 'help' | 'collections' | 'sessions';
 
 /** Colunas da tabela do log (guarda a chave, não o texto: o idioma pode mudar com o painel aberto). */
 const LOG_COLUMN_KEYS: TranslationKey[] = [
@@ -241,6 +253,10 @@ async function moveGroup(groupId: string, direction: -1 | 1): Promise<void> {
 
 function renderScopeBadge(rule: Rule): HTMLElement {
   if (rule.scope.type === 'global') return createElement('span', { class: 'badge badge-global' }, t('badge.global'));
+  if (rule.scope.type === 'domain') {
+    const pattern = rule.scope.pattern;
+    return createElement('span', { class: 'badge badge-domain mono', title: t('badge.domainTitle', { pattern }) }, pattern);
+  }
   const scope = rule.scope;
   const isOpen = openTabs.some((tab) => tab.id === scope.tabId);
   return isOpen
@@ -494,7 +510,7 @@ function renderRuleList(): void {
 
   list.replaceChildren();
   if (rules.length === 0 && groups.length === 0) {
-    list.append(createElement('div', { class: 'empty' }, t('panel.noRulesYet')));
+    list.append(createElement('div', { class: 'empty' }, t('panel.noRulesYet')), renderInjectionSection());
     return;
   }
 
@@ -539,6 +555,8 @@ function renderRuleList(): void {
   if (isFiltering && visible.length === 0) {
     list.append(createElement('div', { class: 'empty' }, t('panel.noRulesInFilter')));
   }
+  // Injeções de JS/CSS: seção própria no fim da lista (injections-view.ts).
+  list.append(renderInjectionSection());
 }
 
 // ───────────────────────────── aviso de regras arriscadas ─────────────────────────────
@@ -657,6 +675,10 @@ function renderEmptyEditor(): void {
 }
 
 function renderEditor(): void {
+  if (!draft && isInjectionEditorOpen()) {
+    redrawInjectionEditor();
+    return;
+  }
   if (!draft) {
     renderEmptyEditor();
     return;
@@ -679,7 +701,7 @@ function renderEditor(): void {
 /** Abre a regra no editor. Retorna false se o usuário não quis descartar a edição atual. */
 function selectRule(ruleId: string): boolean {
   if (ruleId === selectedRuleId) return true;
-  if (!confirmDiscardChanges()) return false;
+  if (!confirmDiscardChanges() || !closeInjectionEditor()) return false;
   const rule = rules.find((r) => r.id === ruleId);
   if (!rule) return false;
   selectedRuleId = ruleId;
@@ -694,7 +716,7 @@ function selectRule(ruleId: string): boolean {
 
 /** Abre o editor com uma regra nova. Retorna false se o usuário não quis descartar a edição atual. */
 function startNewRule(partial: Partial<Rule> = {}): boolean {
-  if (!confirmDiscardChanges()) return false;
+  if (!confirmDiscardChanges() || !closeInjectionEditor()) return false;
   draft = createEmptyRule({ name: t('rule.defaultName'), ...partial });
   selectedRuleId = undefined;
   isDraftNew = true;
@@ -714,6 +736,7 @@ function trimEmptyEntries(rule: Rule): Rule {
   const cleaned = cloneRule(rule);
   cleaned.name = cleaned.name.trim();
   cleaned.match.url = cleaned.match.url.trim();
+  if (cleaned.scope.type === 'domain') cleaned.scope = { type: 'domain', pattern: normalizeDomainPattern(cleaned.scope.pattern) };
   cleaned.response.headers = cleaned.response.headers
     .map((h) => ({ name: h.name.trim(), value: h.value }))
     .filter((h) => h.name);
@@ -723,10 +746,34 @@ function trimEmptyEntries(rule: Rule): Rule {
     if (conditions?.length) cleaned.match[key] = conditions;
     else delete cleaned.match[key];
   }
+  const setCookies = cleaned.response.setCookies?.map((c) => ({ ...c, name: c.name.trim() })).filter((c) => c.name);
+  if (setCookies?.length) cleaned.response.setCookies = setCookies;
+  else delete cleaned.response.setCookies;
+  if (cleaned.request) {
+    const cookies = cleaned.request.cookies?.filter((op) => op.name.trim());
+    if (cookies?.length) cleaned.request.cookies = cookies;
+    else delete cleaned.request.cookies;
+    if (cleaned.request.userAgent?.trim()) cleaned.request.userAgent = cleaned.request.userAgent.trim();
+    else delete cleaned.request.userAgent;
+  }
   if (cleaned.mode !== 'modify' || !cleaned.response.whenStatus?.trim()) delete cleaned.response.whenStatus;
   else cleaned.response.whenStatus = cleaned.response.whenStatus.trim();
   if (cleaned.sequence?.steps.length) cleaned.sequence.steps.forEach((step) => removeBlankJsonOperations(step.body));
   else delete cleaned.sequence;
+  if (cleaned.mode !== 'stream') {
+    delete cleaned.stream;
+  } else {
+    // WebSocket/SSE não tem sequência; nome de evento só existe no SSE.
+    delete cleaned.sequence;
+    const stream = cleaned.stream;
+    if (stream) {
+      stream.messages = stream.messages.map(({ event, ...message }) =>
+        (stream.protocol === 'sse' && event?.trim() ? { ...message, event: event.trim() } : message));
+      if (stream.loop) delete stream.closeAfter;
+      if (stream.incoming) removeBlankJsonOperations(stream.incoming);
+      if (stream.incoming?.type === 'none') delete stream.incoming;
+    }
+  }
   delete cleaned.groupVariables;
   delete cleaned.environmentVariables;
   return cleaned;
@@ -760,6 +807,18 @@ async function deleteDraft(): Promise<void> {
   markDraftClean();
   history.replaceState(null, '', location.pathname);
   renderEditor();
+}
+
+/** Uma injeção vai ocupar o editor: fecha a regra aberta (salva ou pergunta). false = ficou na regra. */
+function closeRuleEditor(): boolean {
+  if (!confirmDiscardChanges()) return false;
+  clearTimeout(autoSaveTimer);
+  draft = undefined;
+  selectedRuleId = undefined;
+  isDraftNew = false;
+  markDraftClean();
+  renderRuleList();
+  return true;
 }
 
 function duplicateDraft(): void {
@@ -805,6 +864,9 @@ function isHitMasked(hit: HitLogEntry): boolean {
  */
 function renderHitChange(change: HitChange, finalStatus: number): HTMLElement {
   const parts: HTMLElement[] = [];
+  if (change.scriptError) {
+    parts.push(createElement('div', { class: 'status-error small log-script-error' }, t('log.scriptError', { error: change.scriptError })));
+  }
   if (change.originalStatus !== undefined && change.originalStatus !== finalStatus) {
     parts.push(createElement('div', { class: 'small' }, t('log.statusChanged', { from: change.originalStatus, to: finalStatus })));
   }
@@ -930,6 +992,8 @@ function switchView(view: PanelView): void {
   getElementById('help-view').classList.toggle('hidden', view !== 'help');
   getElementById('sessions-view').classList.toggle('hidden', view !== 'sessions');
   setSessionsViewVisible(view === 'sessions');
+  getElementById('collections-view').classList.toggle('hidden', view !== 'collections');
+  if (view !== 'collections') flushCollectionsAutoSave();
   if (view === 'log') void renderLog();
   const params = new URLSearchParams(location.search);
   if (view === 'rules') params.delete('view');
@@ -958,9 +1022,12 @@ async function exportRules(groupId?: string): Promise<void> {
   const isMaskEnabled = isSensitiveDataMaskEnabled();
   const exportedRules = isMaskEnabled ? groupRules.map(maskRuleCurl) : groupRules;
   const environments = group ? undefined : await getEnvironments();
+  const allInjections = await getInjections();
+  const injections = group ? allInjections.filter((injection) => injection.groupId === group.id) : allInjections;
   const data = {
     format: EXPORT_FORMAT, version: EXPORT_VERSION, exportedAt: new Date().toISOString(), groups: exportedGroups, rules: exportedRules,
     ...(environments?.length ? { environments } : {}),
+    ...(injections.length ? { injections } : {}),
   };
   downloadJsonFile(data, group ? `webhuttbr-grupo-${toFileNamePart(group.name)}-${date}.json` : `webhuttbr-regras-${date}.json`);
   const maskedSuffix = isMaskEnabled && exportedRules.some((rule) => rule.curl) ? getMaskedToastSuffix() : '';
@@ -974,10 +1041,29 @@ async function exportRules(groupId?: string): Promise<void> {
  */
 async function importRulesFromFile(file: File): Promise<void> {
   try {
-    const data = JSON.parse(await file.text()) as { format?: string; rules?: unknown; groups?: RuleGroup[]; environments?: unknown };
+    const text = await file.text();
+    // Charles exporta XML: reconhece antes do JSON.parse, que falharia.
+    if (isXmlImportText(text)) {
+      const result = convertExternalImport(text, undefined, { getGroupName: (app) => t('panel.importGroupName', { app, file: file.name }) });
+      if (!result) throw new Error(t('panel.importNotExport'));
+      await importExternalResult(result);
+      return;
+    }
+    const data = JSON.parse(text) as { format?: string; rules?: unknown; groups?: RuleGroup[]; environments?: unknown; injections?: unknown };
     if (isHarFile(data)) {
       await importHarFile(data, file.name);
       return;
+    }
+    if (isApiCollectionsExport(data)) {
+      await importApiCollectionsExport(data);
+      return;
+    }
+    if (data.format !== EXPORT_FORMAT) {
+      const result = convertExternalImport(text, data, { getGroupName: (app) => t('panel.importGroupName', { app, file: file.name }) });
+      if (result) {
+        await importExternalResult(result);
+        return;
+      }
     }
     if (data.format !== EXPORT_FORMAT || !Array.isArray(data.rules)) {
       throw new Error(t('panel.importNotExport'));
@@ -1004,15 +1090,26 @@ async function importRulesFromFile(file: File): Promise<void> {
       const rule = convertImportedDataToRule(data);
       if (rule) importedRules.push({ ...rule, groupId: rule.groupId ? groupIdMap.get(rule.groupId) : undefined });
     }
-    const skippedCount = dataRules.length - importedRules.length;
+    // Injeções (JS/CSS) também conferidas campo a campo; entram com ids novos e o grupo remapeado.
+    const dataInjections: unknown[] = Array.isArray(data.injections) ? data.injections : [];
+    const importedInjections = dataInjections.flatMap((item) => {
+      const injection = convertImportedDataToInjection(item);
+      if (!injection) return [];
+      const groupId = injection.groupId ? groupIdMap.get(injection.groupId) : undefined;
+      const { groupId: _originalGroupId, ...rest } = injection;
+      return [groupId ? { ...rest, groupId } : rest];
+    });
+    const skippedCount = dataRules.length - importedRules.length + dataInjections.length - importedInjections.length;
     // Ambientes são ADICIONADOS (ids novos); o ativo de quem importa não muda.
     const importedEnvironments = convertImportedDataToEnvironments(data.environments);
     await updateGroups((current) => [...current, ...importedGroups]);
     await updateRules((current) => [...current, ...importedRules]);
     if (importedEnvironments.length) await updateEnvironments((current) => [...current, ...importedEnvironments]);
+    if (importedInjections.length) await updateInjections((current) => [...current, ...importedInjections]);
     showToast(
       t('panel.importDone', { rules: importedRules.length, groups: importedGroups.length })
         + (importedEnvironments.length ? ` ${t('panel.importEnvironments', { count: importedEnvironments.length })}` : '')
+        + (importedInjections.length ? ` ${t('injection.importDone', { count: importedInjections.length })}` : '')
         + (skippedCount > 0 ? ` ${t('panel.importSkipped', { count: skippedCount })}` : ''),
       skippedCount > 0 ? 'error' : 'ok',
     );
@@ -1035,6 +1132,43 @@ async function importHarFile(data: unknown, fileName: string): Promise<void> {
   await updateGroups((current) => [...current, group]);
   await updateRules((current) => [...current, ...harRules]);
   showToast(t('panel.harImportDone', { rules: harRules.length, skipped: skippedCount }));
+}
+
+/** Nome do app de origem no toast e no relatório (nome próprio: não traduz). */
+const EXTERNAL_APP_NAMES: Record<ExternalImportFormat, string> = {
+  requestly: 'Requestly', modheader: 'ModHeader', charles: 'Charles', postman: 'Postman',
+};
+
+/**
+ * Regras de outro app (Requestly, ModHeader, Charles, Postman): entram em grupos novos DESLIGADOS,
+ * como o HAR. O que não deu para mapear vai no toast (contagem) e no relatório (lista).
+ */
+async function importExternalResult(result: ExternalImportResult): Promise<void> {
+  const appName = EXTERNAL_APP_NAMES[result.format];
+  const requestCount = result.collections.reduce((total, collection) => total + collection.requests.length, 0);
+  if (result.rules.length === 0 && requestCount === 0) {
+    showToast(t('panel.externalImportEmpty', { app: appName, skipped: result.skipped.length }), 'error');
+    if (result.skipped.length) openImportReportDialog(appName, t('panel.externalImportEmpty', { app: appName, skipped: result.skipped.length }), result.skipped);
+    return;
+  }
+  if (result.groups.length) await updateGroups((current) => [...current, ...result.groups]);
+  if (result.rules.length) await updateRules((current) => [...current, ...result.rules]);
+  if (result.collections.length) await updateApiCollections((current) => [...current, ...result.collections]);
+  const summary = t('panel.externalImportDone', { app: appName, rules: result.rules.length, groups: result.groups.length })
+    + (requestCount ? ` ${t('panel.externalImportCollections', { count: requestCount })}` : '')
+    + (result.skipped.length ? ` ${t('panel.externalImportSkipped', { count: result.skipped.length })}` : '');
+  showToast(summary, result.skipped.length ? 'error' : 'ok');
+  if (result.skipped.length) openImportReportDialog(appName, summary, result.skipped);
+}
+
+/** Arquivo exportado pela aba Coleções, escolhido no Importar do topo: entra como coleção. */
+async function importApiCollectionsExport(data: unknown): Promise<void> {
+  const { collections, skippedCount } = convertImportedDataToApiCollections(data);
+  if (collections.length === 0) throw new Error(t('collections.importEmpty'));
+  await updateApiCollections((current) => [...current, ...collections]);
+  const requestCount = collections.reduce((total, collection) => total + collection.requests.length, 0);
+  showToast(t('collections.imported', { collections: collections.length, requests: requestCount })
+    + (skippedCount ? ` ${t('collections.importSkipped', { count: skippedCount })}` : ''), skippedCount ? 'error' : 'ok');
 }
 
 // ───────────────────────────── inicialização ─────────────────────────────
@@ -1073,7 +1207,7 @@ function showPanelTarget(params: URLSearchParams, options: { isInitialLoad: bool
   const ruleId = params.get('rule');
   const newForTab = params.get('newForTab');
   const view = params.get('view');
-  if (view === 'listen' || view === 'log' || view === 'settings' || view === 'help' || view === 'sessions') {
+  if (view === 'listen' || view === 'log' || view === 'settings' || view === 'help' || view === 'collections' || view === 'sessions') {
     switchView(view);
     if (options.isInitialLoad) renderEmptyEditor();
     return;
@@ -1110,6 +1244,7 @@ function redrawPanelInCurrentLanguage(): void {
   if (!getElementById('log-view').classList.contains('hidden')) void renderLog();
   redrawListenView();
   redrawSessionsView();
+  redrawCollectionsView();
   void renderSettingsView();
   renderHelpView();
 }
@@ -1222,6 +1357,9 @@ async function initPanel(): Promise<void> {
   });
 
   void initSidebarResizer();
+  await initInjectionsView({
+    getGroups: () => groups, getEditorContainer: editorContainer, closeRuleEditor, onCreateGroup: createGroupWithName,
+  });
   initSettingsView(redrawPanelInCurrentLanguage);
   initEnvironmentSelector(() => {
     switchView('settings');
@@ -1232,15 +1370,12 @@ async function initPanel(): Promise<void> {
     getOpenTabs: () => openTabs,
     getGroups: () => groups,
     onCreateGroup: createGroupWithName,
-    onCreateRule: (partial) => {
-      if (!startNewRule(partial)) return;
-      markDraftDirty(); // regra nova vinda da escuta ainda não foi salva
-      switchView('rules');
-      showToast(t('panel.ruleFromCapture'));
-    },
+    onCreateRule: (partial) => openNewRuleFromPartial(partial, 'panel.ruleFromCapture'),
     onExchangeCountChanged: setListenTabCount,
   });
-  await initSessionsView();
+  // Sem await: o layout da aba é montado na hora; só o estado da gravação chega depois.
+  void initSessionsView();
+  await initCollectionsView({ onCreateRule: (partial) => openNewRuleFromPartial(partial, 'collections.ruleFromRequest') });
   void refreshLogTabCount();
   void getListenState().then((state) => setListenTabRecording(state.active));
   // Menu "⋯" do grupo: fecha com clique fora ou Esc.
@@ -1262,6 +1397,14 @@ async function initPanel(): Promise<void> {
   }
   initKeyboardShortcuts();
   listenForPanelTargetMessages((await chrome.tabs.getCurrent())?.id);
+}
+
+/** Abre o editor com uma regra nova vinda da Escuta ou de uma coleção (ainda não salva). */
+function openNewRuleFromPartial(partial: Partial<Rule>, toastKey: TranslationKey): void {
+  if (!startNewRule(partial)) return;
+  markDraftDirty();
+  switchView('rules');
+  showToast(t(toastKey));
 }
 
 /** Painel reaberto com uma edição não salva: volta com ela no editor. */
@@ -1288,6 +1431,7 @@ async function restoreEditorDraft({ keepCurrentView }: { keepCurrentView: boolea
 function getVisibleSearchInput(): HTMLInputElement | undefined {
   if (!getElementById('rules-view').classList.contains('hidden')) return getElementById<HTMLInputElement>('rule-search');
   if (!getElementById('listen-view').classList.contains('hidden')) return getElementById<HTMLInputElement>('listen-search');
+  if (!getElementById('collections-view').classList.contains('hidden')) return getElementById<HTMLInputElement>('collection-search');
   return undefined;
 }
 
@@ -1304,6 +1448,7 @@ function initKeyboardShortcuts(): void {
     if (isModifier && e.key.toLowerCase() === 's') {
       e.preventDefault(); // sem isso o navegador abre "Salvar página como"
       if (isRulesViewVisible && draft) void saveDraft();
+      else if (isRulesViewVisible && isInjectionEditorOpen()) void saveInjectionDraftNow();
       return;
     }
     if (isModifier && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
