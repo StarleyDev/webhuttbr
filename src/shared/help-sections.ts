@@ -26,6 +26,10 @@ export const HELP_SECTIONS: HelpSection[] = [
     itemKeys: ['help.quickStart1', 'help.quickStart2', 'help.quickStart3', 'help.quickStart4'],
   },
   {
+    id: 'scenarios', icon: 'layout-template', tone: 'outgoing', titleKey: 'help.scenariosTitle', paragraphKeys: ['help.scenariosText'],
+    itemKeys: ['help.scenariosOpen', 'help.scenariosList'],
+  },
+  {
     id: 'rules', icon: 'pencil', titleKey: 'help.rulesTitle', paragraphKeys: ['help.rulesText'],
     itemKeys: ['help.rulesMatch', 'help.rulesConditions', 'help.rulesMode', 'help.rulesBody', 'help.rulesRequest', 'help.rulesSequence', 'help.rulesStream', 'help.rulesWhenStatus', 'help.rulesTemplates', 'help.rulesExtras', 'help.rulesFile', 'help.rulesCookies', 'help.rulesUserAgent'],
   },

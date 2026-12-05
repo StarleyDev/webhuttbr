@@ -65,6 +65,10 @@ import {
   closeInjectionEditor, initInjectionsView, isInjectionEditorOpen, redrawInjectionEditor, renderInjectionSection, saveInjectionDraftNow,
 } from './injections-view';
 import { convertImportedDataToInjection } from '../shared/injection-validation';
+import { getScenarioUrlSuggestion } from '../shared/scenario-templates';
+import { openScenarioGallery } from './scenario-gallery';
+import { showWelcomeIfNotDismissed, type WelcomeActions } from './welcome-dialog';
+import { initReleaseNotesBanner, renderReleaseNotesBanner } from './release-notes-banner';
 
 /** Formato do arquivo exportado (o identificador antigo continua, para importar exportações anteriores). */
 const EXPORT_FORMAT = 'webhutt-rules';
@@ -511,7 +515,13 @@ function renderRuleList(): void {
 
   list.replaceChildren();
   if (rules.length === 0 && groups.length === 0) {
-    list.append(createElement('div', { class: 'empty' }, t('panel.noRulesYet')), renderInjectionSection());
+    list.append(
+      createElement('div', { class: 'empty' }, t('panel.noRulesYet'),
+        createElement('div', { class: 'scenario-empty-cta' },
+          createElement('button', { class: 'btn btn-primary', type: 'button', id: 'empty-open-scenarios', onclick: () => void openScenarioGalleryForTab() },
+            createIcon('layout-template'), t('welcome.startWithScenario')))),
+      renderInjectionSection(),
+    );
     return;
   }
 
@@ -1214,6 +1224,15 @@ function showPanelTarget(params: URLSearchParams, options: { isInitialLoad: bool
   const ruleId = params.get('rule');
   const newForTab = params.get('newForTab');
   const view = params.get('view');
+  // Boas-vindas (instalação) e galeria de cenários (popup) abrem por cima da aba Regras.
+  if (params.has('welcome') || params.has('scenarios')) {
+    switchView('rules');
+    history.replaceState(null, '', location.pathname);
+    if (options.isInitialLoad) renderEmptyEditor();
+    if (params.has('welcome')) void showWelcomeIfNotDismissed(WELCOME_ACTIONS);
+    else void openScenarioGalleryForTab(params.get('scenarioTab'));
+    return;
+  }
   if (view === 'listen' || view === 'log' || view === 'settings' || view === 'help' || view === 'collections' || view === 'sessions'
     || view === 'pauses') {
     switchView(view);
@@ -1235,6 +1254,36 @@ function showPanelTarget(params: URLSearchParams, options: { isInitialLoad: bool
   if (isShown) switchView('rules');
 }
 
+// ───────────────────────────── cenários prontos e boas-vindas ─────────────────────────────
+
+/** Página da aba para a sugestão de URL: a aba pedida (popup) ou a última aba http(s) usada. */
+async function getScenarioSuggestedUrl(tabId: string | null | undefined): Promise<string> {
+  const tabs = (await chrome.tabs.query({})).filter((tab) => /^https?:/i.test(tab.url ?? ''));
+  const requested = tabs.find((tab) => String(tab.id) === tabId);
+  const recent = [...tabs].sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0))[0];
+  return getScenarioUrlSuggestion((requested ?? recent)?.url);
+}
+
+/** Abre a galeria; o cenário criado abre a primeira regra no editor. */
+async function openScenarioGalleryForTab(tabId?: string | null): Promise<void> {
+  if (document.querySelector('dialog.scenario-gallery-dialog')) return;
+  openScenarioGallery({
+    suggestedUrl: await getScenarioSuggestedUrl(tabId),
+    onScenarioCreated: (firstRuleId) => void (async () => {
+      [rules, groups] = await Promise.all([getRules(), getGroups()]);
+      if (selectRule(firstRuleId)) switchView('rules');
+      renderRuleList();
+      showToast(t('scenarios.created'));
+    })(),
+  });
+}
+
+const WELCOME_ACTIONS: WelcomeActions = {
+  onOpenScenarios: () => void openScenarioGalleryForTab(),
+  onRecordTraffic: () => switchView('listen'),
+  onOpenHelp: () => switchView('help'),
+};
+
 /**
  * Idioma trocado (aqui nas Configurações ou em outra aba): redesenha tudo no idioma novo.
  * O rascunho do editor é preservado (o editor desenha a partir de `draft`).
@@ -1244,6 +1293,7 @@ function redrawPanelInCurrentLanguage(): void {
   redrawMadeByCredit();
   void renderGlobalToggle();
   void renderEnvironmentSelector();
+  void renderReleaseNotesBanner();
   renderPrivacyToggle();
   renderRuleList();
   renderEditor();
@@ -1314,6 +1364,8 @@ async function initPanel(): Promise<void> {
 
   getElementById('new-rule').addEventListener('click', () => startNewRule());
   getElementById('new-group').addEventListener('click', () => void promptNewGroup());
+  getElementById('open-scenarios').addEventListener('click', () => void openScenarioGalleryForTab());
+  initReleaseNotesBanner();
   getElementById('rule-search').addEventListener('input', renderRuleList);
   getElementById('scope-filter').addEventListener('change', renderRuleList);
   getElementById('clear-log').addEventListener('click', async () => {
@@ -1403,7 +1455,8 @@ async function initPanel(): Promise<void> {
   const isDraftRestored = await restoreEditorDraft({ keepCurrentView: params.has('view') });
   renderRuleList();
   // Com o rascunho de volta, só troca de regra se o destino pedir (e aí pergunta se descarta).
-  if (!isDraftRestored || params.has('rule') || params.has('new') || params.has('newForTab') || params.has('view')) {
+  if (!isDraftRestored || params.has('rule') || params.has('new') || params.has('newForTab') || params.has('view')
+    || params.has('welcome') || params.has('scenarios')) {
     showPanelTarget(params, { isInitialLoad: !isDraftRestored });
   }
   initKeyboardShortcuts();

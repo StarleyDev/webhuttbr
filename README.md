@@ -107,6 +107,7 @@ Everything below is built, tested end to end in a real browser, and in the exten
 
 | | |
 |---|---|
+| **Ready-made scenarios** | A **Scenarios** gallery (rule list, popup and the welcome screen on install): *API down*, *error 500*, *expired session 401*, *no permission 403*, *empty list*, *slow API*, *3G connection*, *intermittent failure*, *retry (fails twice, then works)* and *rate limit 429*. Enter the URL (the current tab is suggested) and it becomes a group, already on, at the top of the list. |
 | **Groups** | One scenario per group (*Payment declined*, *Empty cart*), turned on and off at once. **Drag** a rule onto a group to move it there. |
 | **Priority** | Order is priority: the first active rule that matches wins. Arrows move a rule up and down. |
 | **A list that fits** | Search goes deep: name, URL, response headers, body content, GraphQL operation and header/query conditions. Filter by scope, *active only*, *mock or network failure* or *with delay*, and drag the list's edge to make it wider. `Ctrl/⌘+K` jumps to the search of the current tab. |

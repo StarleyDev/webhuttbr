@@ -22,6 +22,8 @@ export const STORAGE_KEYS = {
   sessionRecording: 'webhutt.sessionRecording', // session — SessionRecordingState (gravação de sessão em andamento; ausente = nenhuma)
   apiCollections: 'webhutt.apiCollections', // local — ApiCollection[] (coleções de requisições, na ordem da lista)
   injections: 'webhutt.injections', // local — PageInjection[] (JS/CSS injetados nas páginas, na ordem da lista)
+  welcomeDismissed: 'webhutt.welcomeDismissed', // local — true (a boas-vindas da instalação já foi fechada; ausente = ainda não)
+  releaseNotesVersion: 'webhutt.releaseNotesVersion', // local — string (versão com a faixa "Novidades" pendente; ausente = nenhuma)
 } as const;
 
 export const DEFAULT_LISTEN_STATE: ListenState = { active: false, scope: { type: 'global' }, engine: 'page' };
@@ -366,4 +368,31 @@ export function createEmptyInjection(partial: Partial<PageInjection> = {}): Page
     updatedAt: now,
     ...partial,
   };
+}
+
+// ───────────────────────────── primeira experiência ─────────────────────────────
+
+/** A boas-vindas da instalação já foi fechada (não volta a abrir). */
+export async function isWelcomeDismissed(): Promise<boolean> {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.welcomeDismissed);
+  return data[STORAGE_KEYS.welcomeDismissed] === true;
+}
+
+export async function saveWelcomeDismissed(): Promise<void> {
+  await chrome.storage.local.set({ [STORAGE_KEYS.welcomeDismissed]: true });
+}
+
+/** Versão atualizada cuja faixa "Novidades da vX" ainda não foi fechada; undefined = nenhuma. */
+export async function getPendingReleaseNotesVersion(): Promise<string | undefined> {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.releaseNotesVersion);
+  const version: unknown = data[STORAGE_KEYS.releaseNotesVersion];
+  return typeof version === 'string' ? version : undefined;
+}
+
+export async function savePendingReleaseNotesVersion(version: string): Promise<void> {
+  await chrome.storage.local.set({ [STORAGE_KEYS.releaseNotesVersion]: version });
+}
+
+export async function removePendingReleaseNotesVersion(): Promise<void> {
+  await chrome.storage.local.remove(STORAGE_KEYS.releaseNotesVersion);
 }

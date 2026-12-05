@@ -1669,3 +1669,59 @@ details.script-help[open] > summary::before { transform: rotate(90deg); }
 .injection-blocked p { margin: 0; line-height: 1.5; }
 .injection-blocked-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; line-height: 1.5; }
 .popup-injections-count { margin-left: 6px; color: var(--tone-incoming); }
+/* ───── Boas-vindas e cenários prontos (welcome-dialog.ts, scenario-gallery.ts, release-notes-banner.ts) ───── */
+dialog.welcome-dialog, dialog.scenario-gallery-dialog {
+  border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-elevated); color: var(--text); padding: 20px;
+  box-shadow: 0 20px 25px -5px rgb(0 0 0 / .25), 0 8px 10px -6px rgb(0 0 0 / .2);
+}
+dialog.welcome-dialog { width: min(560px, calc(100vw - 32px)); }
+dialog.scenario-gallery-dialog { width: min(780px, calc(100vw - 32px)); max-height: calc(100vh - 48px); }
+dialog.welcome-dialog::backdrop, dialog.scenario-gallery-dialog::backdrop { background: rgb(0 0 0 / 55%); }
+.welcome-content { gap: 14px; }
+.welcome-head, .scenario-gallery-head { align-items: center; gap: 10px; }
+.welcome-head h2 { margin: 0; font-size: 18px; font-weight: 700; }
+.scenario-gallery-head h3 { margin: 0; font-size: 15px; font-weight: 700; }
+.welcome-mascot { width: 40px; height: 40px; }
+.welcome-points { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.5; }
+.welcome-engines { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.welcome-engine {
+  padding: 10px 12px; border-radius: var(--radius); background: var(--bg-sunken); border: 1px solid var(--border);
+  font-size: 12px; line-height: 1.5; color: var(--text-muted);
+}
+.welcome-engine-name {
+  display: block; margin-bottom: 2px; font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--text);
+}
+.welcome-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.welcome-help-link { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; font-size: 12px; color: var(--link); }
+@media (max-width: 520px) { .welcome-engines { grid-template-columns: 1fr; } }
+.scenario-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.scenario-card {
+  display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; text-align: left; cursor: pointer; font: inherit; color: var(--text);
+  background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--radius-lg);
+}
+.scenario-card:hover { border-color: var(--accent); }
+.scenario-card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); background: var(--bg-selected); }
+.scenario-card-icon {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 30px; height: 30px;
+  border-radius: 8px; background: var(--bg-sunken); border: 1px solid var(--border);
+}
+.scenario-card-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.scenario-card-title { font-size: 13px; font-weight: 600; }
+.scenario-card-description { font-size: 11px; line-height: 1.4; color: var(--text-muted); }
+.scenario-details { padding-top: 12px; border-top: 1px solid var(--border); gap: 12px; }
+.scenario-details input { width: 100%; }
+.scenario-preview { padding: 10px 12px; border-radius: var(--radius); background: var(--bg-sunken); border: 1px solid var(--border); gap: 6px; }
+.scenario-preview-title { font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--text-muted); }
+.scenario-preview-rule { display: flex; flex-direction: column; gap: 3px; padding-top: 6px; border-top: 1px dashed var(--border); }
+.scenario-preview-rule-head { flex-wrap: wrap; gap: 6px; }
+.scenario-preview-rule-name { font-size: 12px; font-weight: 600; }
+.scenario-preview-match { word-break: break-all; }
+.scenario-filter-row select { min-width: 0; }
+.scenario-filter-row .btn { flex-shrink: 0; padding: 6px 10px; }
+.scenario-empty-cta { margin-top: 14px; display: flex; justify-content: center; }
+.release-notes-banner {
+  display: flex; align-items: center; gap: 8px; padding: 5px 16px; font-size: 12px; line-height: 16px;
+  color: var(--text-muted); background: var(--bg-sunken); border-bottom: 1px solid var(--border);
+}
+.release-notes-link { color: var(--link); }
+.release-notes-dismiss { margin-left: auto; display: inline-flex; }
