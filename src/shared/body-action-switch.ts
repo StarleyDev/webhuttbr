@@ -27,6 +27,8 @@ export function createDefaultBodyAction(type: BodyAction['type']): BodyAction {
       return { type: 'script', code: '' };
     case 'file':
       return { type: 'file', name: '', mimeType: '', dataBase64: '' };
+    case 'graphqlSchema':
+      return { type: 'graphqlSchema', schemaId: '' };
   }
 }
 

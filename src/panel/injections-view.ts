@@ -4,6 +4,7 @@
  * pouco depois da última alteração, sem redesenhar o editor (e tirar o foco) enquanto se digita.
  */
 import { createElement, formatTime, makeElementKeyboardClickable, showToast, truncateText } from '../shared/dom';
+import { showConfirmDialog, showPromptDialog } from '../shared/app-dialog';
 import { createIcon } from '../shared/icons';
 import { t, type TranslationKey } from '../shared/i18n';
 import {
@@ -21,7 +22,7 @@ export interface InjectionsViewOptions {
   getGroups: () => RuleGroup[];
   getEditorContainer: () => HTMLElement;
   /** Fecha a regra aberta no editor (salva ou pergunta). false = o usuário quis continuar nela. */
-  closeRuleEditor: () => boolean;
+  closeRuleEditor: () => Promise<boolean>;
   /** Cria um grupo (pelo seletor do editor) e devolve, para já vincular a injeção. */
   onCreateGroup: (name: string) => Promise<RuleGroup>;
 }
@@ -162,14 +163,16 @@ export async function saveInjectionDraftNow(): Promise<void> {
  * Fecha a injeção aberta antes de abrir outra coisa no editor. Alteração válida ainda não salva é
  * gravada; inválida, pergunta. false = o usuário quis continuar nela.
  */
-export function closeInjectionEditor(): boolean {
+export async function closeInjectionEditor(): Promise<boolean> {
   if (!draft) return true;
   if (isDraftDirty) {
     const injection = trimInjectionFields(draft);
     if (getInjectionValidationErrors(injection).length === 0) {
       autoSavedSignature = getInjectionSignature(injection);
       void saveInjection(injection);
-    } else if (!confirm(t('panel.confirmDiscard'))) {
+    } else if (!await showConfirmDialog({
+      title: t('dialog.discardTitle'), message: t('panel.confirmDiscard'), confirmLabel: t('dialog.discard'), tone: 'danger',
+    })) {
       return false;
     }
   }
@@ -181,9 +184,9 @@ export function closeInjectionEditor(): boolean {
   return true;
 }
 
-function openInjectionDraft(injection: PageInjection, isNew: boolean): boolean {
-  if (draft && !closeInjectionEditor()) return false;
-  if (!getOptions().closeRuleEditor()) return false;
+async function openInjectionDraft(injection: PageInjection, isNew: boolean): Promise<boolean> {
+  if (draft && !await closeInjectionEditor()) return false;
+  if (!await getOptions().closeRuleEditor()) return false;
   draft = structuredClone(injection);
   isDraftNew = isNew;
   isDraftDirty = false;
@@ -193,20 +196,24 @@ function openInjectionDraft(injection: PageInjection, isNew: boolean): boolean {
   return true;
 }
 
-function selectInjection(injectionId: string): void {
+async function selectInjection(injectionId: string): Promise<void> {
   if (draft?.id === injectionId) return;
   const injection = injections.find((i) => i.id === injectionId);
-  if (injection) openInjectionDraft(injection, false);
+  if (injection) await openInjectionDraft(injection, false);
 }
 
 /** Abre o editor com uma injeção nova. `isCopy`: a cópia já nasce com conteúdo e é salva sozinha. */
-function startNewInjection(partial: Partial<PageInjection> = {}, isCopy = false): void {
-  if (openInjectionDraft(createEmptyInjection({ name: t('injection.defaultName'), ...partial }), true) && isCopy) markDraftDirty();
+async function startNewInjection(partial: Partial<PageInjection> = {}, isCopy = false): Promise<void> {
+  if (await openInjectionDraft(createEmptyInjection({ name: t('injection.defaultName'), ...partial }), true) && isCopy) markDraftDirty();
 }
 
 async function deleteDraft(): Promise<void> {
-  if (!draft || !confirm(t('injection.confirmDelete', { name: draft.name }))) return;
+  if (!draft) return;
   const injectionId = draft.id;
+  const isConfirmed = await showConfirmDialog({
+    title: t('dialog.deleteInjectionTitle'), message: t('injection.confirmDelete', { name: draft.name }), confirmLabel: t('dialog.delete'), tone: 'danger',
+  });
+  if (!isConfirmed || draft?.id !== injectionId) return;
   clearTimeout(autoSaveTimer);
   draft = undefined;
   isDraftDirty = false;
@@ -215,11 +222,11 @@ async function deleteDraft(): Promise<void> {
   renderEmptyInjectionEditor();
 }
 
-function duplicateDraft(): void {
+async function duplicateDraft(): Promise<void> {
   if (!draft) return;
   const copy = trimInjectionFields(draft);
-  if (!closeInjectionEditor()) return;
-  startNewInjection({ ...copy, id: crypto.randomUUID(), name: t('panel.copyName', { name: copy.name }), createdAt: Date.now() }, true);
+  if (!await closeInjectionEditor()) return;
+  await startNewInjection({ ...copy, id: crypto.randomUUID(), name: t('panel.copyName', { name: copy.name }), createdAt: Date.now() }, true);
 }
 
 async function toggleInjectionFromList(injectionId: string, enabled: boolean): Promise<void> {
@@ -241,7 +248,7 @@ function renderInjectionRow(injection: PageInjection, groupsById: Map<string, Ru
     isPausedByGroup ? 'group-off' : '',
   ].join(' ');
   return makeElementKeyboardClickable(createElement('div', {
-    class: classes, onclick: () => selectInjection(injection.id),
+    class: classes, onclick: () => void selectInjection(injection.id),
     'data-focus-key': `injection:${injection.id}`, 'aria-current': injection.id === draft?.id ? 'true' : undefined,
   },
     createElement('label', { class: 'switch switch-sm', onclick: (e: Event) => e.stopPropagation() },
@@ -314,7 +321,7 @@ export function renderInjectionSection(): HTMLElement {
       class: 'group-add', type: 'button', id: 'new-injection', title: t('injection.newTitle'), 'aria-label': t('injection.newTitle'),
       onclick: (e: Event) => {
         stop(e);
-        startNewInjection();
+        void startNewInjection();
       },
     }, '+'),
   );
@@ -373,7 +380,9 @@ function renderGroupSelect(current: PageInjection, commitChange: () => void): HT
     onchange: async (e: Event) => {
       const value = (e.target as HTMLSelectElement).value;
       if (value === NEW_GROUP_VALUE) {
-        const name = prompt(t('editor.promptNewGroup'))?.trim();
+        const name = await showPromptDialog({
+          title: t('dialog.newGroupTitle'), label: t('editor.promptNewGroup'), confirmLabel: t('dialog.createGroup'),
+        });
         if (name) current.groupId = (await getOptions().onCreateGroup(name)).id;
       } else if (value) {
         current.groupId = value;
@@ -479,7 +488,7 @@ function renderInjectionEditor(): void {
   const actions = createElement('div', { class: 'sticky-actions editor-actions' },
     createElement('button', { class: 'btn btn-primary', title: t('editor.saveTitle'), onclick: () => void saveInjectionDraftNow() },
       createIcon(isDraftNew ? 'plus' : 'check'), ` ${isDraftNew ? t('injection.create') : t('editor.save')}`),
-    !isDraftNew && createElement('button', { class: 'btn', onclick: duplicateDraft }, createIcon('copy'), ` ${t('editor.duplicate')}`),
+    !isDraftNew && createElement('button', { class: 'btn', onclick: () => void duplicateDraft() }, createIcon('copy'), ` ${t('editor.duplicate')}`),
     createElement('span', { id: 'injection-autosave-status', class: 'small muted autosave-status' },
       isDraftNew ? t('injection.autoSaveNewHint') : t('editor.autoSaveHint')),
     createElement('div', { class: 'grow' }),

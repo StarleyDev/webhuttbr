@@ -228,8 +228,8 @@ export function getPaletteContrastReport(cssText) {
         addPair(`--${token}`, `--${surface}`, resolveOpaque(`var(--${token})`, bgColor), bgColor);
       }
     }
-    // Texto dos botões primários e do segmentado ativo, no laranja (ou na cor da paleta) e no hover.
-    for (const surface of ['accent', 'accent-hover']) {
+    // Texto branco dos botões primários e dos segmentados/chips ativos, no fundo próprio e no hover.
+    for (const surface of ['primary-button-bg', 'primary-button-bg-hover']) {
       const bgColor = resolveOpaque(`var(--${surface})`);
       addPair('--accent-contrast', `--${surface}`, resolveOpaque('var(--accent-contrast)', bgColor), bgColor);
     }
@@ -256,8 +256,20 @@ export function getPaletteContrastReport(cssText) {
   return report;
 }
 
+/**
+ * Pares abaixo do AA com decisão pendente (não reprovam o teste; o script os lista como aviso).
+ * Hoje vazio: o texto branco do botão primário ganhou fundo próprio (--primary-button-bg).
+ */
+export const PENDING_PAIRS = [];
+
+export function isPendingPair(pair) {
+  return PENDING_PAIRS.some((pending) => pending.palette === pair.palette
+    && pending.foreground === pair.foreground && pending.background === pair.background);
+}
+
+/** Pares abaixo do mínimo, fora os de decisão pendente. */
 export function getPaletteContrastFailures(cssText) {
-  return getPaletteContrastReport(cssText).filter((pair) => pair.ratio < pair.minimum);
+  return getPaletteContrastReport(cssText).filter((pair) => pair.ratio < pair.minimum && !isPendingPair(pair));
 }
 
 // ───────────────────────────── linha de comando ─────────────────────────────
@@ -267,13 +279,17 @@ if (isMainModule) {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const cssText = readFileSync(path.join(root, 'src/static/styles.css'), 'utf8');
   const report = getPaletteContrastReport(cssText);
-  const failures = report.filter((pair) => pair.ratio < pair.minimum);
+  const failures = getPaletteContrastFailures(cssText);
+  const pending = report.filter((pair) => pair.ratio < pair.minimum && isPendingPair(pair));
   if (process.argv.includes('--verbose')) {
     for (const pair of report) console.log(`${pair.palette.padEnd(9)} ${pair.ratio.toFixed(2).padStart(5)}  ${pair.foreground} sobre ${pair.background}  (${pair.colors})`);
   }
   for (const pair of failures) {
     console.log(`✗ ${pair.palette.padEnd(9)} ${pair.ratio.toFixed(2).padStart(5)} < ${pair.minimum}  ${pair.foreground} sobre ${pair.background}  (${pair.colors})`);
   }
-  console.log(`${report.length - failures.length}/${report.length} pares com contraste AA em ${PALETTES.length} paletas.`);
+  for (const pair of pending) {
+    console.log(`! ${pair.palette.padEnd(9)} ${pair.ratio.toFixed(2).padStart(5)} < ${pair.minimum}  ${pair.foreground} sobre ${pair.background}  (${pair.colors}) — decisão pendente`);
+  }
+  console.log(`${report.length - failures.length - pending.length}/${report.length} pares com contraste AA em ${PALETTES.length} paletas.`);
   process.exitCode = failures.length ? 1 : 0;
 }

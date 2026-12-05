@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
-  PALETTES, getContrastRatio, getPaletteContrastFailures, getPaletteContrastReport, getPaletteVariables,
+  PALETTES, PENDING_PAIRS, getContrastRatio, getPaletteContrastFailures, getPaletteContrastReport, getPaletteVariables,
 } from '../scripts/contrast-check.mjs';
 
 const cssText = readFileSync(new URL('../src/static/styles.css', import.meta.url), 'utf8');
@@ -23,12 +23,20 @@ describe('contraste das paletas (WCAG AA)', () => {
     expect(new Set(report.map((pair) => pair.palette))).toEqual(new Set(PALETTES));
     expect(PALETTES).toHaveLength(7);
     // Texto do botão primário, placeholder (--text-faint no campo) e um selo entram na conta.
-    expect(report.some((pair) => pair.foreground === '--accent-contrast' && pair.background === '--accent')).toBe(true);
+    expect(report.some((pair) => pair.foreground === '--accent-contrast' && pair.background === '--primary-button-bg')).toBe(true);
     expect(report.some((pair) => pair.foreground === '--text-faint' && pair.background === '--bg-input')).toBe(true);
     expect(report.some((pair) => pair.foreground === '.badge-mock')).toBe(true);
   });
 
-  it('todo par texto × fundo passa de 4.5:1', () => {
+  it('pares de decisão pendente continuam abaixo do AA (resolvidos, saem da lista)', () => {
+    const report = getPaletteContrastReport(cssText);
+    for (const pending of PENDING_PAIRS) {
+      const pair = report.find((item) => item.palette === pending.palette && item.foreground === pending.foreground && item.background === pending.background);
+      expect(pair && pair.ratio < pair.minimum, JSON.stringify(pending)).toBe(true);
+    }
+  });
+
+  it('todo par texto × fundo passa de 4.5:1 (fora os de decisão pendente)', () => {
     const failures = getPaletteContrastFailures(cssText)
       .map((pair) => `${pair.palette}: ${pair.foreground} sobre ${pair.background} = ${pair.ratio.toFixed(2)} (${pair.colors})`);
     expect(failures).toEqual([]);

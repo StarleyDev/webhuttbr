@@ -16,6 +16,7 @@ import { focusElementByKey, getFocusedElementKey, moveFocusBetweenItems } from '
 import { buildHarFromExchanges } from '../shared/har-export';
 import { maskCapturedExchange, maskCapturedExchangeBodies, maskCurlRequest, maskSensitiveText } from '../shared/sensitive-data';
 import { createIcon } from '../shared/icons';
+import { showConfirmDialog, showPromptDialog } from '../shared/app-dialog';
 import { t, type TranslationKey } from '../shared/i18n';
 import { isGraphqlUrl } from '../shared/panel-lists';
 import { getGraphqlOperationNames } from '../shared/request-transform';
@@ -185,7 +186,9 @@ function renderListenControls(): void {
     onchange: async (e: Event) => {
       const select = e.target as HTMLSelectElement;
       if (select.value === NEW_GROUP_VALUE) {
-        const name = prompt(t('editor.promptNewGroup'))?.trim();
+        const name = await showPromptDialog({
+          title: t('dialog.newGroupTitle'), label: t('editor.promptNewGroup'), confirmLabel: t('dialog.createGroup'),
+        });
         targetGroupId = name ? (await options.onCreateGroup(name)).id : targetGroupId;
         renderListenControls();
       } else {
@@ -213,7 +216,9 @@ function renderListenControls(): void {
     createElement('button', {
       class: 'listen-action-button',
       onclick: async () => {
-        if (!confirm(t('listen.confirmClear'))) return;
+        if (!await showConfirmDialog({
+          title: t('dialog.clearCaptureTitle'), message: t('listen.confirmClear'), confirmLabel: t('dialog.erase'), tone: 'danger',
+        })) return;
         await clearCapturedExchanges();
         exchanges = [];
         graphqlOperationNames.clear();

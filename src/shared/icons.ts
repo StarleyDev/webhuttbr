@@ -15,6 +15,8 @@ import {
   Eraser, FileJson, Folder, FolderPlus, Globe, Link2, Lock, Palette, PanelsTopLeft, Pause, Pencil, Plus, Radio,
   RotateCw, ScrollText, Send, Settings, Share2, Shield, ShieldCheck, Square, Trash2, TriangleAlert, Upload, Video, WandSparkles, X, createElement,
   CodeXml, type IconNode,
+  // Cenários prontos (scenario-templates.ts)
+  Ban, CloudOff, Dices, Gauge, Hourglass, Inbox, KeyRound, LayoutTemplate, Repeat, ServerCrash, SignalMedium,
 } from 'lucide';
 
 const ICONS = {
@@ -63,6 +65,17 @@ const ICONS = {
   wand: WandSparkles,
   x: X,
   code: CodeXml,
+  ban: Ban,
+  'cloud-off': CloudOff,
+  dices: Dices,
+  gauge: Gauge,
+  hourglass: Hourglass,
+  inbox: Inbox,
+  'key-round': KeyRound,
+  'layout-template': LayoutTemplate,
+  repeat: Repeat,
+  'server-crash': ServerCrash,
+  'signal-medium': SignalMedium,
 } satisfies Record<string, IconNode>;
 
 export type IconName = keyof typeof ICONS;

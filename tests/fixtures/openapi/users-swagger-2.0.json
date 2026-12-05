@@ -1,0 +1,51 @@
+{
+  "swagger": "2.0",
+  "info": { "title": "Users API", "version": "3.2" },
+  "host": "api.empresa.com.br",
+  "basePath": "/api",
+  "schemes": ["https"],
+  "produces": ["application/json"],
+  "paths": {
+    "/users": {
+      "get": {
+        "operationId": "listUsers",
+        "tags": ["users"],
+        "responses": {
+          "200": {
+            "description": "Users",
+            "schema": { "type": "array", "items": { "$ref": "#/definitions/User" } }
+          }
+        }
+      },
+      "post": {
+        "tags": ["users"],
+        "responses": {
+          "201": {
+            "description": "Created",
+            "examples": { "application/json": { "id": 10, "name": "Nova" } }
+          },
+          "400": { "description": "Bad request" }
+        }
+      }
+    },
+    "/users/{id}/avatar.png": {
+      "get": {
+        "operationId": "getAvatar",
+        "produces": ["image/png"],
+        "responses": { "200": { "description": "Avatar", "schema": { "type": "string", "format": "binary" } } }
+      }
+    }
+  },
+  "definitions": {
+    "User": {
+      "type": "object",
+      "required": ["id"],
+      "properties": {
+        "id": { "type": "integer", "minimum": 1 },
+        "name": { "type": "string", "example": "Ana" },
+        "manager": { "$ref": "#/definitions/User" },
+        "roles": { "type": "array", "items": { "type": "string", "enum": ["admin", "user"] } }
+      }
+    }
+  }
+}

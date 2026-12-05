@@ -14,6 +14,7 @@ import {
   startSessionRecording, stopSessionRecording, stopSessionRecordingOnClosedTab,
 } from './session-recorder';
 import './page-injections';
+import './first-run';
 import { startServiceWorkerLanguageSync } from './service-worker-language';
 
 // storage.session (log com URLs de todas as abas, estado do debugger) fica só para as páginas da

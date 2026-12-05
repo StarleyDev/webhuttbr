@@ -1,6 +1,7 @@
 import { isDomainPatternValid, normalizeDomainPattern } from './domain-scope';
 import { isCookieNameValid, isCookieValueValid } from './cookies';
 import { FILE_BODY_MAX_BYTES, getBase64ByteLength, isBase64Text } from './file-body';
+import { GRAPHQL_OVERRIDE_PATH_PATTERN } from './graphql-mock';
 import { t } from './i18n';
 import { isUrlMatchType } from './match';
 import { BREAKPOINT_TIMEOUT_MAX_SECONDS } from './breakpoint-edit';
@@ -8,7 +9,7 @@ import { parseStatusFilter } from './response-sequence';
 import { THROTTLE_KBPS_MAX, THROTTLE_KBPS_MIN } from './throttle';
 import { isStreamEventNameValid, STREAM_MESSAGES_MAX } from './stream-mock';
 import type {
-  BodyAction, CookieSameSite, CurlRequest, HeaderEntry, JsonPatchOperation, NameValueCondition, NameValueOperation, NetworkFailureReason,
+  BodyAction, CookieSameSite, CurlRequest, GraphqlMockOverride, HeaderEntry, JsonPatchOperation, NameValueCondition, NameValueOperation, NetworkFailureReason,
   RequestChanges, ResponseCookie, ResponseSequence, ResponseSequenceStep, Rule, RuleBreakpoint, RuleMode, RuleScope, StreamMessage, StreamMock,
 } from './types';
 
@@ -46,6 +47,12 @@ function getBodyActionErrors(body: BodyAction): string[] {
   }
   if (body.type === 'jsonPatch' && body.operations.length === 0) errors.push(t('validation.jsonPatchRequired'));
   if (body.type === 'script' && !body.code.trim()) errors.push(t('validation.scriptRequired'));
+  if (body.type === 'graphqlSchema') {
+    if (!body.schemaId) errors.push(t('validation.graphqlSchemaRequired'));
+    if (body.overrides?.some((override) => override.path.trim() && !GRAPHQL_OVERRIDE_PATH_PATTERN.test(override.path.trim()))) {
+      errors.push(t('validation.graphqlOverridePathInvalid'));
+    }
+  }
   if (body.type === 'file') {
     if (!body.dataBase64) errors.push(t('validation.fileBodyRequired'));
     else if (getBase64ByteLength(body.dataBase64) > FILE_BODY_MAX_BYTES) {
@@ -86,6 +93,8 @@ function getRequestChangesErrors(rule: Rule, changes: RequestChanges): string[] 
   }
   // O body da requisição é texto (vai como postData/BodyInit): arquivo só no body da resposta.
   if (changes.body.type === 'file') errors.push(t('validation.fileBodyRequestUnsupported'));
+  // O mock de GraphQL monta a resposta inteira: não vale no body da requisição.
+  if (changes.body.type === 'graphqlSchema') errors.push(t('validation.graphqlSchemaOnlyMock'));
   return [...errors, ...getBodyActionErrors(changes.body)];
 }
 
@@ -100,6 +109,7 @@ function getSequenceErrors(sequence: ResponseSequence): string[] {
       errors.push(t('validation.failureReasonInvalid'));
     }
     if (step.mode === 'stream') errors.push(t('validation.sequenceStreamInvalid', { position }));
+    if (step.body.type === 'graphqlSchema' && step.mode !== 'mock') errors.push(t('validation.graphqlSchemaOnlyMock'));
     errors.push(...getBodyActionErrors(step.body));
   });
   return errors;
@@ -115,6 +125,7 @@ function getStreamErrors(stream: StreamMock | undefined): string[] {
     if (message.event && !isStreamEventNameValid(message.event)) errors.push(t('validation.streamEventInvalid', { position: index + 1 }));
   });
   if (stream.incoming) errors.push(...getBodyActionErrors(stream.incoming));
+  if (stream.incoming?.type === 'graphqlSchema') errors.push(t('validation.graphqlSchemaOnlyMock'));
   return errors;
 }
 
@@ -139,6 +150,7 @@ export function getRuleValidationErrors(rule: Rule): string[] {
     errors.push(t('validation.headerNameInvalid'));
   }
   errors.push(...getBodyActionErrors(rule.response.body));
+  if (rule.response.body.type === 'graphqlSchema' && rule.mode !== 'mock') errors.push(t('validation.graphqlSchemaOnlyMock'));
   if (rule.response.setCookies) errors.push(...getResponseCookiesErrors(rule.response.setCookies));
 
   const operation = rule.match.graphqlOperation?.trim();
@@ -239,6 +251,17 @@ function convertToBodyAction(value: unknown): BodyAction | undefined {
     }
     case 'script':
       return isString(value.code) ? { type: 'script', code: value.code } : undefined;
+    case 'graphqlSchema': {
+      if (!isString(value.schemaId)) return undefined;
+      if (value.overrides === undefined) return { type: 'graphqlSchema', schemaId: value.schemaId };
+      if (!Array.isArray(value.overrides)) return undefined;
+      const overrides = value.overrides.filter((o): o is GraphqlMockOverride => isRecord(o) && isString(o.path) && isString(o.value));
+      if (overrides.length !== value.overrides.length) return undefined;
+      return {
+        type: 'graphqlSchema', schemaId: value.schemaId,
+        ...(overrides.length ? { overrides: overrides.map((o) => ({ path: o.path, value: o.value })) } : {}),
+      };
+    }
     default:
       return undefined;
   }

@@ -5,6 +5,7 @@
  */
 import { createElement, getElementById, showToast } from '../shared/dom';
 import { createIcon } from '../shared/icons';
+import { showConfirmDialog } from '../shared/app-dialog';
 import { getCurrentLanguage, t } from '../shared/i18n';
 import { formatElapsedClock } from '../shared/popup-model';
 import { maskSensitiveText } from '../shared/sensitive-data';
@@ -160,7 +161,10 @@ function scheduleSessionListRender(): void {
 
 async function removeSessionWithConfirm(meta: SessionMeta): Promise<void> {
   if (isRecording(meta)) await stopRecordingFromPanel();
-  if (!confirm(t('sessions.removeConfirm', { title: getDisplayText(meta.title || meta.url) }))) return;
+  if (!await showConfirmDialog({
+    title: t('dialog.removeSessionTitle'), message: t('sessions.removeConfirm', { title: getDisplayText(meta.title || meta.url) }),
+    confirmLabel: t('dialog.erase'), tone: 'danger',
+  })) return;
   await removeSession(meta.id);
   notifySessionsRemoved();
   if (selectedSessionId === meta.id) selectedSessionId = undefined;
@@ -168,7 +172,9 @@ async function removeSessionWithConfirm(meta: SessionMeta): Promise<void> {
 }
 
 async function clearAllSessionsWithConfirm(): Promise<void> {
-  if (metas.length === 0 || !confirm(t('sessions.clearAllConfirm'))) return;
+  if (metas.length === 0 || !await showConfirmDialog({
+    title: t('dialog.clearSessionsTitle'), message: t('sessions.clearAllConfirm'), confirmLabel: t('dialog.erase'), tone: 'danger',
+  })) return;
   await clearSessions(recordingState?.sessionId);
   notifySessionsRemoved();
   if (selectedSessionId !== recordingState?.sessionId) selectedSessionId = undefined;

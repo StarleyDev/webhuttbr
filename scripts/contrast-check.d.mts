@@ -16,3 +16,5 @@ export function getContrastRatio(
 export function getPaletteVariables(cssText: string, palette: string): Map<string, string>;
 export function getPaletteContrastReport(cssText: string): ContrastPair[];
 export function getPaletteContrastFailures(cssText: string): ContrastPair[];
+export const PENDING_PAIRS: Array<{ palette: string; foreground: string; background: string }>;
+export function isPendingPair(pair: Pick<ContrastPair, 'palette' | 'foreground' | 'background'>): boolean;
