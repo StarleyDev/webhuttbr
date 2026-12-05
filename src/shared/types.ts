@@ -144,6 +144,8 @@ export interface SavedRequest {
   id: string;
   name: string;
   request: CurlRequest;
+  /** Pastas onde a requisição fica (Postman/Insomnia), da mais externa para a mais interna. Ausente = raiz. */
+  folder?: string[];
 }
 
 /** Coleção de requisições salvas (aba Coleções), no estilo do Postman. */
@@ -151,6 +153,8 @@ export interface ApiCollection {
   id: string;
   name: string;
   requests: SavedRequest[];
+  /** Variáveis da coleção: `{{vars.nome}}` nas requisições dela (trocadas ao Enviar). Ausente = nenhuma. */
+  variables?: HeaderEntry[];
 }
 
 /** Agrupamento de regras: liga/desliga todas de uma vez e organiza a lista. */
@@ -477,7 +481,9 @@ export type RuntimeMessage =
   /** Painel → service worker: troca os dados atuais do mock com memória. Responde CrudItemsResult. */
   | { type: 'saveCrudResourceItems'; ruleId: string; crud: CrudResource; items: CrudItem[] }
   /** Painel → service worker: volta os dados do mock com memória para o seed. Responde CrudItemsResult. */
-  | { type: 'resetCrudResource'; ruleId: string; crud: CrudResource };
+  | { type: 'resetCrudResource'; ruleId: string; crud: CrudResource }
+  /** Content script da página /importar do site → service worker: fragmento do link de cenário compartilhado (scenario-share.ts). */
+  | { type: 'openSharedScenarioImport'; payload: string };
 
 /**
  * Pedido do motor página para rodar o código JS de uma regra. Leva o id da regra e a chamada

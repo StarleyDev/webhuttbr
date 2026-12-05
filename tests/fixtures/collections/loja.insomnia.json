@@ -1,0 +1,134 @@
+{
+  "_type": "export",
+  "__export_format": 4,
+  "__export_date": "2026-11-20T13:45:10.120Z",
+  "__export_source": "insomnia.desktop.app:v10.1.1",
+  "resources": [
+    {
+      "_id": "req_list",
+      "parentId": "fld_products",
+      "modified": 1732110000000,
+      "created": 1732100000000,
+      "url": "{{ _.baseUrl }}/products",
+      "name": "Listar produtos",
+      "description": "",
+      "method": "GET",
+      "body": {},
+      "parameters": [{ "name": "page", "value": "1" }, { "name": "debug", "value": "1", "disabled": true }],
+      "headers": [{ "name": "Accept", "value": "application/json" }],
+      "authentication": { "type": "bearer", "token": "{{ _.token }}", "prefix": "" },
+      "metaSortKey": -1732100000000,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "_type": "request"
+    },
+    {
+      "_id": "fld_products",
+      "parentId": "wrk_loja",
+      "modified": 1732100000000,
+      "created": 1732100000000,
+      "name": "Produtos",
+      "description": "",
+      "environment": { "pageSize": 20 },
+      "environmentPropertyOrder": null,
+      "metaSortKey": -1732100000001,
+      "_type": "request_group"
+    },
+    {
+      "_id": "wrk_loja",
+      "parentId": null,
+      "modified": 1732100000000,
+      "created": 1732100000000,
+      "name": "Loja (Insomnia)",
+      "description": "",
+      "scope": "collection",
+      "_type": "workspace"
+    },
+    {
+      "_id": "req_create",
+      "parentId": "fld_products",
+      "url": "{{ _.baseUrl }}/products",
+      "name": "Criar produto",
+      "method": "POST",
+      "body": { "mimeType": "application/json", "text": "{\n  \"name\": \"Caneca\",\n  \"sku\": \"{% uuid 'v4' %}\"\n}" },
+      "parameters": [],
+      "headers": [{ "name": "Content-Type", "value": "application/json" }],
+      "authentication": { "type": "bearer", "token": "{{ _.token }}" },
+      "metaSortKey": -1732100000000,
+      "_type": "request"
+    },
+    {
+      "_id": "fld_account",
+      "parentId": "wrk_loja",
+      "name": "Conta",
+      "environment": {},
+      "metaSortKey": -1732000000000,
+      "_type": "request_group"
+    },
+    {
+      "_id": "req_login",
+      "parentId": "fld_account",
+      "url": "{{ _.baseUrl }}/login",
+      "name": "Login",
+      "method": "POST",
+      "body": {
+        "mimeType": "application/x-www-form-urlencoded",
+        "params": [{ "name": "user", "value": "ana@exemplo.com" }, { "name": "remember", "value": "true" }]
+      },
+      "parameters": [],
+      "headers": [{ "name": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+      "authentication": { "type": "basic", "username": "ana", "password": "s3nha", "useISO88591": false, "disabled": false },
+      "metaSortKey": -1,
+      "_type": "request"
+    },
+    {
+      "_id": "req_avatar",
+      "parentId": "fld_account",
+      "url": "{{ _.baseUrl }}/me/avatar",
+      "name": "Avatar",
+      "method": "PUT",
+      "body": {
+        "mimeType": "multipart/form-data",
+        "params": [{ "name": "nome", "value": "Ana" }, { "name": "arquivo", "value": "", "fileName": "/home/ana/avatar.png", "type": "file" }]
+      },
+      "parameters": [],
+      "headers": [{ "name": "Content-Type", "value": "multipart/form-data" }],
+      "authentication": { "type": "digest", "username": "ana", "password": "x" },
+      "metaSortKey": 0,
+      "_type": "request"
+    },
+    {
+      "_id": "req_ws",
+      "parentId": "wrk_loja",
+      "url": "wss://loja.test/ws",
+      "name": "Notificações",
+      "_type": "websocket_request"
+    },
+    {
+      "_id": "env_base",
+      "parentId": "wrk_loja",
+      "name": "Base Environment",
+      "data": { "baseUrl": "https://api.loja.test", "token": "tok_insomnia", "auth": { "nested": true } },
+      "dataPropertyOrder": null,
+      "color": null,
+      "isPrivate": false,
+      "metaSortKey": 1732100000000,
+      "_type": "environment"
+    },
+    {
+      "_id": "env_prod",
+      "parentId": "env_base",
+      "name": "Produção",
+      "data": { "baseUrl": "https://api.loja.com" },
+      "_type": "environment"
+    },
+    {
+      "_id": "jar_loja",
+      "parentId": "wrk_loja",
+      "name": "Default Jar",
+      "cookies": [],
+      "_type": "cookie_jar"
+    }
+  ]
+}

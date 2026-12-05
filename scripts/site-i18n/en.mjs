@@ -128,4 +128,17 @@ export default {
     { title: 'Exports', paragraphs: ['<strong>Export</strong> saves your rules to a JSON file on your computer. A rule\'s saved cURL can carry credentials, so review the file before sharing it.'] },
     { title: 'Contact', paragraphs: ['Questions or concerns: open an issue at <a href="{issues}">github.com/StarleyDev/webhuttbr</a>.'] },
   ],
+
+  // Página /importar (link de cenário compartilhado)
+  importMetaTitle: 'Import scenario — WebHuttBr',
+  importMetaDescription: 'Open a WebHuttBr rule scenario shared by link.',
+  importTitle: 'Import a WebHuttBr scenario',
+  importLede: 'Someone shared a group of WebHuttBr rules with you. The scenario travels inside the link itself, after the <code>#</code>.',
+  importButton: 'Open in WebHuttBr',
+  importButtonHint: 'The extension panel opens and shows every rule in the link. Nothing is imported without your confirmation, and the rules go into a group that starts turned off.',
+  importMissingTitle: 'Install WebHuttBr to import',
+  importMissingText: 'We could not find the extension in this browser. Install WebHuttBr (Chrome or Brave 116+) and then open this same link again.',
+  importMissingInstall: 'How to install',
+  importNoPayload: 'This link has no scenario. Ask whoever shared it for the link again (it may have been cut).',
+  importPrivacy: 'The part after the <code>#</code> is never sent to any server: this page does not even read the scenario. Only the extension, in your browser, decodes and shows what comes.',
 };

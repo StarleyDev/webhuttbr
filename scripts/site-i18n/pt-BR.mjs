@@ -128,4 +128,17 @@ export default {
     { title: 'Exportação', paragraphs: ['<strong>Exportar</strong> salva suas regras num arquivo JSON no seu computador. O cURL salvo numa regra pode levar credenciais, então revise o arquivo antes de compartilhar.'] },
     { title: 'Contato', paragraphs: ['Dúvidas ou preocupações: abra uma issue em <a href="{issues}">github.com/StarleyDev/webhuttbr</a>.'] },
   ],
+
+  // Página /importar (link de cenário compartilhado)
+  importMetaTitle: 'Importar cenário — WebHuttBr',
+  importMetaDescription: 'Abra um cenário de regras do WebHuttBr compartilhado por link.',
+  importTitle: 'Importar um cenário do WebHuttBr',
+  importLede: 'Alguém compartilhou com você um grupo de regras do WebHuttBr. O cenário vem dentro do próprio link, depois do <code>#</code>.',
+  importButton: 'Abrir no WebHuttBr',
+  importButtonHint: 'O painel da extensão abre e mostra cada regra que vem no link. Nada é importado sem a sua confirmação, e as regras entram num grupo desligado.',
+  importMissingTitle: 'Instale o WebHuttBr para importar',
+  importMissingText: 'Não encontramos a extensão neste navegador. Instale o WebHuttBr (Chrome ou Brave 116+) e depois abra este mesmo link de novo.',
+  importMissingInstall: 'Como instalar',
+  importNoPayload: 'Este link não tem um cenário. Peça o link de novo a quem compartilhou (ele pode ter sido cortado).',
+  importPrivacy: 'A parte depois do <code>#</code> não é enviada a nenhum servidor: esta página nem lê o cenário. Só a extensão, no seu navegador, decodifica e mostra o que vem.',
 };

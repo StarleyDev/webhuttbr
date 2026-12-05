@@ -7,6 +7,7 @@ import { getCurrentCdpStatus, reconcileCdpAttachments, resolveBreakpointPause, r
 import { executeCurlRequest } from './curl-executor';
 import { runRuleScriptForTab } from './script-runner';
 import { openPanelWithTarget } from './panel-opener';
+import { openSharedScenarioImport } from './shared-scenario-import';
 import { clearAssertionFailuresForTab, resetHitCountForTab, saveRuleHit, setGlobalBadgeForSettings } from './hit-log';
 import { addRulesChangeListener, getCachedRules, getCachedSettings } from './rules-cache';
 import {
@@ -157,6 +158,8 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       if (message.type === 'resetCrudResource') return respondWith(resetCrudResource(message.ruleId, message.crud));
       return respondWith(saveCrudResourceItems(message.ruleId, message.crud, message.items));
     }
+    case 'openSharedScenarioImport':
+      return respondWith(openSharedScenarioImport(message.payload, sender.url));
   }
 });
 

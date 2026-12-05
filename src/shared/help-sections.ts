@@ -125,6 +125,10 @@ export const HELP_SECTIONS: HelpSection[] = [
     itemKeys: ['help.collectionsEdit', 'help.collectionsSave', 'help.collectionsRule', 'help.collectionsFiles'],
   },
   {
+    id: 'export-share', icon: 'share', tone: 'outgoing', titleKey: 'help.exportShareTitle', paragraphKeys: ['help.exportShareText'],
+    itemKeys: ['help.exportShareTestCode', 'help.exportShareTestCodeLimits', 'help.exportShareLink', 'help.exportShareLinkImport', 'help.exportShareCollections'],
+  },
+  {
     // No painel, a lista vem de chrome.commands.getAll (as teclas que o usuário definiu); no site, as sugeridas.
     id: 'shortcuts', icon: 'keyboard', tone: 'ref', titleKey: 'help.shortcutsTitle', paragraphKeys: ['help.shortcutsText'],
     itemKeys: ['help.shortcutsToggle', 'help.shortcutsPanel', 'help.shortcutsGroup'],

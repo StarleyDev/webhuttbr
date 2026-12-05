@@ -29,6 +29,8 @@ const entryPoints = {
   'time-travel-page': 'src/content/time-travel-cdp.ts',
   // Aba "WebHuttBr" no DevTools: a página do devtools_page só cria o painel (panel.html preso à aba).
   devtools: 'src/devtools/devtools.ts',
+  // Link de cenário compartilhado: só na página /importar do site (web.huttbr.com).
+  'content-share-import': 'src/content/share-import.ts',
 };
 
 /** @type {esbuild.BuildOptions} */

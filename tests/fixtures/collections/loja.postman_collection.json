@@ -1,0 +1,148 @@
+{
+  "info": {
+    "_postman_id": "8a1f3c2e-5b7d-4e2a-9c1b-2f4e6a8b0c1d",
+    "name": "Loja API",
+    "description": "Coleção de exemplo exportada do Postman 11 (Collection v2.1).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "_exporter_id": "1234567"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }]
+  },
+  "event": [
+    { "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["pm.variables.set('ts', Date.now());"] } }
+  ],
+  "variable": [
+    { "key": "apiVersion", "value": "v2", "type": "string" },
+    { "key": "accessToken", "value": "tok_live_123", "type": "string" },
+    { "key": "desligada", "value": "x", "disabled": true }
+  ],
+  "item": [
+    {
+      "name": "Produtos",
+      "item": [
+        {
+          "name": "Listar produtos",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }, { "key": "X-Debug", "value": "1", "disabled": true }],
+            "url": {
+              "raw": "{{baseUrl}}/{{apiVersion}}/products?page=1&size=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["{{apiVersion}}", "products"],
+              "query": [{ "key": "page", "value": "1" }, { "key": "size", "value": "20" }]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Detalhe",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/{{apiVersion}}/products/:id",
+              "host": ["{{baseUrl}}"],
+              "path": ["{{apiVersion}}", "products", ":id"],
+              "variable": [{ "key": "id", "value": "42" }]
+            }
+          },
+          "event": [
+            { "listen": "test", "script": { "exec": ["pm.test('200', () => pm.response.to.have.status(200));"], "type": "text/javascript" } }
+          ]
+        },
+        {
+          "name": "Criar produto",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "X-Request-Id", "value": "{{$guid}}" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Camiseta\",\n  \"price\": 59.9\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/{{apiVersion}}/products"
+          }
+        },
+        {
+          "name": "Busca GraphQL",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "graphql",
+              "graphql": { "query": "query Produtos($q: String) { products(q: $q) { id name } }", "variables": "{\"q\":\"camisa\"}" }
+            },
+            "url": "{{baseUrl}}/graphql"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Conta",
+      "auth": {
+        "type": "basic",
+        "basic": [
+          { "key": "username", "value": "ana", "type": "string" },
+          { "key": "password", "value": "s3nha", "type": "string" }
+        ]
+      },
+      "item": [
+        {
+          "name": "Login",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "user", "value": "ana@exemplo.com", "type": "text" },
+                { "key": "remember", "value": "true", "type": "text" },
+                { "key": "debug", "value": "1", "type": "text", "disabled": true }
+              ]
+            },
+            "url": "{{baseUrl}}/login"
+          }
+        },
+        {
+          "name": "Avatar",
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "nome", "value": "Ana", "type": "text" },
+                { "key": "arquivo", "type": "file", "src": "/home/ana/avatar.png" }
+              ]
+            },
+            "url": "{{baseUrl}}/me/avatar"
+          }
+        },
+        {
+          "name": "Pedidos (OAuth)",
+          "request": {
+            "auth": { "type": "oauth2", "oauth2": [{ "key": "accessToken", "value": "abc", "type": "string" }] },
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/me/orders"
+          }
+        },
+        {
+          "name": "Sem auth",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/health"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Quebrada",
+      "request": { "method": "GET", "header": [], "url": "" }
+    }
+  ]
+}

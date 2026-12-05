@@ -106,6 +106,8 @@ import { registerToolCommands } from './tool-commands';
 import { trimCrudAndRateLimit } from '../shared/crud-rate-limit-validation';
 import { renderRateLimitLogBadge } from './rate-limit-editor';
 import { getDevtoolsInspectedTabId, initDevtoolsMode, isDevtoolsMode, isRuleShownInDevtools, renderDevtoolsRulesHelp } from './devtools-mode';
+import { openGroupTestCodeExport, registerExportShareCommands, shareGroupByLink } from './export-share-actions';
+import { openPendingSharedScenarioImport } from './scenario-share-dialog';
 
 /** Formato do arquivo exportado (o identificador antigo continua, para importar exportações anteriores). */
 const EXPORT_FORMAT = 'webhutt-rules';
@@ -536,6 +538,10 @@ function renderGroupMenu(group: RuleGroup): HTMLElement {
     }, createIcon('braces', { tone: 'ref' }), variablesCount ? `${t('panel.groupMenuVariables')} (${variablesCount})` : t('panel.groupMenuVariables')),
     createElement('button', { role: 'menuitem', title: t('panel.groupExport'), onclick: runMenuAction(() => void exportRules(group.id)) },
       createIcon('upload', { tone: 'outgoing' }), t('panel.groupMenuExport')),
+    createElement('button', { role: 'menuitem', 'data-action': 'group-test-code', onclick: runMenuAction(() => openGroupTestCodeExport(group, rules)) },
+      createIcon('code', { tone: 'outgoing' }), t('testCode.groupMenu')),
+    createElement('button', { role: 'menuitem', 'data-action': 'group-share-link', onclick: runMenuAction(() => shareGroupByLink(group, rules)) },
+      createIcon('share', { tone: 'outgoing' }), t('share.groupMenu')),
     createElement('hr'),
     createElement('button', { role: 'menuitem', class: 'is-danger', onclick: runMenuAction(() => void deleteGroup(group)) }, createIcon('trash'), t('panel.groupDelete')),
   );
@@ -1493,6 +1499,7 @@ async function importHarFile(data: unknown, fileName: string): Promise<void> {
 /** Nome do app de origem no toast e no relatório (nome próprio: não traduz). */
 const EXTERNAL_APP_NAMES: Record<ExternalImportFormat, string> = {
   requestly: 'Requestly', modheader: 'ModHeader', charles: 'Charles', postman: 'Postman', openapi: 'OpenAPI',
+  insomnia: 'Insomnia',
 };
 
 /**
@@ -1565,6 +1572,14 @@ async function showPanelTarget(params: URLSearchParams, options: { isInitialLoad
   const ruleId = params.get('rule');
   const newForTab = params.get('newForTab');
   const view = params.get('view');
+  // Link de cenário compartilhado (site → service worker): mostra o que vem e pergunta, por cima da aba Regras.
+  if (params.has('sharedImport')) {
+    switchView('rules');
+    history.replaceState(null, '', location.pathname);
+    if (options.isInitialLoad) renderEmptyEditor();
+    void openPendingSharedScenarioImport();
+    return;
+  }
   // Boas-vindas (instalação) e galeria de cenários (popup) abrem por cima da aba Regras.
   if (params.has('welcome') || params.has('scenarios')) {
     switchView('rules');
@@ -2110,6 +2125,7 @@ function initCommandPaletteAndCurlImport(): void {
   document.getElementById('paste-curl')?.addEventListener('click', () => void openCurlImportDialog(curlImportOptions));
   initCurlPasteShortcut(curlImportOptions);
   registerToolCommands();
+  registerExportShareCommands();
   // Busca do topo: começar com ">" vira modo de comando (abre a paleta com o resto do texto, como no VS Code).
   // Captura: roda antes do filtro de regras, que não chega a ver o ">".
   getElementById<HTMLInputElement>('rule-search').addEventListener('input', (e) => {

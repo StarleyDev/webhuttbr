@@ -2933,3 +2933,51 @@ pre.code.env-compare-body:focus-visible { outline: 2px solid var(--accent); outl
 }
 #recordings-view .listen-chip:hover { color: var(--text); }
 #recordings-view .listen-chip.is-active { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
+
+/* ───── Exportar como código de teste e compartilhar por link (test-code-dialog.ts, scenario-share-dialog.ts) ───── */
+dialog.test-code-dialog, dialog.share-dialog {
+  width: min(860px, calc(100vw - 32px)); max-height: calc(100vh - 32px); border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--bg-elevated); color: var(--text); padding: 16px;
+}
+dialog.share-dialog { width: min(640px, calc(100vw - 32px)); }
+dialog.test-code-dialog::backdrop, dialog.share-dialog::backdrop { background: rgb(0 0 0 / 50%); }
+dialog.test-code-dialog h3, dialog.share-dialog h3 { display: flex; align-items: center; gap: 6px; margin: 0; }
+.test-code-selection summary { cursor: pointer; font-size: 12px; font-weight: 600; }
+.test-code-selection-actions { margin: 8px 0 4px; gap: 6px; }
+.test-code-rule-list {
+  display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow: auto; padding: 6px;
+  background: var(--bg-input); border: 1px solid var(--border); border-radius: 8px;
+}
+.test-code-group { margin: 0; padding: 4px 8px 6px; border: 1px solid var(--border); border-radius: 6px; }
+.test-code-group legend { font-size: 11px; font-weight: 600; color: var(--text-muted); padding: 0 4px; }
+.test-code-rule { display: flex; align-items: center; gap: 8px; padding: 2px 0; font-size: 12px; cursor: pointer; min-width: 0; }
+.test-code-rule-name { flex-shrink: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.test-code-rule-url { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.test-code-tabs { align-self: flex-start; }
+.test-code-tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.test-code-output {
+  margin: 0; max-height: min(46vh, 420px); overflow: auto; padding: 10px 12px; font-size: 11.5px; line-height: 1.5; tab-size: 2;
+  background: var(--bg-sunken); border: 1px solid var(--border); border-radius: 8px; white-space: pre;
+}
+.test-code-output:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.share-link-input { width: 100%; font-size: 11px; }
+.share-warning {
+  display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; font-size: 12px; border-radius: 8px;
+  background: color-mix(in srgb, var(--warn) 12%, transparent); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+}
+.share-warning > div:first-child { display: flex; align-items: center; gap: 6px; }
+.share-warning .check { display: flex; align-items: center; gap: 6px; font-weight: 600; cursor: pointer; }
+.share-rule-list {
+  margin: 0; padding: 0; list-style: none; max-height: 260px; overflow: auto; display: flex; flex-direction: column;
+  background: var(--bg-input); border: 1px solid var(--border); border-radius: 8px;
+}
+.share-rule { padding: 6px 10px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); min-width: 0; }
+.share-rule:last-child { border-bottom: 0; }
+.share-rule-script { background: color-mix(in srgb, var(--warn) 10%, transparent); box-shadow: inset 3px 0 0 var(--warn); }
+.share-rule-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12px; }
+.share-rule-url { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge.badge-script {
+  display: inline-flex; align-items: center; gap: 3px; text-transform: none;
+  background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+}
+.collection-request-folder { font-weight: 400; }

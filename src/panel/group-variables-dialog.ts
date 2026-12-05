@@ -10,8 +10,13 @@ import { renderNameValueListEditor } from './list-editors';
 
 const VARIABLE_NAME_PATTERN = /^[A-Za-z_][\w-]*$/;
 
-/** Abre a janela; `onSave` recebe a lista limpa (sem linhas em branco). */
-export function openGroupVariablesDialog(group: RuleGroup, onSave: (variables: HeaderEntry[]) => void): void {
+/**
+ * Abre a janela; `onSave` recebe a lista limpa (sem linhas em branco). `helpText` troca a
+ * explicação (a aba Coleções usa a mesma janela para as variáveis da coleção).
+ */
+export function openGroupVariablesDialog(
+  group: Pick<RuleGroup, 'name' | 'variables'>, onSave: (variables: HeaderEntry[]) => void, helpText?: string,
+): void {
   const variables: HeaderEntry[] = structuredClone(group.variables ?? []);
   if (variables.length === 0) variables.push({ name: '', value: '' });
 
@@ -39,7 +44,7 @@ export function openGroupVariablesDialog(group: RuleGroup, onSave: (variables: H
   dialog.append(
     createElement('div', { class: 'stack' },
       createElement('h3', {}, t('groupVars.title', { group: group.name })),
-      createElement('div', { class: 'help' }, t('groupVars.help')),
+      createElement('div', { class: 'help' }, helpText ?? t('groupVars.help')),
       listContainer,
       error,
       createElement('div', { class: 'row' },

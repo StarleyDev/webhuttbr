@@ -56,6 +56,7 @@ export const STORAGE_KEYS = {
   proxyCredentials: 'webhutt.proxyCredentials', // local — ProxyCredentialsByProfile (usuário e senha dos perfis HTTP/HTTPS, por id do perfil)
   proxyLastError: 'webhutt.proxyLastError', // session — ProxyLastError (último erro do proxy avisado pelo navegador; só o service worker grava)
   mapRemotes: 'webhutt.mapRemotes', // local — MapRemote[] (Map Remote: host de origem → servidor de destino, na ordem da lista; ver map-remote.ts)
+  sharedScenarioImport: 'webhutt.sharedScenarioImport', // session — string (fragmento do link de cenário compartilhado esperando a confirmação no painel; só o service worker grava)
 } as const;
 
 export const DEFAULT_LISTEN_STATE: ListenState = { active: false, scope: { type: 'global' }, engine: 'page' };
