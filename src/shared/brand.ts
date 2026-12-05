@@ -34,7 +34,8 @@ export function createMadeByCredit(): HTMLElement {
     // Divulgação do GitHuttBr ao lado do café: o CSS só mostra na barra de status do painel.
     createElement('a', { class: 'githuttbr-footer-link', href: GITHUTTBR_URL, target: '_blank', rel: 'noopener', title: t('promo.githuttbrFooterTitle') },
       createElement('img', { src: 'icons/githuttbr-mark.png', alt: '', width: '14', height: '14' }),
-      'Git', createElement('span', {}, 'HuttBr')),
+      // Nome num elemento só: o gap do flex não pode separar "Git" de "HuttBr".
+      createElement('span', { class: 'githuttbr-name' }, 'Git', createElement('span', {}, 'HuttBr'))),
     // Só o número: o nome do produto já está no cabeçalho, e a barra lateral tem 340 px no mínimo.
     createElement('span', { class: 'made-by-version', title: `${PRODUCT_NAME} v${chrome.runtime.getManifest().version}` },
       `v${chrome.runtime.getManifest().version}`),

@@ -2631,7 +2631,7 @@ pre.code.json-types-output:focus-visible { outline: 2px solid var(--accent); out
   border: 1px solid color-mix(in srgb, #6366f1 45%, transparent); color: var(--text); font-size: 11px; font-weight: 600;
   white-space: nowrap; text-decoration: none; transition: background .12s;
 }
-.status-bar .githuttbr-footer-link span { color: #818cf8; }
+.status-bar .githuttbr-name span { color: #818cf8; }
 .status-bar .githuttbr-footer-link img { width: 14px; height: 14px; }
 .status-bar .githuttbr-footer-link:hover { background: color-mix(in srgb, #6366f1 16%, transparent); text-decoration: none; }
 /* Destaque: pílula preenchida no roxo do GitHuttBr, brilho suave e um reflexo que passa de vez em quando. */
@@ -2640,7 +2640,7 @@ pre.code.json-types-output:focus-visible { outline: 2px solid var(--accent); out
   background: linear-gradient(135deg, #4f46e5, #7c3aed);
   box-shadow: 0 0 0 1px rgb(129 140 248 / .35), 0 0 12px rgb(99 102 241 / .45);
 }
-.status-bar .githuttbr-footer-link span { color: #e0e7ff; }
+.status-bar .githuttbr-name span { color: #e0e7ff; }
 .status-bar .githuttbr-footer-link:hover {
   background: linear-gradient(135deg, #4338ca, #6d28d9);
   box-shadow: 0 0 0 1px rgb(165 180 252 / .6), 0 0 16px rgb(99 102 241 / .65);
