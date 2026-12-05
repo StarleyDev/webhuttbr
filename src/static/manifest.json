@@ -11,7 +11,8 @@
     "storage",
     "debugger",
     "declarativeNetRequestWithHostAccess",
-    "scripting"
+    "scripting",
+    "userScripts"
   ],
   "host_permissions": [
     "<all_urls>"

@@ -65,6 +65,7 @@ Everything below is built, tested end to end in a real browser, and in the exten
 | **Status, headers, delay** | Turn a 200 into a 401, add or override headers, or hold the response for a few seconds to see your spinners. |
 | **Preview before saving** | *With the rule applied* compares the real response with what the page will receive: original status → new, delay and the body line by line (honors the sequence and *Only when the server responds*). Closed the panel without saving? The draft comes back when you reopen it. `Ctrl+S` saves, `Ctrl+Enter` sends. |
 | **Rules that fail safe** | A rule that cannot be applied lets the original response through — a broken rule never breaks the site. |
+| **Inject JS and CSS into pages** | Snippets that run on every page whose URL matches a pattern — turn on a `localStorage` feature flag, hide a banner, fill in a test form. CSS applies to open tabs right away and leaves when turned off; JavaScript runs in the page through Chrome's user scripts API (turn on *Allow User Scripts* in the extension details — the editor shows how). Same groups, exported with the rules. |
 
 ### Two engines, two scopes
 

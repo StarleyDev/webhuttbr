@@ -65,6 +65,7 @@ Tudo abaixo está pronto, testado de ponta a ponta num navegador de verdade, e n
 | **Status, headers, atraso** | Transforme um 200 em 401, adicione ou sobrescreva headers, ou segure a resposta alguns segundos para ver os loadings. |
 | **Prévia antes de salvar** | *Com a regra aplicada* compara a resposta real com o que a página vai receber: status original → novo, atraso e o body linha a linha (respeita a sequência e o *Só alterar quando*). Fechou o painel sem salvar? O rascunho volta ao reabrir. `Ctrl+S` salva, `Ctrl+Enter` envia. |
 | **Regras que falham com segurança** | Uma regra que não consegue ser aplicada deixa passar a resposta original — regra quebrada nunca quebra o site. |
+| **Injetar JS e CSS nas páginas** | Trechos que rodam em toda página cuja URL casa com um padrão — ligar uma feature flag no `localStorage`, esconder um banner, preencher um formulário de teste. O CSS entra nas abas abertas na hora e sai ao desligar; o JavaScript roda na página pela API de scripts de usuário do Chrome (ligue *Permitir scripts de usuário* nos detalhes da extensão — o editor mostra como). Mesmos grupos, exportadas junto com as regras. |
 
 ### Dois motores, dois escopos
 

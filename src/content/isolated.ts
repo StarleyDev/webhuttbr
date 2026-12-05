@@ -2,6 +2,7 @@ import { applyGroupStateToRules, buildPageRulesPayload, isListeningOnTab } from 
 import { DEFAULT_LISTEN_STATE, STORAGE_KEYS, getActiveEnvironment, getGroups, getRules, getSettings } from '../shared/storage';
 import type { HitLogEntry, PageCapturePayload, PageRulesPayload, RuntimeMessage } from '../shared/types';
 import { BRIDGE_EVENTS, dispatchBridgeEvent, isAlreadyInjected, parseBridgeEventDetail } from './bridge-events';
+import { startPageInjectionStyles } from './page-injection-styles';
 
 /** Ponte entre a página (MAIN) e a extensão: regras para o MAIN, acertos e gravações para o service worker. */
 function installContentBridge(): void {
@@ -82,4 +83,7 @@ function installContentBridge(): void {
   void refreshPageRulesFromExtension();
 }
 
-if (!isAlreadyInjected('isolated')) installContentBridge();
+if (!isAlreadyInjected('isolated')) {
+  installContentBridge();
+  startPageInjectionStyles();
+}

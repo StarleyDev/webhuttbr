@@ -4,6 +4,7 @@ import { createMadeByCredit, redrawMadeByCredit } from '../shared/brand';
 import { CAPTURE_CHANNEL_NAME, getCapturedExchanges, type CaptureChannelMessage } from '../shared/capture-db';
 import { createIcon, insertIconsFromDataAttributes } from '../shared/icons';
 import { getCurrentLanguage, loadSavedLanguage, t, translateStaticElements, watchLanguageChanges } from '../shared/i18n';
+import { getEffectiveInjections, getInjectionsForPageUrl } from '../shared/injections';
 import { isRuleApplicableToTab } from '../shared/match';
 import { applyGroupStateToRules } from '../shared/page-rules';
 import {
@@ -19,6 +20,7 @@ import {
   getEnvironments,
   getGroups,
   getHitLog,
+  getInjections,
   getListenState,
   getPrivacySettings,
   getRules,
@@ -449,6 +451,20 @@ async function renderRulesByGroup(): Promise<void> {
   }
 }
 
+/** "+2 injeção(ões)" ao lado da contagem de regras: injeções de JS/CSS que valem na página atual. */
+async function renderInjectionsCount(): Promise<void> {
+  const counter = getElementById('active-injections-count');
+  const [injections, groups, settings] = await Promise.all([getInjections(), getGroups(), getSettings()]);
+  const pageInjections = isCurrentTabAllowed() && currentTab?.url
+    ? getInjectionsForPageUrl(getEffectiveInjections(injections, groups, settings), currentTab.url)
+    : [];
+  counter.classList.toggle('hidden', pageInjections.length === 0);
+  counter.textContent = pageInjections.length ? t('popup.injectionsCount', { count: pageInjections.length }) : '';
+  counter.title = pageInjections.length
+    ? t('popup.injectionsCountTitle', { names: pageInjections.map((injection) => injection.name).join(', ') })
+    : '';
+}
+
 // ───────────── Aplicadas nesta aba (feed ao vivo) ─────────────
 
 /** Pílula da entrada: status + selo da regra ("200 JSON", "429 MOCK"); "×" = falha de rede. */
@@ -490,7 +506,7 @@ async function renderHits(): Promise<void> {
 async function renderPopupContent(): Promise<void> {
   renderTabSummary();
   await Promise.all([
-    renderGlobalToggle(), renderEnvironmentPill(), refreshListenState(), renderRulesByGroup(), renderHits(),
+    renderGlobalToggle(), renderEnvironmentPill(), refreshListenState(), renderRulesByGroup(), renderInjectionsCount(), renderHits(),
     renderCdpStatus(), renderPageEngineStatus(), renderHazardBanner(),
   ]);
 }
@@ -538,6 +554,7 @@ function watchStorageChanges(): void {
         void renderHits();
       });
     }
+    if (has(STORAGE_KEYS.injections) || has(STORAGE_KEYS.groups) || has(STORAGE_KEYS.settings)) void renderInjectionsCount();
     if (has(STORAGE_KEYS.listenState)) void refreshListenState();
     if (has(STORAGE_KEYS.hitLog)) void renderHits();
     if (has(STORAGE_KEYS.cdpStatus)) void renderCdpStatus();

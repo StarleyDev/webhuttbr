@@ -290,7 +290,17 @@ export type RuntimeMessage =
   /** Popup → service worker: abrir o painel (ou focar o já aberto) mostrando o destino. */
   | { type: 'openPanelWithTarget'; query: Record<string, string> }
   /** Service worker → painel já aberto: mostrar uma regra, criar regra ou trocar de aba (sem recarregar). */
-  | { type: 'showPanelTarget'; targetTabId: number; query: Record<string, string> };
+  | { type: 'showPanelTarget'; targetTabId: number; query: Record<string, string> }
+  /**
+   * Content script (frame principal) → service worker: aplica o CSS das injeções que valem para a
+   * página até o momento `stage`. `insertedStyles` é o que já foi inserido neste documento (para remover
+   * o que deixou de valer). Responde a nova lista inserida.
+   */
+  | { type: 'syncPageInjectionStyles'; stage: InjectionRunAt; insertedStyles: InsertedInjectionStyle[] }
+  /** Service worker → content scripts: injeções, grupos ou o liga/desliga geral mudaram. */
+  | { type: 'pageInjectionsChanged' }
+  /** Painel → service worker: o usuário liberou os scripts de usuário; registra as injeções JS já. */
+  | { type: 'syncUserScripts' };
 
 /**
  * O que o motor página recebe de cada regra. Vai para o mundo da página (o JS do site
@@ -383,4 +393,38 @@ export interface CapturedExchangeBodies {
 export interface PageCapturePayload {
   exchange: Omit<CapturedExchange, 'id' | 'tabId'>;
   bodies: Omit<CapturedExchangeBodies, 'id'>;
+}
+
+// ───────────────────────────── injeções de JS/CSS ─────────────────────────────
+
+/** Quando a injeção entra na página (os mesmos momentos dos content scripts). */
+export type InjectionRunAt = 'document_start' | 'document_end' | 'document_idle';
+
+export type InjectionKind = 'js' | 'css';
+
+/**
+ * Trecho de JavaScript ou CSS que entra nas páginas cuja URL casa com o padrão. Diferente da
+ * regra: casa pela URL da página (frame principal), não pela requisição.
+ * JS: registrado com chrome.userScripts no mundo MAIN (exige "Permitir scripts de usuário").
+ * CSS: chrome.scripting.insertCSS, aplicado ao carregar a página e removido ao desligar.
+ */
+export interface PageInjection {
+  id: string;
+  name: string;
+  /** Só vale se ela E o grupo estiverem ativos. */
+  enabled: boolean;
+  /** Sem grupo = undefined. Os grupos são os mesmos das regras. */
+  groupId?: string;
+  match: { url: string; matchType: UrlMatchType };
+  kind: InjectionKind;
+  code: string;
+  runAt: InjectionRunAt;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** CSS de uma injeção já inserido num documento (para o service worker remover depois). */
+export interface InsertedInjectionStyle {
+  injectionId: string;
+  css: string;
 }

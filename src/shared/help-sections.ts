@@ -50,6 +50,10 @@ export const HELP_SECTIONS: HelpSection[] = [
     itemKeys: ['help.listsHazard', 'help.listsFilters', 'help.listsSearch', 'help.listsCounters'],
   },
   {
+    id: 'injections', icon: 'code', tone: 'incoming', titleKey: 'help.injectionsTitle', paragraphKeys: ['help.injectionsText'],
+    itemKeys: ['help.injectionsCss', 'help.injectionsJs', 'help.injectionsUserScripts', 'help.injectionsData'],
+  },
+  {
     id: 'listen', icon: 'radio', tone: 'incoming', titleKey: 'help.listenTitle', paragraphKeys: ['help.listenText'],
     itemKeys: ['help.listenStart', 'help.listenCreate', 'help.listenLimits'],
   },
