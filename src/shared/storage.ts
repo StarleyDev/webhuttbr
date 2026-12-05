@@ -59,6 +59,9 @@ export const STORAGE_KEYS = {
   sharedScenarioImport: 'webhutt.sharedScenarioImport', // session — string (fragmento do link de cenário compartilhado esperando a confirmação no painel; só o service worker grava)
   responseLibrary: 'webhutt.responseLibrary', // local — ResponseLibraryEntry[] (biblioteca de respostas reutilizáveis, na ordem da lista)
   liveFiles: 'webhutt.liveFiles', // local — Record<id do arquivo, LiveFileStatus> (arquivos locais sempre atualizados: última leitura e erro; só o service worker grava)
+  testRoutines: 'webhutt.testRoutines', // local — TestRoutine[] (roteiros de teste, na ordem da lista; ver test-routines.ts)
+  testRoutineRuns: 'webhutt.testRoutineRuns', // local — RoutineRun[] (histórico das execuções dos roteiros, a mais recente primeiro)
+  sessionAiSummaries: 'webhutt.sessionAiSummaries', // session — Record<id da sessão gravada, SessionAiSummary> (resumo da IA local, lido pelo Relatório de bug)
 } as const;
 
 export const DEFAULT_LISTEN_STATE: ListenState = { active: false, scope: { type: 'global' }, engine: 'page' };

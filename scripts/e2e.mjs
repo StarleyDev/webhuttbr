@@ -143,6 +143,14 @@ const server = http.createServer((req, res) => {
     } catch { /* sem token */ }
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ decoded, expired: decoded ? decoded.payload.exp * 1000 < Date.now() : null }));
+  } else if (url.pathname === '/roteiro-page') {
+    // Roteiros de teste: a página busca os dados ao carregar e mostra o banner se a API falhar.
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end('<!doctype html><title>roteiro</title><div id="banner" hidden>Manutenção</div><script>'
+      + 'fetch("/api/roteiro-dados?token=abc123").then((r) => { if (!r.ok) document.getElementById("banner").hidden = false; });</script>');
+  } else if (url.pathname === '/api/roteiro-dados') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end('{"ok":true}');
   } else if (url.pathname === '/page') {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
     res.end('<!doctype html><title>teste</title><h1 id="t">ORIGINAL</h1>');
@@ -7249,6 +7257,328 @@ try {
     await libPanel.close();
     await pageLib.close();
     await worker.evaluate(() => chrome.storage.local.remove(['webhutt.responseLibrary', 'webhutt.liveFiles']));
+    await setRules([]);
+  }
+
+  // ── Roteiros de teste (QA) e IA local: roteiro liga o cenário, abre a página, confere asserção e restaura (motores página e CDP) ──
+  {
+    const routineErrors = [];
+    const routineGroup = { id: crypto.randomUUID(), name: 'Cenário manutenção', enabled: false, collapsed: false, createdAt: Date.now() };
+    const routineRule = (engine) => makeRule({
+      name: `roteiro 503 ${engine}`, engine, mode: 'mock', groupId: routineGroup.id,
+      match: { url: '/api/roteiro-dados', matchType: 'contains', methods: [] },
+      response: { status: 503, headers: [{ name: 'Content-Type', value: 'application/json' }], body: { type: 'replace', content: '{"erro":"manutencao","cpf":"123.456.789-09"}' } },
+    });
+    const routineAssertion = {
+      id: crypto.randomUUID(), name: 'Dados em manutenção', enabled: false, match: { url: '/api/roteiro-dados', matchType: 'contains', methods: [] },
+      checks: [{ type: 'status', statuses: '503' }], createdAt: Date.now(), updatedAt: Date.now(),
+    };
+    const stepId = () => crypto.randomUUID();
+    const pageRoutine = {
+      id: crypto.randomUUID(), name: 'Banner de manutenção', createdAt: Date.now(), updatedAt: Date.now(), steps: [
+        { id: stepId(), type: 'setGroup', groupId: routineGroup.id, groupName: routineGroup.name, enabled: true },
+        { id: stepId(), type: 'openUrl', url: `${origin}/roteiro-page` },
+        { id: stepId(), type: 'waitForRequest', match: { url: '/api/roteiro-dados', matchType: 'contains', method: 'GET' }, timeoutMs: 5000 },
+        { id: stepId(), type: 'checkAssertions', assertionIds: [routineAssertion.id] },
+        { id: stepId(), type: 'expectRequest', match: { url: '/api/nunca', matchType: 'contains', method: '' }, shouldHappen: false },
+        { id: stepId(), type: 'manual', instruction: 'O banner de manutenção aparece?' },
+      ],
+    };
+    const cdpRoutine = {
+      id: crypto.randomUUID(), name: 'Banner (CDP)', createdAt: Date.now(), updatedAt: Date.now(), steps: [
+        { id: stepId(), type: 'setGroup', groupId: routineGroup.id, groupName: routineGroup.name, enabled: true },
+        { id: stepId(), type: 'openUrl', url: `${origin}/roteiro-page?motor=cdp` },
+        { id: stepId(), type: 'wait', ms: 800 },
+        { id: stepId(), type: 'reloadTab' },
+        { id: stepId(), type: 'waitForRequest', match: { url: '/api/roteiro-dados', matchType: 'contains', method: '' }, timeoutMs: 5000 },
+      ],
+    };
+    await worker.evaluate((group, assertion, routines) => Promise.all([
+      chrome.storage.local.set({ 'webhutt.groups': [group], 'webhutt.trafficAssertions': [assertion], 'webhutt.testRoutines': routines }),
+      chrome.storage.local.remove('webhutt.testRoutineRuns'),
+      chrome.storage.session.set({ 'webhutt.listenState': { active: false, engine: 'page', scope: { type: 'global' } } }),
+    ]), routineGroup, routineAssertion, [pageRoutine, cdpRoutine]);
+    await setRules([routineRule('page')]);
+
+    const routinesPanel = await browser.newPage();
+    routinesPanel.on('pageerror', (e) => routineErrors.push(e.message));
+    await routinesPanel.setViewport({ width: 1400, height: 1000 });
+    await routinesPanel.goto(`chrome-extension://${extensionId}/panel.html?view=routines`);
+    await routinesPanel.waitForSelector('#routine-run', { timeout: 5000 });
+    const routinesUi = await routinesPanel.evaluate(() => ({
+      railCurrent: document.querySelector('.app-rail .rail-item[aria-current="page"]')?.dataset.view,
+      items: [...document.querySelectorAll('.routine-item-name')].map((item) => item.textContent),
+      steps: document.querySelectorAll('#routine-steps .routine-step').length,
+      handleLabel: document.querySelector('.routine-step-handle')?.getAttribute('aria-label'),
+    }));
+    check('roteiros: tela no rail (?view=routines) lista os roteiros e o editor mostra os passos com alça acessível',
+      routinesUi.railCurrent === 'routines' && routinesUi.items.join('|') === 'Banner de manutenção|Banner (CDP)' && routinesUi.steps === 6
+        && routinesUi.handleLabel?.includes('Alt+'),
+      JSON.stringify(routinesUi));
+
+    // Teclado: Alt+↓ na alça do passo 5 desce para 6 e Alt+↑ volta (gravado no storage).
+    await routinesPanel.focus('#routine-steps .routine-step:nth-child(5) .routine-step-handle');
+    await routinesPanel.keyboard.down('Alt');
+    await routinesPanel.keyboard.press('ArrowDown');
+    await routinesPanel.keyboard.up('Alt');
+    await delay(600);
+    const afterMove = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.testRoutines'))['webhutt.testRoutines'][0].steps.map((s) => s.type));
+    const focusAfterMove = await routinesPanel.evaluate(() => document.activeElement?.closest('.routine-step')?.querySelector('.routine-step-number')?.textContent);
+    await routinesPanel.focus('#routine-steps .routine-step:nth-child(6) .routine-step-handle');
+    await routinesPanel.keyboard.down('Alt');
+    await routinesPanel.keyboard.press('ArrowUp');
+    await routinesPanel.keyboard.up('Alt');
+    await delay(600);
+    const afterMoveBack = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.testRoutines'))['webhutt.testRoutines'][0].steps.map((s) => s.type));
+    check('roteiros: Alt+↓/↑ reordena o passo, grava e o foco segue o passo',
+      afterMove[4] === 'manual' && afterMove[5] === 'expectRequest' && focusAfterMove === '6' && afterMoveBack[4] === 'expectRequest',
+      JSON.stringify({ afterMove, focusAfterMove, afterMoveBack }));
+
+    // Rodar (motor página): liga o grupo, abre a página, espera a requisição, confere a asserção e pede o passo manual.
+    await routinesPanel.click('#routine-run');
+    await routinesPanel.waitForSelector('[data-focus-key="manual-pass"]', { timeout: 15000 });
+    const duringRun = await routinesPanel.evaluate(() => ({
+      focus: document.activeElement?.dataset.focusKey,
+      instruction: document.getElementById('routine-manual-text')?.textContent,
+      passed: document.querySelectorAll('.routine-results .routine-result.is-passed').length,
+      cancel: !!document.querySelector('[data-focus-key="routine-cancel"]'),
+      showTab: [...document.querySelectorAll('.routine-run-card button')].some((button) => button.textContent.includes('Ver a aba')),
+    }));
+    const groupDuringRun = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.groups'))['webhutt.groups'][0].enabled);
+    const bannerTab = (await browser.pages()).find((p) => p.url().includes('/roteiro-page') && !p.url().includes('motor=cdp'));
+    const bannerVisible = await bannerTab?.evaluate(() => !document.getElementById('banner').hidden);
+    await routinesPanel.screenshot({ path: path.join(screenshotDir, 'roteiro-execucao.png') });
+    check('roteiros/página: progresso passo a passo, grupo ligado durante o roteiro e o passo manual pede Passou/Falhou (foco no Passou)',
+      duringRun.focus === 'manual-pass' && duringRun.instruction === 'O banner de manutenção aparece?' && duringRun.passed === 5
+        && duringRun.cancel && duringRun.showTab && groupDuringRun === true && bannerVisible === true,
+      JSON.stringify({ duringRun, groupDuringRun, bannerVisible }));
+    await routinesPanel.click('[data-focus-key="manual-pass"]');
+    await routinesPanel.waitForFunction(() => !document.querySelector('[data-focus-key="routine-cancel"]'), { timeout: 8000 });
+    await delay(300);
+    const [pageRun] = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.testRoutineRuns'))['webhutt.testRoutineRuns'] ?? []);
+    const restoredState = await worker.evaluate(async () => ({
+      group: (await chrome.storage.local.get('webhutt.groups'))['webhutt.groups'][0].enabled,
+      listen: (await chrome.storage.session.get('webhutt.listenState'))['webhutt.listenState'],
+    }));
+    const afterRunUi = await routinesPanel.evaluate(() => ({
+      status: document.querySelector('.routine-run-card .routine-status')?.textContent.trim(),
+      restored: document.querySelector('.routine-run-card .help')?.textContent,
+      focus: document.activeElement?.dataset.focusKey ?? '',
+      history: document.querySelectorAll('.routine-history-item').length,
+      listBadge: document.querySelector('.routine-item.selected .routine-status')?.textContent.trim(),
+    }));
+    check('roteiros/página: passou, histórico salvo com ✓ por passo e detalhe (503 da regra), grupo e Escuta restaurados',
+      pageRun?.status === 'passed' && pageRun.steps.length === 6 && pageRun.steps.every((item) => item.status === 'passed')
+        && pageRun.steps[2].detail.includes('→ 503') && pageRun.steps[2].detail.includes('token=••••••') && pageRun.steps[3].detail.includes('1 asserção') && pageRun.isStateRestored
+        && restoredState.group === false && restoredState.listen?.active === false
+        && afterRunUi.status === 'Passou' && afterRunUi.restored.includes('voltaram') && afterRunUi.focus.startsWith('run-copy:')
+        && afterRunUi.history === 1 && afterRunUi.listBadge === 'Passou',
+      JSON.stringify({ pageRun, restoredState, afterRunUi }));
+    await routinesPanel.screenshot({ path: path.join(screenshotDir, 'roteiro-resultado.png') });
+
+    // Markdown do resultado (a mesma função do "Copiar Markdown"): baixado como .md.
+    const markdownClient = await routinesPanel.createCDPSession();
+    const routineDownloadDir = await mkdtemp(path.join(tmpdir(), 'webhutt-roteiro-'));
+    await markdownClient.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: routineDownloadDir });
+    await routinesPanel.click(`[data-focus-key="run-download:${pageRun?.id}"]`);
+    let routineMarkdown = '';
+    for (let attempt = 0; attempt < 20 && !routineMarkdown; attempt++) {
+      await delay(150);
+      const file = (await readdir(routineDownloadDir)).find((name) => name.endsWith('.md'));
+      if (file) routineMarkdown = await readFile(path.join(routineDownloadDir, file), 'utf8');
+    }
+    check('roteiros: "Baixar .md" gera o resultado em Markdown (título, tabela com ✅ por passo)',
+      routineMarkdown.includes('## Roteiro de teste: Banner de manutenção — ✅ Passou') && routineMarkdown.includes('| 6 | Manual: O banner de manutenção aparece? | ✅ Passou |'),
+      routineMarkdown.slice(0, 400));
+    await rm(routineDownloadDir, { recursive: true, force: true });
+
+    // Motor CDP: a mesma regra no CDP; o roteiro recarrega a aba depois do debugger entrar.
+    await setRules([routineRule('cdp')]);
+    await routinesPanel.evaluate(() => [...document.querySelectorAll('.routine-item-open')].find((b) => b.textContent.includes('CDP'))?.click());
+    await delay(200);
+    await routinesPanel.click('#routine-run');
+    await routinesPanel.waitForFunction(() => !document.querySelector('[data-focus-key="routine-cancel"]'), { timeout: 20000 });
+    await delay(300);
+    const [cdpRun] = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.testRoutineRuns'))['webhutt.testRoutineRuns'] ?? []);
+    const cdpRestored = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.groups'))['webhutt.groups'][0].enabled);
+    check('roteiros/CDP: com a regra no motor CDP a requisição esperada chega com o 503 do mock e o grupo volta a desligado',
+      cdpRun?.routineName === 'Banner (CDP)' && cdpRun.status === 'passed' && cdpRun.steps[4].detail.includes('→ 503') && cdpRestored === false,
+      JSON.stringify({ cdpRun, cdpRestored }));
+
+    // Cancelar no meio: passo manual cancelado e estado restaurado.
+    await routinesPanel.evaluate(() => [...document.querySelectorAll('.routine-item-open')].find((b) => b.textContent.includes('Banner de manutenção'))?.click());
+    await delay(200);
+    await routinesPanel.click('#routine-run');
+    await routinesPanel.waitForSelector('[data-focus-key="manual-pass"]', { timeout: 15000 });
+    await routinesPanel.click('[data-focus-key="routine-cancel"]');
+    await routinesPanel.waitForFunction(() => !document.querySelector('[data-focus-key="routine-cancel"]'), { timeout: 8000 });
+    await delay(300);
+    const [cancelledRun] = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.testRoutineRuns'))['webhutt.testRoutineRuns'] ?? []);
+    const cancelRestored = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.groups'))['webhutt.groups'][0].enabled);
+    check('roteiros: Cancelar para no passo manual, marca como cancelado e restaura o grupo',
+      cancelledRun?.status === 'cancelled' && cancelledRun.steps.at(-1).status === 'cancelled' && cancelRestored === false,
+      JSON.stringify({ status: cancelledRun?.status, last: cancelledRun?.steps.at(-1), cancelRestored }));
+
+    // Paleta de comandos: "Rodar roteiro: …" registrado.
+    await routinesPanel.keyboard.down('Control');
+    await routinesPanel.keyboard.down('Shift');
+    await routinesPanel.keyboard.press('KeyP');
+    await routinesPanel.keyboard.up('Shift');
+    await routinesPanel.keyboard.up('Control');
+    await delay(300);
+    await routinesPanel.keyboard.type('rodar roteiro');
+    await delay(300);
+    const paletteTitles = await routinesPanel.evaluate(() => [...document.querySelectorAll('[role="option"]')].map((option) => option.textContent));
+    await routinesPanel.keyboard.press('Escape');
+    check('roteiros: a paleta de comandos tem "Rodar roteiro: <nome>"',
+      paletteTitles.some((title) => title.includes('Rodar roteiro: Banner de manutenção')), JSON.stringify(paletteTitles.slice(0, 6)));
+
+    // Exportação geral leva os roteiros.
+    const exportClient = await routinesPanel.createCDPSession();
+    const exportDir = await mkdtemp(path.join(tmpdir(), 'webhutt-roteiro-export-'));
+    await exportClient.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: exportDir });
+    await routinesPanel.evaluate(() => document.getElementById('export-rules')?.click());
+    let exported;
+    for (let attempt = 0; attempt < 20 && !exported; attempt++) {
+      await delay(150);
+      const file = (await readdir(exportDir)).find((name) => name.endsWith('.json'));
+      if (file) exported = JSON.parse(await readFile(path.join(exportDir, file), 'utf8'));
+    }
+    check('roteiros: a exportação geral leva os roteiros (sem o histórico)',
+      exported?.testRoutines?.length === 2 && exported.testRoutines[0].steps.length === 6 && !('testRoutineRuns' in exported),
+      JSON.stringify(exported?.testRoutines?.map((routine) => routine.name)));
+    await rm(exportDir, { recursive: true, force: true });
+    check('roteiros: sem erros de JavaScript', routineErrors.length === 0, routineErrors.join(' | '));
+    await routinesPanel.close();
+    for (const page of await browser.pages()) {
+      if (page.url().includes('/roteiro-page')) await page.close();
+    }
+
+    // IA local sem a Prompt API (Brave): "Explicar esta falha" abre a janela que explica como habilitar.
+    const aiErrors = [];
+    const noAiPanel = await browser.newPage();
+    noAiPanel.on('pageerror', (e) => aiErrors.push(e.message));
+    await noAiPanel.setViewport({ width: 1400, height: 1000 });
+    await noAiPanel.goto(`chrome-extension://${extensionId}/panel.html?view=listen`);
+    await delay(600);
+    const clickRoutineExchange = (page) => page.evaluate(() => [...document.querySelectorAll('#listen-list .listen-item')]
+      .find((item) => item.querySelector('.listen-item-url')?.textContent.includes('/api/roteiro-dados')
+        && item.querySelector('.listen-status-pill')?.textContent.includes('503'))?.click());
+    await clickRoutineExchange(noAiPanel);
+    await noAiPanel.waitForSelector('#listen-detail .local-ai-open', { timeout: 5000 });
+    await noAiPanel.click('#listen-detail .local-ai-open');
+    await noAiPanel.waitForSelector('dialog.local-ai-dialog[open]', { timeout: 3000 });
+    await noAiPanel.waitForFunction(() => document.querySelector('.local-ai-status')?.dataset.state !== 'checking', { timeout: 3000 });
+    const noAi = await noAiPanel.evaluate(() => ({
+      state: document.querySelector('.local-ai-status').dataset.state,
+      howTo: document.querySelector('.local-ai-howto-details').open,
+      runDisabled: document.querySelector('.local-ai-run').disabled,
+      privacy: document.querySelector('.local-ai-privacy').textContent,
+      labelledBy: document.getElementById(document.querySelector('dialog.local-ai-dialog').getAttribute('aria-labelledby'))?.textContent,
+    }));
+    await noAiPanel.screenshot({ path: path.join(screenshotDir, 'roteiro-ia-indisponivel.png') });
+    await noAiPanel.keyboard.press('Escape');
+    await delay(200);
+    const noAiClosed = await noAiPanel.evaluate(() => ({
+      open: !!document.querySelector('dialog.local-ai-dialog'), focus: document.activeElement?.classList.contains('local-ai-open'),
+    }));
+    check('IA local: sem a Prompt API o botão abre a janela com o motivo e "como habilitar"; Esc fecha e o foco volta',
+      ['unsupported', 'unavailable'].includes(noAi.state) && noAi.howTo && noAi.runDisabled && noAi.privacy.includes('Nada sai')
+        && noAi.labelledBy?.includes('Explicar esta falha') && !noAiClosed.open && noAiClosed.focus,
+      JSON.stringify({ noAi, noAiClosed }));
+    await noAiPanel.close();
+
+    // IA falsa (modelo pronto): explica sozinha ao abrir; prompt mascarado; "Criar mock para reproduzir" abre o editor.
+    const fakeAi = () => {
+      window.__aiPrompts = [];
+      globalThis.LanguageModel = {
+        availability: async () => 'available',
+        create: async (options) => ({
+          prompt: async (input) => {
+            window.__aiPrompts.push({ system: options.initialPrompts?.[0]?.content ?? '', input });
+            return /bug report/.test(options.initialPrompts?.[0]?.content ?? '')
+              ? 'SUMMARY: O usuário clicou em Salvar e a página lançou um erro.\nSTEPS:\n1. Abrir a página de sessão\n2. Digitar a senha\n3. Clicar em "Salvar"'
+              : 'EXPLANATION: A API respondeu 503: o serviço está em manutenção.\nSUGGESTION: Tente de novo mais tarde ou confira o status do backend.\nREPRODUCE: yes';
+          },
+          destroy: () => undefined,
+        }),
+      };
+    };
+    const aiPanel = await browser.newPage();
+    aiPanel.on('pageerror', (e) => aiErrors.push(e.message));
+    await aiPanel.setViewport({ width: 1400, height: 1000 });
+    await aiPanel.evaluateOnNewDocument(fakeAi);
+    await aiPanel.goto(`chrome-extension://${extensionId}/panel.html?view=listen`);
+    await delay(600);
+    await clickRoutineExchange(aiPanel);
+    await aiPanel.waitForSelector('#listen-detail .local-ai-open', { timeout: 5000 });
+    await aiPanel.click('#listen-detail .local-ai-open');
+    await aiPanel.waitForSelector('.local-ai-result:not([hidden]) .local-ai-explanation', { timeout: 5000 });
+    const explained = await aiPanel.evaluate(() => ({
+      explanation: document.querySelector('.local-ai-explanation').textContent,
+      suggestion: document.querySelector('.local-ai-suggestion')?.textContent,
+      mockPrimary: document.querySelector('.local-ai-create-mock')?.classList.contains('btn-primary'),
+      prompt: window.__aiPrompts[0]?.input ?? '',
+      focus: document.activeElement?.classList.contains('local-ai-result'),
+    }));
+    await aiPanel.screenshot({ path: path.join(screenshotDir, 'roteiro-ia-explicar-falha.png') });
+    check('IA local/Escuta: "Explicar esta falha" (503) mostra causa e sugestão; o prompt pede pt-BR e vai mascarado (token e CPF)',
+      explained.explanation.includes('manutenção') && explained.suggestion?.includes('status') && explained.mockPrimary && explained.focus
+        && explained.prompt.includes('Answer in Brazilian Portuguese') && explained.prompt.includes('Status: 503')
+        && explained.prompt.includes('token=••••••') && !explained.prompt.includes('abc123') && explained.prompt.includes('123.***.***-09'),
+      JSON.stringify(explained));
+    await aiPanel.click('.local-ai-create-mock');
+    await delay(400);
+    const mockCreated = await aiPanel.evaluate(() => ({
+      dialog: !!document.querySelector('dialog.local-ai-dialog'),
+      rulesVisible: !document.getElementById('rules-view').classList.contains('hidden'),
+      mode: document.querySelector('.mode-options [aria-checked="true"]')?.dataset.mode,
+    }));
+    check('IA local/Escuta: "Criar mock para reproduzir" fecha a janela e abre o editor com um mock',
+      !mockCreated.dialog && mockCreated.rulesVisible && mockCreated.mode === 'mock', JSON.stringify(mockCreated));
+    await aiPanel.close();
+
+    // Sessões: "Resumir sessão" → resumo e passos → "Usar no Relatório de bug" preenche o relatório.
+    const summaryPanel = await browser.newPage();
+    summaryPanel.on('pageerror', (e) => aiErrors.push(e.message));
+    await summaryPanel.setViewport({ width: 1400, height: 1000 });
+    await summaryPanel.evaluateOnNewDocument(fakeAi);
+    await summaryPanel.goto(`chrome-extension://${extensionId}/panel.html?view=sessions`);
+    await delay(600);
+    await summaryPanel.evaluate(() => [...document.querySelectorAll('.session-item')]
+      .find((item) => item.querySelector('.session-item-url')?.textContent.includes('/session-page'))?.click());
+    const hasSummaryButton = await summaryPanel.waitForSelector('#session-ai-summary:not([disabled])', { timeout: 8000 }).then(() => true).catch(() => false);
+    let summarized = {};
+    let reportSteps = '';
+    if (hasSummaryButton) {
+      await summaryPanel.click('#session-ai-summary');
+      await summaryPanel.waitForSelector('.local-ai-result:not([hidden]) .local-ai-steps', { timeout: 5000 });
+      summarized = await summaryPanel.evaluate(() => ({
+        summary: document.querySelector('.local-ai-summary').textContent,
+        steps: [...document.querySelectorAll('.local-ai-steps li')].map((item) => item.textContent),
+        prompt: window.__aiPrompts.at(-1)?.input ?? '',
+      }));
+      await summaryPanel.screenshot({ path: path.join(screenshotDir, 'roteiro-ia-resumir-sessao.png') });
+      const reportTarget = browser.waitForTarget((target) => target.url().includes('/bug-report.html'), { timeout: 8000 }).catch(() => undefined);
+      await summaryPanel.click('.local-ai-to-bug-report');
+      const reportPage = await (await reportTarget)?.page();
+      if (reportPage) {
+        await reportPage.waitForFunction(() => document.getElementById('bug-report-steps')?.value, { timeout: 6000 }).catch(() => undefined);
+        reportSteps = await reportPage.evaluate(() => `${document.getElementById('bug-report-summary')?.value ?? ''}\n${document.getElementById('bug-report-steps')?.value ?? ''}`);
+        await reportPage.close();
+      }
+    }
+    check('IA local/Sessões: "Resumir sessão" dá resumo e passos (prompt em inglês, senha fora) e "Usar no Relatório de bug" preenche o relatório',
+      hasSummaryButton && summarized.steps?.length === 3 && summarized.summary?.includes('Salvar') && summarized.prompt?.includes('User actions:')
+        && !summarized.prompt?.includes('segredo-123') && reportSteps.includes('Digitar a senha') && reportSteps.includes('lançou um erro'),
+      JSON.stringify({ hasSummaryButton, summarized, reportSteps }));
+    check('IA local: sem erros de JavaScript', aiErrors.length === 0, aiErrors.join(' | '));
+    await summaryPanel.close();
+    await worker.evaluate(() => Promise.all([
+      chrome.storage.local.remove(['webhutt.testRoutines', 'webhutt.testRoutineRuns', 'webhutt.trafficAssertions']),
+      chrome.storage.local.set({ 'webhutt.groups': [] }),
+      chrome.storage.session.remove('webhutt.sessionAiSummaries'),
+    ]));
     await setRules([]);
   }
 

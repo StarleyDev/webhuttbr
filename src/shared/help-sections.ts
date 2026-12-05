@@ -106,6 +106,14 @@ export const HELP_SECTIONS: HelpSection[] = [
     itemKeys: ['help.bugReportContents', 'help.bugReportOutputs', 'help.bugReportPrivacy'],
   },
   {
+    id: 'routines', icon: 'list-checks', tone: 'outgoing', titleKey: 'help.routinesTitle', paragraphKeys: ['help.routinesText'],
+    itemKeys: ['help.routinesSteps', 'help.routinesRequests', 'help.routinesRun', 'help.routinesRestore', 'help.routinesExport'],
+  },
+  {
+    id: 'local-ai', icon: 'sparkles', tone: 'outgoing', titleKey: 'help.localAiTitle', paragraphKeys: ['help.localAiText'],
+    itemKeys: ['help.localAiExplain', 'help.localAiSummary', 'help.localAiPrivacy', 'help.localAiEnable'],
+  },
+  {
     id: 'traffic-search', icon: 'text-search', tone: 'incoming', titleKey: 'help.trafficSearchTitle', paragraphKeys: ['help.trafficSearchText'],
   },
   {

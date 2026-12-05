@@ -35,6 +35,8 @@ import {
   Archive, GitCompare, Columns2, Play,
   // Biblioteca de respostas e arquivo local sempre atualizado
   LibraryBig, Unlink, RefreshCw, FileSymlink,
+  // Roteiros de teste e IA local (routines-view.ts, local-ai-dialog.ts)
+  ListChecks, GripVertical, ArrowUp, ArrowDown, Sparkles,
 } from 'lucide';
 
 const ICONS = {
@@ -117,6 +119,11 @@ const ICONS = {
   unlink: Unlink,
   'refresh-cw': RefreshCw,
   'file-symlink': FileSymlink,
+  'list-checks': ListChecks,
+  'grip-vertical': GripVertical,
+  'arrow-up': ArrowUp,
+  'arrow-down': ArrowDown,
+  sparkles: Sparkles,
 } satisfies Record<string, IconNode>;
 
 export type IconName = keyof typeof ICONS;

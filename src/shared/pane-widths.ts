@@ -5,7 +5,7 @@
  */
 
 /** Painéis com largura ajustável; também são as chaves do objeto salvo em `webhutt.paneWidths`. */
-export const PANE_IDS = ['rules', 'livePreview', 'listenList', 'collectionsList', 'sessionsList', 'pausesList', 'helpIndex', 'recordingsList', 'libraryList'] as const;
+export const PANE_IDS = ['rules', 'livePreview', 'listenList', 'collectionsList', 'sessionsList', 'pausesList', 'helpIndex', 'recordingsList', 'libraryList', 'routinesList'] as const;
 export type PaneId = (typeof PANE_IDS)[number];
 
 /** Largura escolhida de cada painel, em px; painel ausente = largura padrão. */
@@ -32,6 +32,7 @@ export const PANE_WIDTH_LIMITS: Record<PaneId, PaneWidthLimits> = {
   helpIndex: { min: 150, max: 420, defaultWidth: 210, minRest: 420 },
   recordingsList: { min: 220, max: 600, defaultWidth: 300, minRest: 420 },
   libraryList: { min: 220, max: 640, defaultWidth: 300, minRest: 420 },
+  routinesList: { min: 220, max: 600, defaultWidth: 300, minRest: 420 },
 };
 
 /** Passo das setas ←/→ no divisor (Shift multiplica por 4). */

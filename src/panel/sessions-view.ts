@@ -20,6 +20,7 @@ import { getLoadedSessionPlayer, type SessionPlayerGlobal } from '../session-pla
 import type { SessionViewer, SessionViewerLabels } from '../session-player/session-viewer';
 import { isSensitiveDataMaskEnabled } from './privacy-mask';
 import { createSessionBugReportButton } from './bug-report-button';
+import { createSessionSummaryButton } from './session-summary';
 import { createPaneResizer } from './pane-resizer';
 
 let metas: SessionMeta[] = [];
@@ -229,6 +230,7 @@ function createDetailHeader(meta: SessionMeta, data?: SessionData): HTMLElement 
         createIcon('square', { size: 13 }), ` ${t('sessions.stop')}`)
       : createElement('div', { class: 'session-export-actions' },
         createSessionBugReportButton(meta),
+        createSessionSummaryButton(data),
         createElement('button', {
           type: 'button', class: 'btn', id: 'session-export-json', disabled: !data,
           onclick: () => data && exportSessionJson(data),
