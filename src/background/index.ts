@@ -14,6 +14,7 @@ import {
   startSessionRecording, stopSessionRecording, stopSessionRecordingOnClosedTab,
 } from './session-recorder';
 import './page-injections';
+import './page-tests';
 import { getPageTimeTravelForTab } from './time-travel';
 import './commands';
 import './first-run';
@@ -99,7 +100,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
     }
     case 'saveCapturedExchange': {
       const tabId = sender.tab?.id;
-      if (tabId !== undefined) void savePageCapture(tabId, message.capture);
+      if (tabId !== undefined) void savePageCapture(tabId, message.capture, sender.origin);
       return false;
     }
     case 'saveCapturedStream': {

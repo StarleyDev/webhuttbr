@@ -70,6 +70,8 @@ import {
 } from './privacy-mask';
 import { renderHelpView } from './help-view';
 import { initTimeTravelView, redrawTimeTravelView, selectTimeTravelTab } from './time-travel-view';
+import { initPageTestsView, redrawPageTestsView, selectPageTestsTab } from './page-tests-view';
+import { initQuickFixes } from './quick-fix-commands';
 import { initPaneResizers, initRailToggle } from './panel-layout';
 import { initSettingsView, renderSettingsView } from './settings-view';
 import { initEnvironmentSelector, renderEnvironmentSelector } from './environment-selector';
@@ -109,7 +111,7 @@ const EXPORT_FORMAT = 'webhutt-rules';
 const EXPORT_VERSION = 2;
 const NO_GROUP_KEY = '';
 
-type PanelView = 'rules' | 'listen' | 'log' | 'settings' | 'help' | 'collections' | 'sessions' | 'pauses' | 'personas' | 'timeTravel';
+type PanelView = 'rules' | 'listen' | 'log' | 'settings' | 'help' | 'collections' | 'sessions' | 'pauses' | 'personas' | 'timeTravel' | 'pageTests';
 
 /** Colunas da tabela do log (guarda a chave, não o texto: o idioma pode mudar com o painel aberto). */
 const LOG_COLUMN_KEYS: TranslationKey[] = [
@@ -816,6 +818,7 @@ function getRailItem(view: PanelView): HTMLButtonElement | null {
 const VIEW_LABEL_KEYS: Record<PanelView, TranslationKey> = {
   rules: 'tab.rules', listen: 'tab.listen', collections: 'tab.collections', sessions: 'tab.sessions',
   log: 'tab.log', pauses: 'tab.pauses', settings: 'tab.settings', help: 'tab.help', personas: 'tab.personas', timeTravel: 'tab.timeTravel',
+  pageTests: 'tab.pageTests',
 };
 
 /** Pílula com o total no item da barra lateral (some com 0). Vai em data-count: o CSS desenha. */
@@ -1275,6 +1278,7 @@ function switchView(view: PanelView): void {
   getElementById('collections-view').classList.toggle('hidden', view !== 'collections');
   if (view !== 'collections') flushCollectionsAutoSave();
   getElementById('time-travel-view').classList.toggle('hidden', view !== 'timeTravel');
+  getElementById('page-tests-view').classList.toggle('hidden', view !== 'pageTests');
   if (view === 'log') void renderLog();
   const params = new URLSearchParams(location.search);
   if (view === 'rules') params.delete('view');
@@ -1565,7 +1569,7 @@ async function showPanelTarget(params: URLSearchParams, options: { isInitialLoad
     return;
   }
   if (view === 'listen' || view === 'log' || view === 'settings' || view === 'help' || view === 'collections' || view === 'sessions'
-    || view === 'pauses' || view === 'personas' || view === 'timeTravel') {
+    || view === 'pauses' || view === 'personas' || view === 'timeTravel' || view === 'pageTests') {
     switchView(view);
     if (options.isInitialLoad) renderEmptyEditor();
     // Atalhos do popup (Personas, Viagem no tempo): já abrem na aba de onde o usuário veio.
@@ -1573,6 +1577,7 @@ async function showPanelTarget(params: URLSearchParams, options: { isInitialLoad
     if (params.has('tab') && Number.isInteger(targetTabId)) {
       if (view === 'timeTravel') void selectTimeTravelTab(targetTabId);
       else if (view === 'personas') void selectPersonasTab(targetTabId);
+      else if (view === 'pageTests') void selectPageTestsTab(targetTabId);
     }
     return;
   }
@@ -1615,6 +1620,15 @@ async function openScenarioGalleryForTab(tabId?: string | null): Promise<void> {
   });
 }
 
+/** Grupo criado por um atalho (Corrigir CORS, Bloquear rastreadores, Imagens atrasadas): abre a 1ª regra. */
+function showQuickFixRules(firstRuleId: string): void {
+  void (async () => {
+    [rules, groups] = await Promise.all([getRules(), getGroups()]);
+    if (await selectRule(firstRuleId)) switchView('rules');
+    renderRuleList();
+  })();
+}
+
 const WELCOME_ACTIONS: WelcomeActions = {
   onOpenScenarios: () => void openScenarioGalleryForTab(),
   onRecordTraffic: () => switchView('listen'),
@@ -1648,6 +1662,7 @@ function redrawPanelInCurrentLanguage(): void {
   renderHelpView();
   redrawBreakpointView();
   redrawTimeTravelView();
+  redrawPageTestsView();
 }
 
 /** Botão-escudo "LGPD" do cabeçalho: verde com a máscara ligada; o título explica o estado. */
@@ -1916,6 +1931,7 @@ async function initPanel(): Promise<void> {
   void initPersonasView(getElementById('personas-view'));
   void initFeatureFlagsPanel();
   initTimeTravelView({ onActiveTabCountChanged: (count) => { timeTravelTabCount = count; renderStatusBar(); } });
+  initPageTestsView({ onRulesCreated: showQuickFixRules, onActiveTabCountChanged: (count) => setViewTabCount('pageTests', count, 'pageTests.statusActive') });
   await initCollectionsView({ onCreateRule: (partial) => void openNewRuleFromPartial(partial, 'collections.ruleFromRequest') });
   void refreshLogTabCount();
   void getListenState().then((state) => setListenTabRecording(state.active));
@@ -2090,6 +2106,7 @@ function initCommandPaletteAndCurlImport(): void {
   document.getElementById('paste-curl')?.addEventListener('click', () => void openCurlImportDialog(curlImportOptions));
   initCurlPasteShortcut(curlImportOptions);
   registerToolCommands();
+  initQuickFixes({ onRulesCreated: showQuickFixRules });
   // Busca do topo: começar com ">" vira modo de comando (abre a paleta com o resto do texto, como no VS Code).
   // Captura: roda antes do filtro de regras, que não chega a ver o ">".
   getElementById<HTMLInputElement>('rule-search').addEventListener('input', (e) => {

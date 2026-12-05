@@ -42,6 +42,7 @@ import { registerCommandProvider, showPanelView } from './command-registry';
 import { isProtobufExchange } from '../shared/protobuf-exchange';
 import { renderProtobufInspectorCard } from './protobuf-inspector';
 import { renderContractActionButtons, renderJsonShapeDiffTable } from './json-contract';
+import { renderCorsDiagnosisCard } from './cors-diagnosis-card';
 
 export interface ListenViewOptions {
   getOpenTabs: () => OpenTabOption[];
@@ -681,7 +682,7 @@ async function renderExchangeDetail(): Promise<void> {
     getScopeForNewRule: () => getScopeForNewRule(exchange),
     onCreateRule: (partial) => options.onCreateRule({ ...partial, groupId: targetGroupId || undefined }),
   });
-  container.replaceChildren(summaryCard, ...renderAssertionResultsCard(exchange), ...protobufCards, responseCard, requestCard);
+  container.replaceChildren(summaryCard, ...renderCorsDiagnosisCard(exchange), ...renderAssertionResultsCard(exchange), ...protobufCards, responseCard, requestCard);
 }
 
 /** Cartão "Asserções" do inspetor: cada check com ✓/✕ e o motivo da falha. */

@@ -2731,3 +2731,33 @@ pre.code.json-types-output:focus-visible { outline: 2px solid var(--accent); out
 /* Seções vazias: texto menor; "Aplicadas nesta aba" sem entradas vira só a linha do título. */
 .popup-page .popup-empty { font-size: 11px; line-height: 16px; }
 .popup-hits-section.is-empty .popup-section-head { margin-bottom: 0; }
+
+/* ───── CORS (diagnóstico da Escuta, Corrigir CORS) e Bloquear rastreadores: cors-diagnosis-card.ts, quick-fix-dialog.ts ───── */
+.quick-fix-dialog .stack { gap: 12px; }
+.quick-fix-dialog div.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-muted); }
+.quick-fix-dialog textarea { width: 100%; min-height: 140px; resize: vertical; font-family: var(--mono); font-size: 12px; }
+.quick-fix-dialog select, .quick-fix-dialog input[type="text"] { min-width: 0; }
+.quick-fix-dialog #cors-fix-origin { flex: 1; min-width: 200px; }
+.quick-fix-check label { gap: 8px; font-size: 13px; color: var(--text); cursor: pointer; }
+.quick-fix-check .help { margin-left: 24px; }
+.quick-fix-grid { gap: 10px; align-items: flex-end; }
+.quick-fix-engine-note { margin: 0; padding: 8px 10px; border-left: 3px solid var(--accent); background: var(--bg-sunken); border-radius: 6px; }
+.scenario-shortcut-card { border-style: dashed; }
+.cors-diagnosis-card { border-left: 3px solid var(--danger); }
+.cors-problems { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.cors-problem { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; border-radius: 8px; background: var(--bg-sunken); border: 1px solid var(--border); }
+.cors-problem-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
+.cors-preflight-badge { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; }
+.cors-engine-limit { margin: 0; }
+
+/* ───── Testes da página (tela própria): page-tests-view.ts ───── */
+#page-tests-view { flex: 1; overflow: auto; padding: 20px; }
+.page-tests-row { display: flex; align-items: flex-start; gap: 12px; }
+.page-tests-row .switch { margin-top: 2px; }
+.page-tests-row-label { font-size: 13px; font-weight: 600; color: var(--text); cursor: pointer; }
+.page-tests-field { display: flex; flex-direction: column; gap: 6px; }
+.page-tests-images { align-self: flex-start; }
+.page-tests-images button[aria-checked="true"] { background: var(--accent); color: var(--accent-contrast, #fff); }
+.page-tests-images button:disabled { opacity: .5; cursor: not-allowed; }
+#page-tests-view input.page-tests-delay-input { width: 110px; flex: none; }
+.page-tests-limits { margin: 0; padding: 8px 10px; border-left: 3px solid var(--accent); background: var(--bg-sunken); border-radius: 6px; }

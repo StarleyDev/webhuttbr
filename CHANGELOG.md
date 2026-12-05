@@ -2,6 +2,10 @@
 
 All notable changes to WebHuttBr. Versions follow the `version` in `src/static/manifest.json`.
 
+## Unreleased
+
+- **CORS and page tests:** "Why did CORS fail?" in Listen (exact browser reason on CDP, page-engine limit explained) with a "Create a fixing rule" button; "Fix CORS" and "Block trackers" shortcuts (scenario gallery and command palette); new *Page tests* screen with pseudo-localization, RTL, broken/placeholder/delayed images and fonts that fail, per tab.
+
 ## 0.4.0 — 2026-12-05
 
 - **New layout:** icon side rail (collapsible), rule editor in steps (When / Request / Response / Sequence / Advanced) with actions in its header, fixed live preview, Mode in a single compact row, status bar footer, and every side pane resizable (drag, keyboard, double-click resets; widths remembered).

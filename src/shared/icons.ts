@@ -27,6 +27,8 @@ import {
   ExternalLink,
   // Barra de ícones recolhível (panel-layout.ts)
   PanelLeftClose, PanelLeftOpen,
+  // Testes da página (page-tests-view.ts)
+  ScanEye, Languages,
 } from 'lucide';
 
 const ICONS = {
@@ -99,6 +101,8 @@ const ICONS = {
   flag: Flag,
   'panel-left-close': PanelLeftClose,
   'panel-left-open': PanelLeftOpen,
+  'scan-eye': ScanEye,
+  languages: Languages,
 } satisfies Record<string, IconNode>;
 
 export type IconName = keyof typeof ICONS;

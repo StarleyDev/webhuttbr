@@ -62,6 +62,14 @@ export const HELP_SECTIONS: HelpSection[] = [
     itemKeys: ['help.timeTravelWhere', 'help.timeTravelClock', 'help.timeTravelZone', 'help.timeTravelEngines'],
   },
   {
+    id: 'page-tests', icon: 'scan-eye', tone: 'ref', titleKey: 'help.pageTestsTitle', paragraphKeys: ['help.pageTestsText'],
+    itemKeys: ['help.pageTestsPseudo', 'help.pageTestsMedia'],
+  },
+  {
+    id: 'cors', icon: 'wand', tone: 'outgoing', titleKey: 'help.corsTitle', paragraphKeys: ['help.corsText'],
+    itemKeys: ['help.corsDiagnosis', 'help.corsFix', 'help.corsTrackers'],
+  },
+  {
     id: 'scope', icon: 'globe', tone: 'outgoing', titleKey: 'help.scopeTitle', paragraphKeys: [],
     itemKeys: ['help.scopeGlobal', 'help.scopeTab', 'help.scopeDomain'],
   },

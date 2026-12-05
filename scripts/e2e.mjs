@@ -58,8 +58,46 @@ async function selectRuleListFilter(page, filter) {
 // Conexões que chegaram ao servidor de verdade (o mock criado da escuta não pode conectar).
 let wsRealConnections = 0;
 let sseRealConnections = 0;
+// CORS (API em localhost sem liberação), rastreador falso e página dos Testes da página (imagem e fonte contadas).
+let corsPageFontHits = 0;
+let corsTrackerHits = 0;
+function handleCorsAndPageTestRoutes(req, res, url) {
+  if (url.pathname === '/pt-page') {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end('<!doctype html><html lang="pt"><head><title>testes da página</title>'
+      + '<style>@font-face { font-family: Teste; src: url(/pt/font.woff2); } h1 { font-family: Teste, sans-serif; }</style></head>'
+      + '<body><h1 id="h">Salvar</h1><p id="p">Olá <b>mundo</b> 42</p><input id="campo" value="Campo">'
+      + '<code id="codigo">codigo</code><img id="img" src="/pt/img.svg" alt="logo"></body></html>');
+    return true;
+  }
+  if (url.pathname === '/pt/img.svg') {
+    res.writeHead(200, { 'content-type': 'image/svg+xml' });
+    res.end('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="48"><rect width="64" height="48" fill="red"/></svg>');
+    return true;
+  }
+  if (url.pathname === '/pt/font.woff2') {
+    corsPageFontHits++;
+    res.writeHead(200, { 'content-type': 'font/woff2' });
+    res.end('nao-e-fonte');
+    return true;
+  }
+  if (url.pathname === '/cors/api') {
+    // API sem CORS nenhum: GET sem Access-Control-Allow-Origin, OPTIONS com 405.
+    res.writeHead(req.method === 'OPTIONS' ? 405 : 200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, method: req.method }));
+    return true;
+  }
+  if (url.pathname.startsWith('/tracker/')) {
+    corsTrackerHits++;
+    res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
+    res.end('{"tracked":true}');
+    return true;
+  }
+  return false;
+}
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
+  if (handleCorsAndPageTestRoutes(req, res, url)) return;
   if (url.pathname === '/session-page') {
     // Página da gravação de sessão: senha, CPF no texto e um botão que faz fetch e console.error.
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
@@ -2880,8 +2918,8 @@ try {
     const gallery = await welcomePanel.evaluate(() => ({
       welcomeOpen: !!document.querySelector('dialog.welcome-dialog'),
       openDialogs: document.querySelectorAll('dialog[open]').length,
-      cards: document.querySelectorAll('.scenario-card').length,
-      icons: document.querySelectorAll('.scenario-card svg.icon').length,
+      cards: document.querySelectorAll('.scenario-card[data-scenario]').length,
+      icons: document.querySelectorAll('.scenario-card[data-scenario] svg.icon').length,
     }));
     const welcomeDismissed = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.welcomeDismissed'))['webhutt.welcomeDismissed']);
     check('boas-vindas: "Comece por um cenário pronto" fecha a tela (não volta) e abre a galeria com 10 cenários',
@@ -5125,7 +5163,7 @@ try {
     const wide = await readLayout();
     await layoutPanel.screenshot({ path: path.join(screenshotDir, 'layout-novo-1400.png') });
     check('layout: barra lateral de ícones (76 px) com as áreas, Regras marcada e sem abas no topo; busca no topo',
-      wide.railWidth === 76 && wide.railLeft === 0 && wide.railViews === 'rules,listen,collections,sessions,personas,log,timeTravel,settings,help'
+      wide.railWidth === 76 && wide.railLeft === 0 && wide.railViews === 'rules,listen,collections,sessions,personas,log,timeTravel,pageTests,settings,help'
         && wide.railCurrent === 'rules' && wide.topTabs === 0 && wide.searchInTopbar, JSON.stringify(wide));
     check('layout: editor em 5 etapas, só a Resposta aberta, ponto nas etapas configuradas e ações no cabeçalho (sem rodapé fixo)',
       wide.steps === 'Quando|Requisição|Resposta|Sequência|Avançado' && wide.visiblePanels.join() === 'response'
@@ -5529,6 +5567,276 @@ try {
     await setRules([]);
   }
 
+  // ── CORS (diagnóstico na Escuta, Corrigir CORS, Bloquear rastreadores) e Testes da página (pseudo-localização, RTL, imagens e fontes) ──
+  {
+    const corsErrors = [];
+    const apiOrigin = origin.replace('127.0.0.1', 'localhost');
+    const corsPage = await browser.newPage();
+    corsPage.on('pageerror', (e) => corsErrors.push(`página: ${e.message}`));
+    await corsPage.goto(`${origin}/pt-page?cors=1`);
+    const corsTabId = await getTabId('/pt-page?cors=1');
+    const corsPanel = await browser.newPage();
+    await corsPanel.setViewport({ width: 1400, height: 900 });
+    corsPanel.on('pageerror', (e) => corsErrors.push(`painel: ${e.message}`));
+    const corsNativeDialogs = [];
+    corsPanel.on('dialog', (dialog) => { corsNativeDialogs.push(dialog.type()); void dialog.dismiss(); });
+    const callApi = (caso, init) => corsPage.evaluate(async (url, options) => {
+      try {
+        const response = await fetch(url, options);
+        return `OK ${response.status} ${JSON.stringify(await response.json())}`;
+      } catch (error) {
+        return `ERR ${error.message}`;
+      }
+    }, `${apiOrigin}/cors/api?caso=${caso}`, init ?? {});
+    const putInit = { method: 'PUT', headers: { 'x-teste': '1', 'content-type': 'application/json' }, body: '{}' };
+    const setListen = (engine) => worker.evaluate((tabId, value) => chrome.storage.session.set({
+      'webhutt.listenState': { active: true, scope: { type: 'tab', tabId }, engine: value, startedAt: Date.now() },
+    }), corsTabId, engine);
+    const readCorsCard = (urlPart, method) => corsPanel.evaluate(async (part, m) => {
+      const item = [...document.querySelectorAll('#listen-list .listen-item')]
+        .find((candidate) => candidate.querySelector('.listen-item-url')?.textContent.includes(part)
+          && (!m || candidate.querySelector('.listen-method')?.textContent.trim() === m));
+      item?.click();
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const card = document.querySelector('#listen-detail .cors-diagnosis-card');
+      return {
+        found: !!item, card: !!card,
+        codes: [...(card?.querySelectorAll('[data-cors-problem]') ?? [])].map((problem) => problem.dataset.corsProblem),
+        aside: card?.querySelector('.listen-card-aside')?.textContent ?? '',
+        text: card?.textContent ?? '',
+        hasLimit: !!card?.querySelector('.cors-engine-limit'),
+        hasFix: !!card?.querySelector('[data-action="cors-fix"]'),
+      };
+    }, urlPart, method ?? '');
+
+    // Motor CDP: o navegador diz o motivo (sem Allow-Origin; preflight com 405) e o preflight aparece na lista.
+    await setListen('cdp');
+    await delay(1200);
+    const cdpSimple = await callApi('cdp-simples');
+    const cdpPut = await callApi('cdp-put', putInit);
+    await delay(800);
+    await corsPanel.goto(`chrome-extension://${extensionId}/panel.html?view=listen`);
+    await delay(900);
+    const cdpSimpleCard = await readCorsCard('caso=cdp-simples', 'GET');
+    const cdpPutCard = await readCorsCard('caso=cdp-put', 'PUT');
+    const preflightCard = await readCorsCard('caso=cdp-put', 'OPTIONS');
+    await corsPanel.screenshot({ path: path.join(screenshotDir, 'cors-diagnostico-cdp.png') });
+    check('CORS (cdp): sem a liberação o fetch falha; o cartão diz "falta Access-Control-Allow-Origin" pelo navegador',
+      cdpSimple.startsWith('ERR') && cdpSimpleCard.card && cdpSimpleCard.codes.includes('missingAllowOrigin')
+        && cdpSimpleCard.aside.includes('navegador') && cdpSimpleCard.hasFix,
+      JSON.stringify({ cdpSimple, cdpSimpleCard: { ...cdpSimpleCard, text: undefined } }));
+    check('CORS (cdp): PUT com header próprio mostra o problema no preflight e por que ele foi pedido; o OPTIONS gravado diz 405',
+      cdpPut.startsWith('ERR') && cdpPutCard.card && cdpPutCard.codes.length > 0 && cdpPutCard.text.includes('no preflight')
+        && cdpPutCard.text.includes('x-teste') && preflightCard.found && preflightCard.codes.includes('preflightStatus') && preflightCard.text.includes('405'),
+      JSON.stringify({ cdpPut, cdpPutCard: cdpPutCard.codes, put: cdpPutCard.text.slice(0, 300), preflightCard: { ...preflightCard, text: preflightCard.text.slice(0, 200) } }));
+
+    // "Criar regra que corrige": abre o Corrigir CORS preenchido; o grupo criado (motor CDP) libera o PUT e o GET.
+    await corsPanel.evaluate(() => document.querySelector('#listen-detail [data-action="cors-fix"]')?.click());
+    await corsPanel.waitForSelector('dialog#cors-fix-dialog[open]', { timeout: 3000 });
+    const fixForm = await corsPanel.evaluate(() => ({
+      target: document.getElementById('cors-fix-target')?.value,
+      preflight: document.getElementById('cors-fix-preflight')?.checked,
+      responses: document.getElementById('cors-fix-responses')?.checked,
+      scope: document.getElementById('cors-fix-scope')?.value,
+      previewRules: document.querySelectorAll('#cors-fix-dialog .scenario-preview-rule').length,
+    }));
+    await corsPanel.screenshot({ path: path.join(screenshotDir, 'cors-corrigir-dialogo.png') });
+    await corsPanel.click('#cors-fix-dialog [data-action="create"]');
+    await delay(1500);
+    const fixRules = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'] ?? []);
+    const fixGroups = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.groups'))['webhutt.groups'] ?? []);
+    const fixedPut = await callApi('cdp-put-corrigido', putInit);
+    const fixedGet = await callApi('cdp-get-corrigido');
+    check('CORS: "Criar regra que corrige" abre o Corrigir CORS com a API, preflight e respostas marcados e o site como escopo',
+      fixForm.target === apiOrigin && fixForm.preflight && fixForm.responses && fixForm.scope === 'domain' && fixForm.previewRules === 2,
+      JSON.stringify(fixForm));
+    check('CORS: o grupo criado (CDP: OPTIONS 204 antes, headers nas respostas) faz o PUT e o GET de outra origem funcionarem',
+      fixRules.length === 2 && fixRules[0].match.methods[0] === 'OPTIONS' && fixRules[0].mode === 'mock' && fixRules[0].response.status === 204
+        && fixRules.every((rule) => rule.engine === 'cdp' && rule.groupId === fixGroups[0]?.id && rule.scope.type === 'domain')
+        && fixedPut === 'OK 200 {"ok":true,"method":"PUT"}' && fixedGet.startsWith('OK 200'),
+      JSON.stringify({ fixedPut, fixedGet, rules: fixRules.map((rule) => [rule.name, rule.mode, rule.match.url, rule.match.methods.join()]) }));
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.groups': [] }));
+
+    // Motor página: só vê o fetch falhar; o cartão explica o limite e ainda oferece a correção.
+    await setListen('page');
+    await delay(1200);
+    const pageFailed = await callApi('pagina-simples');
+    await delay(800);
+    const pageCard = await readCorsCard('caso=pagina-simples', 'GET');
+    check('CORS (página): o fetch de outra origem que falhou mostra "a chamada falhou" e o limite do motor página',
+      pageFailed.startsWith('ERR') && pageCard.card && pageCard.codes.includes('pageEngineFailure') && pageCard.hasLimit && pageCard.hasFix,
+      JSON.stringify({ pageFailed, pageCard: { ...pageCard, text: undefined } }));
+    await worker.evaluate(() => chrome.storage.session.set({ 'webhutt.listenState': { active: false, scope: { type: 'global' }, engine: 'page' } }));
+
+    // Bloquear rastreadores: cartão na galeria de cenários → lista editável → grupo que derruba o rastreador.
+    await corsPanel.goto(`chrome-extension://${extensionId}/panel.html`);
+    await delay(700);
+    await corsPanel.click('#open-scenarios');
+    await corsPanel.waitForSelector('dialog.scenario-gallery-dialog[open] [data-scenario-shortcut="tracker-block"]', { timeout: 3000 });
+    const shortcutCards = await corsPanel.evaluate(() => [...document.querySelectorAll('[data-scenario-shortcut]')].map((card) => card.dataset.scenarioShortcut));
+    await corsPanel.click('[data-scenario-shortcut="tracker-block"]');
+    await corsPanel.waitForSelector('dialog#tracker-block-dialog[open]', { timeout: 3000 });
+    const trackerDefaults = await corsPanel.evaluate(() => ({
+      list: document.getElementById('tracker-block-list')?.value ?? '',
+      focus: document.activeElement?.id,
+      previewRules: document.querySelectorAll('#tracker-block-dialog .scenario-preview-rule').length,
+    }));
+    await corsPanel.screenshot({ path: path.join(screenshotDir, 'cors-rastreadores-dialogo.png') });
+    await corsPanel.evaluate((entry) => {
+      const list = document.getElementById('tracker-block-list');
+      list.value = `${entry}\n# comentário\n`;
+      list.dispatchEvent(new Event('input', { bubbles: true }));
+      const engine = document.getElementById('tracker-block-engine');
+      engine.value = 'page';
+      engine.dispatchEvent(new Event('change', { bubbles: true }));
+      document.getElementById('tracker-block-scope').value = 'global';
+    }, `${apiOrigin.replace('http://', '')}/tracker`);
+    await corsPanel.click('#tracker-block-dialog [data-action="create"]');
+    await delay(1200);
+    const trackerRules = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'] ?? []);
+    const hitsBefore = corsTrackerHits;
+    const trackerCall = await corsPage.evaluate(async (url) => {
+      try {
+        await fetch(url);
+        return 'OK';
+      } catch (error) {
+        return `ERR ${error.message}`;
+      }
+    }, `${apiOrigin}/tracker/pixel?e=1`);
+    check('rastreadores: cartão na galeria abre a lista padrão (GA, GTM, Hotjar…) com prévia; o grupo criado derruba a chamada sem chegar ao servidor',
+      shortcutCards.includes('cors-fix') && shortcutCards.includes('tracker-block') && trackerDefaults.list.includes('googletagmanager.com')
+        && trackerDefaults.list.includes('hotjar.com') && trackerDefaults.focus === 'tracker-block-list' && trackerDefaults.previewRules >= 6
+        && trackerRules.length === 1 && trackerRules[0].mode === 'fail' && trackerRules[0].engine === 'page'
+        && trackerRules[0].match.matchType === 'wildcard' && trackerCall.startsWith('ERR') && corsTrackerHits === hitsBefore,
+      JSON.stringify({ shortcutCards, trackerDefaults: { ...trackerDefaults, list: trackerDefaults.list.split('\n').length }, rules: trackerRules.map((rule) => rule.match.url), trackerCall }));
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.groups': [] }));
+
+    // Paleta: "Corrigir CORS" abre a janela (vazia) com o foco no campo da API.
+    await corsPanel.keyboard.down('Control');
+    await corsPanel.keyboard.down('Shift');
+    await corsPanel.keyboard.press('KeyP');
+    await corsPanel.keyboard.up('Shift');
+    await corsPanel.keyboard.up('Control');
+    await corsPanel.waitForSelector('dialog.command-palette[open]', { timeout: 3000 });
+    await corsPanel.keyboard.type('corrigir cors');
+    await delay(200);
+    await corsPanel.keyboard.press('Enter');
+    const paletteCors = await corsPanel.waitForSelector('dialog#cors-fix-dialog[open]', { timeout: 3000 }).then(() => true).catch(() => false);
+    const paletteFocus = await corsPanel.evaluate(() => document.activeElement?.id);
+    await corsPanel.keyboard.press('Escape');
+    await delay(300);
+    check('paleta: "corrigir cors" abre a janela com o foco no campo da API; Esc fecha',
+      paletteCors && paletteFocus === 'cors-fix-target' && !(await corsPanel.$('dialog#cors-fix-dialog[open]')), JSON.stringify({ paletteCors, paletteFocus }));
+
+    // Testes da página: tela própria; pseudo-localização e RTL ligam na hora e voltam ao desligar.
+    await corsPanel.goto(`chrome-extension://${extensionId}/panel.html?view=pageTests&tab=${corsTabId}`);
+    await delay(700);
+    const pageTestsView = await corsPanel.evaluate(() => ({
+      rail: document.querySelector('.app-rail .rail-item[aria-current="page"]')?.dataset.view,
+      selectedTab: document.getElementById('page-tests-tab')?.value,
+      title: document.querySelector('#page-tests-view h2')?.textContent,
+    }));
+    const readPage = () => corsPage.evaluate(() => ({
+      h1: document.getElementById('h').textContent, p: document.getElementById('p').textContent,
+      input: document.getElementById('campo').value, code: document.getElementById('codigo').textContent,
+      dir: document.documentElement.getAttribute('dir'), indicator: !!document.querySelector('webhuttbr-page-tests'),
+      title: document.title, img: document.getElementById('img').getAttribute('src'),
+      imgLoaded: document.getElementById('img').complete && document.getElementById('img').naturalWidth > 0,
+    }));
+    await corsPanel.click('label[for="page-tests-pseudo"]');
+    await delay(900);
+    const pseudoOn = await readPage();
+    await corsPage.evaluate(() => document.body.append(Object.assign(document.createElement('span'), { id: 'novo', textContent: 'Depois' })));
+    await delay(200);
+    const dynamicText = await corsPage.evaluate(() => document.getElementById('novo').textContent);
+    await corsPanel.click('label[for="page-tests-rtl"]');
+    await delay(900);
+    const rtlOn = await readPage();
+    await corsPage.bringToFront();
+    await corsPage.screenshot({ path: path.join(screenshotDir, 'cors-pseudo-rtl-pagina.png') });
+    await corsPanel.bringToFront();
+    await corsPanel.screenshot({ path: path.join(screenshotDir, 'cors-testes-da-pagina.png') });
+    check('testes da página: tela própria na barra lateral, já na aba pedida',
+      pageTestsView.rail === 'pageTests' && pageTestsView.selectedTab === String(corsTabId) && pageTestsView.title === 'Testes da página', JSON.stringify(pageTestsView));
+    check('pseudo-localização: "Salvar" → "[Šåļṽåŕ~~~~]" na hora, texto novo também; campo, código e <title> intactos; indicador na página',
+      pseudoOn.h1 === '[Šåļṽåŕ~~~~]' && pseudoOn.p.startsWith('[Öļá~~]') && pseudoOn.p.includes('42') && pseudoOn.input === 'Campo'
+        && pseudoOn.code === 'codigo' && pseudoOn.title === 'testes da página' && pseudoOn.indicator && dynamicText.startsWith('[Ðéþöîš'),
+      JSON.stringify({ pseudoOn, dynamicText }));
+    check('RTL: dir="rtl" no <html> sem recarregar', rtlOn.dir === 'rtl' && rtlOn.h1 === '[Šåļṽåŕ~~~~]', JSON.stringify(rtlOn));
+    await corsPanel.click('label[for="page-tests-pseudo"]');
+    await delay(700);
+    await corsPanel.click('label[for="page-tests-rtl"]');
+    await delay(900);
+    const textsOff = await readPage();
+    check('pseudo-localização e RTL: desligar devolve os textos e a direção originais (sem recarregar); sem indicador',
+      textsOff.h1 === 'Salvar' && textsOff.p === 'Olá mundo 42' && textsOff.dir === null && !textsOff.indicator, JSON.stringify(textsOff));
+
+    // Imagens: placeholder com as dimensões (na hora) e volta; quebradas e fontes pelo bloqueio do navegador (ao recarregar).
+    await corsPanel.click('[data-image-mode="placeholder"]');
+    await delay(900);
+    const placeholder = await readPage();
+    const placeholderSvg = decodeURIComponent(placeholder.img?.split(',')[1] ?? '');
+    await corsPanel.click('[data-image-mode="normal"]');
+    await delay(900);
+    const imageBack = await readPage();
+    check('imagens: placeholder vira um SVG com as dimensões (64×48) na hora e o src original volta ao desligar',
+      placeholder.img?.startsWith('data:image/svg+xml') && placeholderSvg.includes('64×48') && imageBack.img === '/pt/img.svg',
+      JSON.stringify({ img: placeholder.img?.slice(0, 40), svg: placeholderSvg.slice(0, 120), back: imageBack.img }));
+    const fontHitsBefore = corsPageFontHits;
+    await corsPanel.click('[data-image-mode="broken"]');
+    await delay(400);
+    await corsPanel.click('label[for="page-tests-fonts"]');
+    await delay(900);
+    await corsPage.reload();
+    await delay(1200);
+    const broken = await readPage();
+    const brokenState = {
+      broken, fontHits: corsPageFontHits - fontHitsBefore,
+      dnr: await worker.evaluate(async () => (await chrome.declarativeNetRequest.getSessionRules()).filter((rule) => rule.id >= 7_340_000 && rule.id < 7_350_000)),
+      activeRow: await corsPanel.evaluate(() => document.querySelector('#page-tests-view .time-travel-list')?.textContent ?? ''),
+      railCount: await corsPanel.evaluate(() => document.querySelector('.app-rail .rail-item[data-view="pageTests"]')?.dataset.count),
+    };
+    check('imagens quebradas e fontes: bloqueio só na aba (DNR); a imagem falha e a fonte nem chega ao servidor; aba listada e contada',
+      !broken.imgLoaded && brokenState.fontHits === 0 && brokenState.dnr.length === 1 && brokenState.dnr[0].condition.tabIds[0] === corsTabId
+        && brokenState.dnr[0].condition.resourceTypes.join() === 'image,font' && broken.indicator
+        && brokenState.activeRow.includes('Imagens quebradas') && brokenState.railCount === '1',
+      JSON.stringify({ ...brokenState, broken: { img: broken.imgLoaded, indicator: broken.indicator } }));
+
+    // Atrasar imagens: grupo com regra CDP presa à aba (regex pela extensão).
+    await corsPanel.click('#page-tests-delay-create');
+    await delay(1200);
+    const delayRules = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'] ?? []);
+    check('atrasar imagens: cria regra do motor CDP presa à aba, com atraso e regex de imagem',
+      delayRules.length === 1 && delayRules[0].engine === 'cdp' && delayRules[0].scope.type === 'tab' && delayRules[0].scope.tabId === corsTabId
+        && delayRules[0].delayMs === 3000 && delayRules[0].match.matchType === 'regex' && new RegExp(delayRules[0].match.url).test(`${origin}/a/b.png?v=1`),
+      JSON.stringify(delayRules.map((rule) => [rule.engine, rule.scope, rule.delayMs, rule.match.url])));
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.groups': [] }));
+
+    // Desligar tudo: sem bloqueio, a imagem e a fonte voltam ao recarregar.
+    await corsPanel.goto(`chrome-extension://${extensionId}/panel.html?view=pageTests&tab=${corsTabId}`);
+    await delay(700);
+    await corsPanel.click('#page-tests-off');
+    await delay(900);
+    await corsPage.reload();
+    await delay(1200);
+    const allOff = await readPage();
+    const offState = {
+      img: allOff.imgLoaded, indicator: allOff.indicator, fontHits: corsPageFontHits - fontHitsBefore,
+      dnr: await worker.evaluate(async () => (await chrome.declarativeNetRequest.getSessionRules()).filter((rule) => rule.id >= 7_340_000 && rule.id < 7_350_000).length),
+      stored: await worker.evaluate(async () => (await chrome.storage.session.get('webhutt.pageTestsByTab'))['webhutt.pageTestsByTab']),
+    };
+    check('testes da página: "Desligar tudo" tira o bloqueio e o indicador (imagem e fonte carregam de novo)',
+      offState.img && !offState.indicator && offState.fontHits >= 1 && offState.dnr === 0 && Object.keys(offState.stored ?? {}).length === 0,
+      JSON.stringify(offState));
+    check('CORS e testes da página: sem erros de JavaScript nem janelas nativas', corsErrors.length === 0 && corsNativeDialogs.length === 0,
+      [...corsErrors, ...corsNativeDialogs].join(' | '));
+    await corsPanel.close();
+    await corsPage.close();
+  }
+
   // HAR do DevTools → mocks num grupo novo desligado; editor com lista longa rola depois de 6 linhas.
   const harPath = path.join(userDataDir, 'tela.har');
   await writeFile(harPath, JSON.stringify({ log: { entries: [
@@ -5918,7 +6226,7 @@ try {
     saved: (await chrome.storage.local.get('webhutt.language'))['webhutt.language'],
   }));
   check('idioma: painel troca para inglês na hora e salva a escolha', panelInEnglish.lang === 'en' && panelInEnglish.saved === 'en'
-    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Collections|Sessions|Personas|Log|Time|Settings|Help' && panelInEnglish.search === 'Search rules or run a command…'
+    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Collections|Sessions|Personas|Log|Time|Page|Settings|Help' && panelInEnglish.search === 'Search rules or run a command…'
     && panelInEnglish.credit?.includes('with ♥ from Starley - Mestre Jedi') && panelInEnglish.settingsTitle === 'Settings',
     JSON.stringify(panelInEnglish));
   const popupInEnglish = await popupForLanguage.evaluate(() => ({

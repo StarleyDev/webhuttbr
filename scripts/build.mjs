@@ -27,6 +27,8 @@ const entryPoints = {
   'traffic-search-worker': 'src/traffic-search/traffic-search-worker.ts',
   // Viagem no tempo pelo motor CDP: o service worker embrulha com a configuração (Page.addScriptToEvaluateOnNewDocument).
   'time-travel-page': 'src/content/time-travel-cdp.ts',
+  // Testes da página (pseudo-localização, RTL, placeholder de imagem): injetado só nas abas com teste ligado.
+  'page-tests': 'src/content/page-tests-dom.ts',
 };
 
 /** @type {esbuild.BuildOptions} */
