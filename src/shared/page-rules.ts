@@ -1,4 +1,5 @@
 import { isRuleApplicableToTab } from './match';
+import { getStreamMockForPageEngine } from './stream-mock';
 import type { Environment, ListenState, PageEngineRule, PageRulesPayload, Rule, RuleGroup, Settings } from './types';
 
 /**
@@ -35,7 +36,8 @@ export function convertRuleToPageEngineRule(rule: Rule): PageEngineRule {
     ...(rule.mode === 'fail' && rule.failureReason ? { failureReason: rule.failureReason } : {}),
     ...(rule.mode === 'modify' && rule.request ? { request: rule.request } : {}),
     ...(rule.templatesEnabled ? { templatesEnabled: true } : {}),
-    ...(rule.sequence?.steps.length ? { sequence: rule.sequence } : {}),
+    ...(rule.mode !== 'stream' && rule.sequence?.steps.length ? { sequence: rule.sequence } : {}),
+    ...(rule.mode === 'stream' && rule.stream ? { stream: getStreamMockForPageEngine(rule.stream) } : {}),
     // Variáveis do grupo só vão para a página quando a regra usa variáveis.
     ...(rule.templatesEnabled && rule.groupVariables?.length ? { groupVariables: rule.groupVariables } : {}),
     ...(rule.templatesEnabled && rule.environmentVariables?.length ? { environmentVariables: rule.environmentVariables } : {}),

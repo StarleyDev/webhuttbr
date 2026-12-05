@@ -24,7 +24,9 @@ export function isRuleMatchingListFilter(rule: Rule, filter: RuleListFilter): bo
     case 'global': return rule.scope.type === 'global';
     case 'tab': return rule.scope.type === 'tab';
     case 'active': return rule.enabled;
-    case 'mockOrFail': return rule.mode !== 'modify' || steps.some((step) => step.mode !== 'modify');
+    case 'mockOrFail':
+      if (rule.mode === 'stream') return rule.stream?.behavior !== 'modify';
+      return rule.mode !== 'modify' || steps.some((step) => step.mode !== 'modify');
     case 'delayed': return rule.delayMs > 0 || steps.some((step) => step.delayMs > 0);
   }
 }
@@ -54,6 +56,8 @@ export function getRuleSearchTexts(rule: Rule): string[] {
     ...rule.response.headers.flatMap((h) => [h.name, h.value]),
     ...getBodyActionTexts(rule.response.body),
     ...(rule.sequence?.steps ?? []).flatMap((step) => getBodyActionTexts(step.body)),
+    ...(rule.stream?.messages ?? []).flatMap((message) => [message.data, message.event ?? '']),
+    ...(rule.stream?.incoming ? getBodyActionTexts(rule.stream.incoming) : []),
   ].filter(Boolean);
 }
 

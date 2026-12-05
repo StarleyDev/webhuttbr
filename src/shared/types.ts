@@ -17,8 +17,9 @@ export type UrlMatchType = 'contains' | 'startsWith' | 'equals' | 'wildcard' | '
  * - `modify`: a requisição vai ao servidor e a resposta real é alterada.
  * - `mock`: a requisição não sai; a resposta é montada só com a regra.
  * - `fail`: a requisição falha como numa queda de rede (a página recebe erro, não resposta).
+ * - `stream`: WebSocket ou Server-Sent Events (só motor página): mensagens simuladas ou alteradas (ver `StreamMock`).
  */
-export type RuleMode = 'modify' | 'mock' | 'fail';
+export type RuleMode = 'modify' | 'mock' | 'fail' | 'stream';
 
 /**
  * Como a requisição falha no modo `fail`. No motor CDP vira o `errorReason` do Fetch.failRequest;
@@ -118,6 +119,32 @@ export interface ResponseSequence {
   loop: boolean;
 }
 
+/** Mensagem do mock de WebSocket/SSE. */
+export interface StreamMessage {
+  /** Espera antes desta mensagem, contada a partir da anterior (a 1ª conta a partir da conexão). */
+  delayMs: number;
+  data: string;
+  /** Só SSE: nome do evento (`addEventListener(nome)`); vazio/ausente = `message`. */
+  event?: string;
+}
+
+/**
+ * Regra de WebSocket/SSE (modo `stream`, só motor página).
+ * - `mock`: não conecta ao servidor; emite `messages` na ordem, com os atrasos.
+ * - `modify`: conecta de verdade e aplica `incoming` em cada mensagem de texto recebida.
+ */
+export interface StreamMock {
+  protocol: 'websocket' | 'sse';
+  behavior: 'mock' | 'modify';
+  messages: StreamMessage[];
+  /** Mock: depois da última mensagem, recomeça da primeira. */
+  loop: boolean;
+  /** Mock sem loop: fecha a conexão depois da última mensagem. */
+  closeAfter?: boolean;
+  /** Modify: ação sobre o texto de cada mensagem recebida. Ausente = não mexe. */
+  incoming?: BodyAction;
+}
+
 export interface Rule {
   id: string;
   name: string;
@@ -173,6 +200,8 @@ export interface Rule {
   delayMs: number;
   /** Respostas diferentes a cada chamada (2ª, 3ª…). Ausente = sempre a mesma. */
   sequence?: ResponseSequence;
+  /** Só no modo `stream`: o que fazer com o WebSocket/EventSource. */
+  stream?: StreamMock;
   /**
    * Variáveis do grupo da regra, anexadas pelos motores na hora de aplicar (applyGroupStateToRules).
    * Nunca gravado no storage nem exportado.
@@ -301,7 +330,7 @@ export type PageEngineRule = Pick<
   Rule,
   'id' | 'name' | 'enabled' | 'scope' | 'engine' | 'match' | 'mode' | 'response' | 'delayMs'
   | 'failureReason' | 'request' | 'templatesEnabled' | 'updatedAt' | 'sequence' | 'groupVariables'
-  | 'environmentVariables'
+  | 'environmentVariables' | 'stream'
 >;
 
 export interface PageRulesPayload {

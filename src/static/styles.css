@@ -1428,3 +1428,14 @@ div#settings-view { padding: 16px; background: var(--bg); }
 .brand-link:hover span, .brand-link:focus-visible span { text-decoration: underline; text-underline-offset: 3px; }
 .topbar-brand .brand-share { width: 28px; height: 28px; border-radius: 8px; }
 a.popup-icon-btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+
+/* ───── WebSocket / SSE (modo stream) ───── */
+.editor .stream-cdp-warning { display: flex; align-items: center; gap: 6px; }
+.editor .stream-message { border: 1px solid var(--border); border-radius: 8px; padding: 10px; background: var(--bg-sunken); gap: 8px; }
+.editor .stream-message-head { align-items: flex-end; gap: 8px; }
+.editor .stream-message-number { align-self: center; min-width: 28px; font-size: 11px; color: var(--text-muted); }
+.editor .stream-message-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.editor .stream-message-delay { width: 110px; }
+.editor .stream-message-event { width: 100%; }
+.editor .stream-message-data { width: 100%; min-height: 56px; resize: vertical; }
+.editor .stream-options { gap: 16px; }

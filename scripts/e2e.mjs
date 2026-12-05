@@ -1,5 +1,6 @@
 // Teste ponta a ponta: carrega dist/ num Chromium (Brave/Chrome) real e confere os motores.
 // Uso: npm run build && node scripts/e2e.mjs [caminho-do-navegador]
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -40,6 +41,12 @@ const server = http.createServer((req, res) => {
     const code = Number(url.searchParams.get('code') ?? 200);
     res.writeHead(code, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ code }));
+  } else if (url.pathname === '/sse-real') {
+    // SSE de verdade para o modify de stream: uma mensagem padrão e uma com evento nomeado.
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+    res.write('data: tick 1\n\n');
+    res.write('event: preco\ndata: {"price":1}\n\n');
+    setTimeout(() => res.end(), 5000);
   } else if (url.pathname === '/api/echo') {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ cookie: req.headers.cookie ?? null, ua: req.headers['user-agent'], method: req.method }));
@@ -47,6 +54,27 @@ const server = http.createServer((req, res) => {
     res.writeHead(404);
     res.end('not found');
   }
+});
+// WebSocket de verdade (handshake manual, sem dependência) para o modify de stream.
+function sendWebSocketText(socket, text) {
+  const payload = Buffer.from(text);
+  const header = payload.length < 126 ? Buffer.from([0x81, payload.length]) : Buffer.from([0x81, 126, payload.length >> 8, payload.length & 255]);
+  socket.write(Buffer.concat([header, payload]));
+}
+server.on('upgrade', (req, socket) => {
+  socket.on('error', () => undefined);
+  if (new URL(req.url, 'http://localhost').pathname !== '/ws-real') {
+    socket.destroy();
+    return;
+  }
+  const accept = createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  sendWebSocketText(socket, JSON.stringify({ price: 1, item: 'a' }));
+  sendWebSocketText(socket, 'tick 2');
+  // Frame de fechamento do cliente: responde e encerra.
+  socket.on('data', (data) => {
+    if ((data[0] & 0x0f) === 0x8) socket.end(Buffer.from([0x88, 0]));
+  });
 });
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
@@ -788,6 +816,138 @@ try {
     await setRules([]);
     await worker.evaluate(() => chrome.storage.local.remove('webhutt.environments'));
   }
+
+  // ── WebSocket e SSE: mock sem servidor, evento nomeado, modify sobre servidor real e editor ──
+  const wsMockRule = makeRule({
+    name: 'ws mock', mode: 'stream', match: { url: '/ws-mock', matchType: 'contains', methods: [] },
+    stream: { protocol: 'websocket', behavior: 'mock', loop: false, closeAfter: true, messages: [{ delayMs: 0, data: '{"n":1}' }, { delayMs: 50, data: '{"n":2}' }] },
+  });
+  const sseMockRule = makeRule({
+    name: 'sse mock', mode: 'stream', match: { url: '/sse-mock', matchType: 'contains', methods: [] },
+    stream: { protocol: 'sse', behavior: 'mock', loop: false, closeAfter: true, messages: [{ delayMs: 0, data: 'geral' }, { delayMs: 20, data: '{"preco":5}', event: 'preco' }] },
+  });
+  await setRules([
+    wsMockRule,
+    sseMockRule,
+    makeRule({
+      name: 'ws modify', mode: 'stream', match: { url: '/ws-real', matchType: 'contains', methods: [] },
+      stream: { protocol: 'websocket', behavior: 'modify', loop: false, messages: [], incoming: { type: 'jsonPatch', operations: [{ op: 'set', path: 'price', value: '99' }] } },
+    }),
+    makeRule({
+      name: 'sse modify', mode: 'stream', match: { url: '/sse-real', matchType: 'contains', methods: [] },
+      stream: { protocol: 'sse', behavior: 'modify', loop: false, messages: [], incoming: { type: 'regex', pattern: 'tick|1', flags: 'g', replacement: 'X' } },
+    }),
+    // Regra de mock HTTP na mesma URL não pega o WebSocket (e a stream não pega o fetch).
+    makeRule({ name: 'http na url do ws', mode: 'mock', match: { url: '/ws-mock', matchType: 'contains', methods: [] }, response: { headers: [], body: { type: 'replace', content: '{"http":true}' } } }),
+  ]);
+  const streamPage = await browser.newPage();
+  const streamPageErrors = [];
+  streamPage.on('pageerror', (e) => streamPageErrors.push(e.message));
+  await streamPage.goto(`${origin}/page?aba=stream`);
+  await delay(300);
+  const streams = await streamPage.evaluate(async (port) => {
+    const wsMock = await new Promise((resolve) => {
+      const events = [];
+      const socket = new WebSocket(`ws://127.0.0.1:${port}/ws-mock`);
+      events.push(`state:${socket.readyState}`);
+      socket.onopen = () => { events.push(`open:${socket.readyState}`); socket.send('ignorado'); };
+      socket.addEventListener('message', (e) => events.push(`msg:${e.data}`));
+      socket.onclose = (e) => resolve({
+        events: [...events, `close:${e.code}:${socket.readyState}`],
+        isInstance: socket instanceof WebSocket, name: WebSocket.name, open: WebSocket.OPEN, url: socket.url,
+      });
+      setTimeout(() => resolve({ events, timeout: true }), 3000);
+    });
+    const sseMock = await new Promise((resolve) => {
+      const events = [];
+      const source = new EventSource('/sse-mock');
+      source.onopen = () => events.push('open');
+      source.onmessage = (e) => events.push(`message:${e.data}`);
+      source.addEventListener('preco', (e) => events.push(`preco:${e.data}`));
+      source.onerror = () => resolve({ events: [...events, `error:${source.readyState}`], isInstance: source instanceof EventSource });
+      setTimeout(() => resolve({ events, timeout: true }), 3000);
+    });
+    const wsReal = await new Promise((resolve) => {
+      const messages = [];
+      // URL relativa: o navegador (e o motor) trocam http por ws.
+      const socket = new WebSocket('/ws-real');
+      socket.onmessage = (e) => {
+        messages.push(e.data);
+        if (messages.length === 2) { socket.close(); resolve(messages); }
+      };
+      socket.onerror = () => resolve([...messages, 'erro']);
+      setTimeout(() => resolve(messages), 3000);
+    });
+    const sseReal = await new Promise((resolve) => {
+      const messages = [];
+      const source = new EventSource('/sse-real');
+      const collect = (e) => {
+        messages.push(`${e.type}:${e.data}`);
+        if (messages.length === 2) { source.close(); resolve(messages); }
+      };
+      source.onmessage = collect;
+      source.addEventListener('preco', collect);
+      setTimeout(() => resolve(messages), 3000);
+    });
+    const native = new WebSocket(`ws://127.0.0.1:${port}/sem-regra`);
+    native.onerror = () => undefined;
+    const isNative = native instanceof WebSocket && Object.getPrototypeOf(native) !== WebSocket.prototype;
+    native.close();
+    const httpOnWsUrl = await fetch('/ws-mock').then((r) => r.json());
+    return { wsMock, sseMock, wsReal, sseReal, isNative, httpOnWsUrl };
+  }, new URL(origin).port);
+  check('page/WebSocket: mock sem servidor (open, mensagens na ordem, send ignorado, close no fim)',
+    streams.wsMock.events?.join() === 'state:0,open:1,msg:{"n":1},msg:{"n":2},close:1000:3' && streams.wsMock.isInstance
+      && streams.wsMock.name === 'WebSocket' && streams.wsMock.open === 1, JSON.stringify(streams.wsMock));
+  check('page/SSE: mock com evento nomeado e encerramento no fim',
+    streams.sseMock.events?.join() === 'open,message:geral,preco:{"preco":5},error:2' && streams.sseMock.isInstance, JSON.stringify(streams.sseMock));
+  check('page/WebSocket: modify altera a mensagem do servidor real (a que não é JSON passa igual)',
+    streams.wsReal.join('|') === '{"price":99,"item":"a"}|tick 2', JSON.stringify(streams.wsReal));
+  check('page/SSE: modify aplica regex nas mensagens do servidor real, inclusive no evento nomeado',
+    streams.sseReal.join('|') === 'message:X X|preco:{"price":X}', JSON.stringify(streams.sseReal));
+  check('page/stream: sem regra, WebSocket nativo; regra HTTP e regra stream não se misturam',
+    streams.isNative && streams.httpOnWsUrl.http === true, JSON.stringify({ isNative: streams.isNative, http: streams.httpOnWsUrl }));
+  await delay(300);
+  const streamHits = await worker.evaluate(async () => (await chrome.storage.session.get('webhutt.hitLog'))['webhutt.hitLog'] ?? []);
+  const streamHitNames = new Set(streamHits.map((hit) => hit.ruleName).filter((name) => ['ws mock', 'sse mock', 'ws modify', 'sse modify'].includes(name)));
+  check('log: conexões WebSocket/SSE aparecem no log', streamHitNames.size === 4, [...streamHitNames].join());
+  check('page/stream: sem erros de JavaScript na página', streamPageErrors.length === 0, streamPageErrors.join(' | '));
+  await streamPage.close();
+  const streamPanel = await browser.newPage();
+  await streamPanel.setViewport({ width: 1400, height: 1000 });
+  const streamPanelErrors = [];
+  streamPanel.on('pageerror', (e) => streamPanelErrors.push(e.message));
+  await streamPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${sseMockRule.id}`);
+  await delay(500);
+  const streamEditor = await streamPanel.evaluate(() => ({
+    activeMode: document.querySelector('.editor-mode .segmented button.active')?.textContent,
+    messages: document.querySelectorAll('.stream-message').length,
+    events: [...document.querySelectorAll('.stream-message-event')].map((input) => input.value),
+    data: [...document.querySelectorAll('.stream-message-data')].map((input) => input.value),
+    hasSequence: !!document.querySelector('details.sequence'),
+  }));
+  check('UI/editor: modo WebSocket/SSE mostra as mensagens com atraso, evento e conteúdo',
+    streamEditor.activeMode === 'WebSocket / SSE' && streamEditor.messages === 2 && streamEditor.events.join() === ',preco'
+      && streamEditor.data[1] === '{"preco":5}' && !streamEditor.hasSequence, JSON.stringify(streamEditor));
+  await streamPanel.click('.stream-add-message');
+  await delay(200);
+  const messagesAfterAdd = await streamPanel.$$eval('.stream-message', (items) => items.length);
+  check('UI/editor: adicionar mensagem no stream', messagesAfterAdd === 3, String(messagesAfterAdd));
+  await streamPanel.screenshot({ path: path.join(screenshotDir, 'editor-stream.png'), fullPage: true });
+  const cdpStreamRule = makeRule({ ...wsMockRule, id: crypto.randomUUID(), name: 'ws no cdp', engine: 'cdp' });
+  await setRules([cdpStreamRule]);
+  // A mensagem nova deixou o rascunho alterado: fecha sem o aviso de sair e abre outra aba.
+  await streamPanel.close();
+  const cdpStreamPanel = await browser.newPage();
+  cdpStreamPanel.on('pageerror', (e) => streamPanelErrors.push(e.message));
+  await cdpStreamPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${cdpStreamRule.id}`);
+  await delay(500);
+  const cdpStreamWarning = await cdpStreamPanel.$('.stream-cdp-warning');
+  check('UI/editor: regra stream no motor CDP mostra o aviso de que é ignorada', !!cdpStreamWarning);
+  check('UI/stream: sem erros de JavaScript', streamPanelErrors.length === 0, streamPanelErrors.join(' | '));
+  await cdpStreamPanel.close();
+  await worker.evaluate(() => chrome.storage.session.remove('webhutt.editorDraft'));
+  await setRules([]);
 
   // HAR do DevTools → mocks num grupo novo desligado; editor com lista longa rola depois de 6 linhas.
   const harPath = path.join(userDataDir, 'tela.har');
