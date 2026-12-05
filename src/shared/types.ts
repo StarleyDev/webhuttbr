@@ -1,4 +1,5 @@
 import type { SessionBatch, SessionRecordingTarget, SessionStopReason } from './session-recording';
+import type { PageTimeTravelConfig } from './time-travel';
 
 /**
  * Onde a regra vale: em todas as abas, só numa aba específica ou nas abas cuja página (documento de
@@ -432,6 +433,8 @@ export type RuntimeMessage =
   | { type: 'pingContentScript' }
   /** Service worker → content scripts: a escuta mudou (eles não leem o storage.session). */
   | { type: 'listenStateChanged'; state: ListenState }
+  /** Service worker → content scripts da aba: a viagem no tempo dela mudou (null = desligada). */
+  | { type: 'timeTravelChanged'; config: PageTimeTravelConfig | null }
   /** Popup → service worker: abrir o painel (ou focar o já aberto) mostrando o destino. */
   | { type: 'openPanelWithTarget'; query: Record<string, string> }
   /** Service worker → painel já aberto: mostrar uma regra, criar regra ou trocar de aba (sem recarregar). */
@@ -546,6 +549,8 @@ export interface PageRulesPayload {
   recordSession?: boolean;
   /** Escuta ativa nesta aba (qualquer motor): o MAIN grava as conexões WebSocket/SSE e as mensagens. */
   captureStreams?: boolean;
+  /** Viagem no tempo desta aba (só no payload do service worker; ausente = desligada). */
+  timeTravel?: PageTimeTravelConfig;
 }
 
 export interface CdpStatus {

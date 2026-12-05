@@ -40,6 +40,7 @@ import {
   updateGroups,
   updateRules,
 } from '../shared/storage';
+import { mountTimeTravelCard } from './time-travel-card';
 import type { BreakpointPause, CdpErrorInfo, CdpStatus, CapturedExchange, ListenState, Rule, RuleGroup, RuntimeMessage } from '../shared/types';
 
 let currentTab: chrome.tabs.Tab | undefined;
@@ -735,10 +736,12 @@ async function initPopup(): Promise<void> {
   watchSessionChannel();
   await renderPopupContent();
   void mountPopupPersonas(getElementById('personas-section'), currentTab);
+  void mountTimeTravelCard(getElementById('time-travel-card'), currentTab, isCurrentTabAllowed());
   // Idioma trocado nas Configurações com o popup aberto: redesenha no idioma novo.
   watchLanguageChanges(() => {
     translateStaticElements();
     redrawMadeByCredit();
+    void mountTimeTravelCard(getElementById('time-travel-card'), currentTab, isCurrentTabAllowed());
     void renderPrivacyToggle();
     void renderPopupContent();
     redrawPopupPersonas();

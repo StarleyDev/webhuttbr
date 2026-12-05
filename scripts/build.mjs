@@ -25,6 +25,8 @@ const entryPoints = {
   // conteúdo da Escuta (lê o IndexedDB fora da tela do painel).
   'bug-report': 'src/bug-report/bug-report.ts',
   'traffic-search-worker': 'src/traffic-search/traffic-search-worker.ts',
+  // Viagem no tempo pelo motor CDP: o service worker embrulha com a configuração (Page.addScriptToEvaluateOnNewDocument).
+  'time-travel-page': 'src/content/time-travel-cdp.ts',
 };
 
 /** @type {esbuild.BuildOptions} */
@@ -38,6 +40,8 @@ const options = {
   // órfãos de uma versão anterior (extensão recarregada) não conversam com os novos.
   // Parte aleatória: o nome dos eventos da ponte não pode ser adivinhado pelo site a partir da data.
   define: { __BUILD_ID__: JSON.stringify(`${Date.now().toString(36)}${randomBytes(6).toString('hex')}`) },
+  // O código da extensão usa sempre o Date real, mesmo com a viagem no tempo trocando window.Date.
+  inject: ['src/content/real-date.ts'],
   sourcemap: isWatch ? 'inline' : false,
   logLevel: 'info',
 };

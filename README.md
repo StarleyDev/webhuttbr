@@ -75,6 +75,7 @@ Everything below is built, tested end to end in a real browser, and in the exten
 | **Rules that fail safe** | A rule that cannot be applied lets the original response through — a broken rule never breaks the site. |
 | **Personas** | Save a site's state (cookies, HttpOnly included, plus localStorage and sessionStorage) as "admin", "new customer", "full cart", and switch in one click from the popup: the current state is wiped, the saved one applied and the tab reloaded. Everything stays in the browser; exporting warns that the file carries real sessions and tokens. |
 | **Inject JS and CSS into pages** | Snippets that run on every page whose URL matches a pattern — turn on a `localStorage` feature flag, hide a banner, fill in a test form. CSS applies to open tabs right away and leaves when turned off; JavaScript runs in the page through Chrome's user scripts API (turn on *Allow User Scripts* in the extension details — the editor shows how). Same groups, exported with the rules. |
+| **Time travel per tab** | Force another **date and time** (frozen or running from an instant; shortcuts *+1 day*, *+30 days*, *end of month*, *eve of a DST change*), **time zone** (IANA, e.g. `America/Manaus`) and **language** (`navigator.language`, `Intl` defaults, `Accept-Language`) on one tab only — from the popup card or the panel tab, with saved presets. The badge shows ⏱; it goes away when the tab closes. The Full engine guarantees it before any script on any page; Page does so on https/localhost. |
 
 ### Two engines, three scopes
 

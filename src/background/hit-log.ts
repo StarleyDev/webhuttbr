@@ -16,17 +16,38 @@ const redBadgeTabIds = new Set<number>();
 const BADGE_COLOR_DEFAULT = '#7c3aed';
 const BADGE_COLOR_FAILURE = '#dc2626';
 
+/** Abas com viagem no tempo ligada: o badge leva ⏱ (antes da contagem) e fica azul-petróleo. */
+const timeTravelBadgeTabIds = new Set<number>();
+/** Abas cujo badge ficou azul-petróleo (para voltar à cor padrão quando a viagem desliga). */
+const timeTravelColorTabIds = new Set<number>();
+const BADGE_COLOR_TIME_TRAVEL = '#0e7490';
+
+/** Prioridade do badge: ⏸ (pausa) > ✕N (asserção falhando) > ⏱ + contagem (viagem no tempo) > contagem. */
 export async function setBadgeForTab(tabId: number): Promise<void> {
   const count = hitCountByTab.get(tabId) ?? 0;
   const failures = assertionFailureCountByTab.get(tabId) ?? 0;
-  const text = pausedBadgeTabIds.has(tabId) ? '⏸' : failures > 0 ? `✕${failures}` : count > 0 ? String(count) : '';
+  const isTimeTravel = timeTravelBadgeTabIds.has(tabId);
+  const countText = count > 0 ? String(count) : '';
+  const text = pausedBadgeTabIds.has(tabId) ? '⏸' : failures > 0 ? `✕${failures}` : isTimeTravel ? `⏱${countText}` : countText;
   const isRed = failures > 0 && !pausedBadgeTabIds.has(tabId);
-  if (isRed !== redBadgeTabIds.has(tabId)) {
+  const isTimeTravelColor = isTimeTravel && !isRed;
+  // Com a viagem ligada, a cor vai sempre (barato), caso o navegador tenha zerado o badge da aba.
+  if (isTimeTravelColor || isRed !== redBadgeTabIds.has(tabId) || isTimeTravelColor !== timeTravelColorTabIds.has(tabId)) {
     if (isRed) redBadgeTabIds.add(tabId);
     else redBadgeTabIds.delete(tabId);
-    await chrome.action.setBadgeBackgroundColor({ tabId, color: isRed ? BADGE_COLOR_FAILURE : BADGE_COLOR_DEFAULT }).catch(() => undefined);
+    if (isTimeTravelColor) timeTravelColorTabIds.add(tabId);
+    else timeTravelColorTabIds.delete(tabId);
+    const color = isRed ? BADGE_COLOR_FAILURE : isTimeTravelColor ? BADGE_COLOR_TIME_TRAVEL : BADGE_COLOR_DEFAULT;
+    await chrome.action.setBadgeBackgroundColor({ tabId, color }).catch(() => undefined);
   }
   await chrome.action.setBadgeText({ tabId, text }).catch(() => undefined);
+}
+
+/** Liga/desliga o ⏱ do badge da aba (viagem no tempo). */
+export async function setBadgeTimeTravelForTab(tabId: number, isActive: boolean): Promise<void> {
+  if (isActive) timeTravelBadgeTabIds.add(tabId);
+  else timeTravelBadgeTabIds.delete(tabId);
+  await setBadgeForTab(tabId);
 }
 
 /** Uma troca gravada na aba falhou em alguma asserção. */

@@ -29,6 +29,8 @@ export const BRIDGE_EVENTS = {
   rateLimitRequested: `${prefix}:rate-limit-requested`,
   /** ISOLATED → MAIN: decisão do limite (segue ou 429). */
   rateLimitCompleted: `${prefix}:rate-limit-completed`,
+  /** ISOLATED → MAIN: viagem no tempo desta aba (`{ config }`, null = desligada). */
+  timeTravelUpdated: `${prefix}:time-travel-updated`,
 } as const;
 
 interface OriginalBridgeApis {

@@ -40,6 +40,9 @@ export const STORAGE_KEYS = {
   rateLimitWindows: 'webhutt.rateLimitWindows', // session — RateLimitWindows (chamadas recentes de cada regra com limite 429; só o service worker grava)
   personas: 'webhutt.personas', // local — SitePersona[] (estado salvo de um site: cookies, localStorage e sessionStorage; ver personas.ts)
   featureFlagSources: 'webhutt.featureFlagSources', // local — CustomFeatureFlagSource[] ("JSON próprio" das feature flags: URL e caminho; ver feature-flags.ts)
+  timeTravelByTab: 'webhutt.timeTravelByTab', // session — TimeTravelByTab (viagem no tempo ligada, por id da aba; sai quando a aba fecha)
+  timeTravelPresets: 'webhutt.timeTravelPresets', // local — TimeTravelPreset[] (configurações salvas da viagem no tempo, na ordem da lista)
+  timeTravelCdpScripts: 'webhutt.timeTravelCdpScripts', // session — Record<string, string> (id do script do Page.addScriptToEvaluateOnNewDocument, por id da aba)
 } as const;
 
 export const DEFAULT_LISTEN_STATE: ListenState = { active: false, scope: { type: 'global' }, engine: 'page' };

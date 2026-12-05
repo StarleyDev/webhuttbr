@@ -162,6 +162,16 @@ const server = http.createServer((req, res) => {
   } else if (url.pathname === '/static/app.js') {
     res.writeHead(200, { 'content-type': 'application/javascript' });
     res.end('window.__appVersion = "producao";');
+  } else if (url.pathname === '/time-travel') {
+    // Viagem no tempo: o primeiro script do <head> guarda o que viu (antes de qualquer outro).
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end('<!doctype html><html><head><title>viagem</title><script>window.__early = { now: Date.now(), created: new Date().getTime(),'
+      + ' offset: new Date(Date.UTC(2030, 0, 15, 12)).getTimezoneOffset(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone,'
+      + ' hours: new Date(Date.UTC(2030, 0, 15, 12)).getHours(), language: navigator.language, languages: navigator.languages.join(","),'
+      + ' isDate: new Date() instanceof Date };</script></head><body><h1>viagem no tempo</h1></body></html>');
+  } else if (url.pathname === '/api/accept-language') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ acceptLanguage: req.headers['accept-language'] ?? null }));
   } else if (url.pathname === '/grpc/shop.v1.ProductService/ListProducts') {
     // gRPC-web binário: duas mensagens (ListProductsResponse com um produto cada) e os trailers.
     grpcServerHits++;
@@ -3223,6 +3233,168 @@ try {
     await setRules([]);
   }
 
+  // ── Viagem no tempo: data/hora, fuso e idioma por aba, nos motores página e CDP ──
+  {
+    const travelPage = await browser.newPage();
+    const travelErrors = [];
+    travelPage.on('pageerror', (e) => travelErrors.push(e.message));
+    await travelPage.goto(`${origin}/time-travel?e2e=1`);
+    const travelTabId = await getTabId('/time-travel?e2e=1');
+    const travelInstant = Date.UTC(2030, 0, 15, 12, 0, 0);
+    const setTravel = (travel) => worker.evaluate((tabId, value) => chrome.storage.session.set({ 'webhutt.timeTravelByTab': value ? { [tabId]: value } : {} }),
+      travelTabId, travel);
+    const readLive = () => travelPage.evaluate(() => ({
+      now: Date.now(), created: new Date().getTime(), offset: new Date(Date.UTC(2030, 0, 15, 12)).getTimezoneOffset(),
+      zone: Intl.DateTimeFormat().resolvedOptions().timeZone, hours: new Date(Date.UTC(2030, 0, 15, 12)).getHours(),
+      language: navigator.language, languages: navigator.languages.join(','), isDate: new Date() instanceof Date,
+    }));
+    const readAcceptLanguage = async () => (await fetchJson(travelPage, '/api/accept-language')).acceptLanguage;
+    const readBadge = () => worker.evaluate((tabId) => chrome.action.getBadgeText({ tabId }), travelTabId);
+    const isTraveling = (state) => state.now === travelInstant && state.created === travelInstant && state.offset === 240
+      && state.zone === 'America/Manaus' && state.hours === 8 && state.language === 'en-GB' && state.languages === 'en-GB,en' && state.isDate;
+    const realZone = await travelPage.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+
+    for (const engine of ['page', 'cdp']) {
+      await setTravel({ clockMode: 'frozen', instant: travelInstant, setAt: Date.now(), timeZone: 'America/Manaus', locale: 'en-GB', engine });
+      await delay(900);
+      const live = await readLive();
+      check(`viagem no tempo (${engine}): liga na hora, sem recarregar (Date, fuso, Intl, navigator.language)`, isTraveling(live), JSON.stringify(live));
+      await travelPage.reload();
+      await delay(500);
+      const early = await travelPage.evaluate(() => window.__early);
+      check(`viagem no tempo (${engine}): o primeiro script da página já vê a data, o fuso e o idioma escolhidos`, isTraveling(early), JSON.stringify(early));
+      const acceptLanguage = await readAcceptLanguage();
+      check(`viagem no tempo (${engine}): Accept-Language chega ao servidor`, acceptLanguage === 'en-GB,en;q=0.9', String(acceptLanguage));
+      const badge = await readBadge();
+      check(`viagem no tempo (${engine}): badge da aba com ⏱`, badge === '⏱', badge);
+      if (engine === 'cdp') {
+        const status = await worker.evaluate(async () => (await chrome.storage.session.get('webhutt.cdpStatus'))['webhutt.cdpStatus']);
+        check('viagem no tempo (cdp): debugger conectado só por causa da viagem', status?.attachedTabIds?.includes(travelTabId), JSON.stringify(status));
+      }
+    }
+
+    // Relógio andando (motor página): começa no instante e segue.
+    await setTravel({ clockMode: 'running', instant: travelInstant, setAt: Date.now(), engine: 'page' });
+    await delay(700);
+    const running = await travelPage.evaluate(async () => {
+      const first = Date.now();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return { first, second: Date.now(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+    });
+    check('viagem no tempo: relógio andando parte do instante e avança; sem fuso, o do navegador',
+      running.first >= travelInstant && running.first < travelInstant + 5000 && running.second - running.first >= 250 && running.zone === realZone,
+      JSON.stringify(running));
+
+    // Desligar volta ao normal (na hora e no próximo carregamento) e solta o debugger.
+    await setTravel(undefined);
+    await delay(900);
+    const offLive = await readLive();
+    await travelPage.reload();
+    await delay(500);
+    const offEarly = await travelPage.evaluate(() => window.__early);
+    const offAcceptLanguage = await readAcceptLanguage();
+    const offState = {
+      offLive, offEarly, offAcceptLanguage, badge: await readBadge(),
+      dnr: await worker.evaluate(async () => (await chrome.declarativeNetRequest.getSessionRules()).filter((r) => r.id >= 7_100_000 && r.id < 7_200_000).length),
+      cdp: await worker.evaluate(async () => (await chrome.storage.session.get('webhutt.cdpStatus'))['webhutt.cdpStatus']?.attachedTabIds ?? []),
+    };
+    const isReal = (state) => Math.abs(state.now - Date.now()) < 60_000 && state.zone === realZone && state.language !== 'en-GB';
+    check('viagem no tempo: desligar volta ao relógio, fuso e idioma reais (na hora e ao recarregar)',
+      isReal(offLive) && isReal(offEarly) && offAcceptLanguage !== 'en-GB,en;q=0.9' && offState.badge === '' && offState.dnr === 0
+        && !offState.cdp.includes(travelTabId), JSON.stringify(offState));
+
+    // Popup: cartão da aba atual liga e desliga; selo "ativa" e resumo.
+    const travelPopup = await browser.newPage();
+    const travelPopupErrors = [];
+    travelPopup.on('pageerror', (e) => travelPopupErrors.push(e.message));
+    await travelPopup.setViewport({ width: 376, height: 900 });
+    await travelPopup.goto(`chrome-extension://${extensionId}/popup.html`);
+    await travelPage.bringToFront();
+    await travelPopup.reload();
+    await travelPopup.waitForSelector('#time-travel-card:not(.hidden)', { timeout: 3000 });
+    await travelPopup.bringToFront();
+    await travelPopup.click('.time-travel-details summary');
+    await travelPopup.$eval('#time-travel-card input[list$="-zones"]', (input) => { input.value = 'America/Manaus'; input.dispatchEvent(new Event('change')); });
+    await travelPopup.$eval('#time-travel-card input[list$="-locales"]', (input) => { input.value = 'en-GB'; });
+    await travelPopup.$eval('.time-travel-date', (input) => { input.value = '2030-01-15T08:00:00'; });
+    await travelPopup.click('#time-travel-card .switch span');
+    await delay(600);
+    const popupOn = await travelPopup.evaluate(() => ({
+      checked: document.getElementById('time-travel-toggle').checked,
+      active: document.getElementById('time-travel-card').classList.contains('is-active'),
+      badgeVisible: !document.getElementById('time-travel-active-badge').classList.contains('hidden'),
+      summary: document.getElementById('time-travel-summary').textContent,
+      label: document.getElementById('time-travel-toggle').getAttribute('aria-label'),
+    }));
+    const storedFromPopup = await worker.evaluate(async (tabId) => (await chrome.storage.session.get('webhutt.timeTravelByTab'))['webhutt.timeTravelByTab']?.[tabId], travelTabId);
+    await travelPopup.screenshot({ path: path.join(screenshotDir, 'viagem-no-tempo-popup.png'), fullPage: true });
+    check('viagem no tempo: popup liga para a aba atual com data, fuso e idioma do formulário (selo "ativa")',
+      popupOn.checked && popupOn.active && popupOn.badgeVisible && popupOn.summary.includes('America/Manaus') && popupOn.label === 'Viagem no tempo nesta aba'
+        && storedFromPopup?.instant === travelInstant && storedFromPopup?.timeZone === 'America/Manaus' && storedFromPopup?.locale === 'en-GB'
+        && storedFromPopup?.engine === 'page' && storedFromPopup?.clockMode === 'frozen', JSON.stringify({ popupOn, storedFromPopup }));
+    // Desliga; fuso inválido não liga e mostra o erro com o foco no campo.
+    await travelPopup.click('#time-travel-card .switch span');
+    await delay(300);
+    await travelPopup.$eval('#time-travel-card input[list$="-zones"]', (input) => { input.value = 'Marte/Olimpo'; });
+    await travelPopup.click('#time-travel-apply');
+    await delay(300);
+    const invalidZone = await travelPopup.evaluate(() => ({
+      error: document.querySelector('.time-travel-error')?.textContent, focus: document.activeElement?.getAttribute('list') ?? '',
+      checked: document.getElementById('time-travel-toggle').checked,
+    }));
+    const storedAfterOff = await worker.evaluate(async () => (await chrome.storage.session.get('webhutt.timeTravelByTab'))['webhutt.timeTravelByTab']);
+    check('viagem no tempo: popup desliga; fuso inválido não liga e avisa no campo',
+      !invalidZone.checked && invalidZone.error?.includes('Marte/Olimpo') && invalidZone.focus.endsWith('-zones') && Object.keys(storedAfterOff ?? {}).length === 0
+        && travelPopupErrors.length === 0, JSON.stringify({ invalidZone, storedAfterOff, travelPopupErrors }));
+    await travelPopup.close();
+
+    // Painel: aplica na aba escolhida e salva um preset (janela própria, sem prompt nativo).
+    const travelPanel = await browser.newPage();
+    const travelPanelErrors = [];
+    travelPanel.on('pageerror', (e) => travelPanelErrors.push(e.message));
+    travelPanel.on('dialog', (dialog) => { travelPanelErrors.push(`nativo: ${dialog.type()}`); void dialog.dismiss(); });
+    await travelPanel.goto(`chrome-extension://${extensionId}/panel.html?view=timeTravel`);
+    await travelPanel.waitForSelector('#time-travel-tab', { timeout: 5000 });
+    await travelPanel.select('#time-travel-tab', String(travelTabId));
+    await delay(300);
+    await travelPanel.$eval('#time-travel-view input[list$="-locales"]', (input) => { input.value = 'pt-PT'; });
+    await travelPanel.$eval('#time-travel-view .time-travel-choices button[data-value="real"]', (button) => button.click());
+    await travelPanel.click('#time-travel-apply-tab');
+    await delay(800);
+    const fromPanel = await worker.evaluate(async (tabId) => (await chrome.storage.session.get('webhutt.timeTravelByTab'))['webhutt.timeTravelByTab']?.[tabId], travelTabId);
+    const panelLanguage = await travelPage.evaluate(() => ({ language: navigator.language, real: Math.abs(Date.now() - new Date().getTime()) < 1000 }));
+    const travelLayout = await travelPanel.evaluate(() => ({
+      status: document.querySelector('.status-bar-time-travel')?.textContent ?? '',
+      rail: document.querySelector('.app-rail .rail-item[aria-current="page"]')?.dataset.view ?? '',
+      railTitle: document.querySelector('.app-rail .rail-item[data-view="timeTravel"]')?.getAttribute('title') ?? '',
+    }));
+    check('viagem no tempo: item "Tempo" da barra lateral aberto e rodapé com a viagem ativa',
+      travelLayout.rail === 'timeTravel' && travelLayout.railTitle === 'Viagem no tempo' && travelLayout.status === '⏱ viagem ativa em 1 aba(s)',
+      JSON.stringify(travelLayout));
+    await travelPanel.click('#time-travel-save-preset');
+    await travelPanel.waitForSelector('dialog.app-dialog[open] [data-dialog-field="value"]', { timeout: 3000 });
+    await travelPanel.keyboard.type('Portugal');
+    await travelPanel.keyboard.press('Enter');
+    await delay(500);
+    const presets = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.timeTravelPresets'))['webhutt.timeTravelPresets']);
+    const presetRows = await travelPanel.$$eval('.time-travel-preset-name', (els) => els.map((el) => el.textContent));
+    await travelPanel.screenshot({ path: path.join(screenshotDir, 'viagem-no-tempo-painel.png'), fullPage: true });
+    check('viagem no tempo: painel aplica na aba escolhida (só idioma) e salva preset pela janela própria',
+      fromPanel?.clockMode === 'real' && fromPanel?.locale === 'pt-PT' && panelLanguage.language === 'pt-PT' && panelLanguage.real
+        && presets?.length === 1 && presets[0].name === 'Portugal' && presets[0].locale === 'pt-PT' && !('engine' in presets[0])
+        && presetRows.includes('Portugal') && travelPanelErrors.length === 0,
+      JSON.stringify({ fromPanel, panelLanguage, presets, presetRows, travelPanelErrors }));
+    await travelPanel.close();
+
+    // A configuração some quando a aba fecha.
+    await travelPage.close();
+    await delay(500);
+    const afterClose = await worker.evaluate(async () => (await chrome.storage.session.get('webhutt.timeTravelByTab'))['webhutt.timeTravelByTab']);
+    check('viagem no tempo: fechar a aba apaga a configuração dela', Object.keys(afterClose ?? {}).length === 0 && travelErrors.length === 0,
+      JSON.stringify({ afterClose, travelErrors }));
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.timeTravelPresets'));
+  }
+
   // ── gRPC-web e Protobuf na Escuta: cru, com .proto importado, nos dois motores, filtro e "Criar mock" ──
   {
     await setRules([]);
@@ -4562,7 +4734,7 @@ try {
     const wide = await readLayout();
     await layoutPanel.screenshot({ path: path.join(screenshotDir, 'layout-novo-1400.png') });
     check('layout: barra lateral de ícones (76 px) com as áreas, Regras marcada e sem abas no topo; busca no topo',
-      wide.railWidth === 76 && wide.railLeft === 0 && wide.railViews === 'rules,listen,collections,sessions,personas,log,settings,help'
+      wide.railWidth === 76 && wide.railLeft === 0 && wide.railViews === 'rules,listen,collections,sessions,personas,log,timeTravel,settings,help'
         && wide.railCurrent === 'rules' && wide.topTabs === 0 && wide.searchInTopbar, JSON.stringify(wide));
     check('layout: editor em 5 etapas, só a Resposta aberta, ponto nas etapas configuradas e ações no cabeçalho (sem rodapé fixo)',
       wide.steps === 'Quando|Requisição|Resposta|Sequência|Avançado' && wide.visiblePanels.join() === 'response'
@@ -5024,7 +5196,7 @@ try {
     saved: (await chrome.storage.local.get('webhutt.language'))['webhutt.language'],
   }));
   check('idioma: painel troca para inglês na hora e salva a escolha', panelInEnglish.lang === 'en' && panelInEnglish.saved === 'en'
-    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Collections|Sessions|Personas|Log|Settings|Help' && panelInEnglish.search === 'Search rules…'
+    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Collections|Sessions|Personas|Log|Time|Settings|Help' && panelInEnglish.search === 'Search rules…'
     && panelInEnglish.credit?.includes('with ♥ from Starley - Mestre Jedi') && panelInEnglish.settingsTitle === 'Settings',
     JSON.stringify(panelInEnglish));
   const popupInEnglish = await popupForLanguage.evaluate(() => ({

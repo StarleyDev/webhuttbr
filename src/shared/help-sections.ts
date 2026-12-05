@@ -58,6 +58,10 @@ export const HELP_SECTIONS: HelpSection[] = [
     itemKeys: ['help.enginesPage', 'help.enginesCdp'],
   },
   {
+    id: 'time-travel', icon: 'hourglass', tone: 'ref', titleKey: 'help.timeTravelTitle', paragraphKeys: ['help.timeTravelText'],
+    itemKeys: ['help.timeTravelWhere', 'help.timeTravelClock', 'help.timeTravelZone', 'help.timeTravelEngines'],
+  },
+  {
     id: 'scope', icon: 'globe', tone: 'outgoing', titleKey: 'help.scopeTitle', paragraphKeys: [],
     itemKeys: ['help.scopeGlobal', 'help.scopeTab', 'help.scopeDomain'],
   },

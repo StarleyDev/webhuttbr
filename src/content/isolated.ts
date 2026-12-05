@@ -6,6 +6,7 @@ import type {
 } from '../shared/types';
 import { BRIDGE_EVENTS, dispatchBridgeEvent, isAlreadyInjected, parseBridgeEventDetail } from './bridge-events';
 import { installSessionCapture } from './session-capture';
+import { sendTimeTravelToMainWorld } from './time-travel-isolated';
 import { startPageInjectionStyles } from './page-injection-styles';
 import { installCrudAndRateLimitBridge } from './crud-rate-limit-bridge';
 
@@ -110,6 +111,8 @@ function installContentBridge(): void {
   async function refreshPageRulesFromExtension(): Promise<void> {
     const payload = await getInitialPageRules();
     if (payload) sendRulesToMainWorld(payload);
+    // Viagem no tempo: vai à parte (o MAIN já pode ter aplicado a do header Server-Timing).
+    if (payload && 'timeTravel' in payload) sendTimeTravelToMainWorld(payload.timeTravel);
   }
 
   // Listeners registrados sempre, mesmo se o primeiro pedido falhar (antes só depois dele).
@@ -126,6 +129,7 @@ function installContentBridge(): void {
   chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResponse) => {
     // Popup pergunta se o content script está vivo nesta aba (senão, pede para recarregar).
     if (message.type === 'pingContentScript') sendResponse({ alive: true, buildId: __BUILD_ID__ });
+    if (message.type === 'timeTravelChanged') sendTimeTravelToMainWorld(message.config);
     if (message.type === 'listenStateChanged') {
       if (lastPayload) {
         sendRulesToMainWorld({
