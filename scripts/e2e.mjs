@@ -3658,6 +3658,213 @@ try {
     await worker.evaluate(() => chrome.storage.local.remove('webhutt.trafficAssertions'));
   }
 
+  // ── Dados brasileiros ({{cpf}}…, rótulo #) nos dois motores; menu no editor; "Gerar com IA" (indisponível e com IA falsa) ──
+  {
+    const isValidCpfE2e = (text) => {
+      const d = String(text ?? '').replace(/\D/g, '');
+      if (d.length !== 11 || /^(\d)\1{10}$/.test(d)) return false;
+      const digit = (n) => {
+        let sum = 0;
+        for (let i = 0; i < n; i++) sum += Number(d[i]) * (n + 1 - i);
+        const rest = (sum * 10) % 11;
+        return rest === 10 ? 0 : rest;
+      };
+      return digit(9) === Number(d[9]) && digit(10) === Number(d[10]);
+    };
+    const isValidCnpjE2e = (text) => {
+      const c = String(text ?? '').replace(/[./-]/g, '');
+      if (!/^[0-9A-Z]{12}\d{2}$/.test(c)) return false;
+      const digit = (n) => {
+        const weights = n === 12 ? [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2] : [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+        let sum = 0;
+        for (let i = 0; i < n; i++) sum += (c.charCodeAt(i) - 48) * weights[i];
+        const rest = sum % 11;
+        return rest < 2 ? 0 : 11 - rest;
+      };
+      return digit(12) === Number(c[12]) && digit(13) === Number(c[13]);
+    };
+    const brBody = '{"cpf":"{{cpf}}","cliente":"{{cpf.formatado#cliente}}","mesmo":"{{cpf#cliente}}","cnpj":"{{cnpj.formatado}}",'
+      + '"alfa":"{{cnpj.alfanumerico}}","celular":"{{celular.formatado}}","cep":"{{cep#e}}","uf":"{{uf#e}}","pix":"{{pix}}","outro":"{{naoExiste}}"}';
+    const makeBrRule = (engine) => makeRule({
+      name: `dados BR ${engine}`, engine, mode: 'mock', templatesEnabled: true,
+      match: { url: '/api/dados-br', matchType: 'contains', methods: [] },
+      response: { headers: [{ name: 'X-Cpf', value: '{{cpf#cliente}}' }], body: { type: 'replace', content: brBody } },
+    });
+    const fetchBr = (page) => page.evaluate(async () => {
+      const read = () => fetch('/api/dados-br').then(async (r) => ({ header: r.headers.get('x-cpf'), body: await r.json() }));
+      return { first: await read(), second: await read() };
+    });
+    const checkBr = (engine, result) => {
+      const { first, second } = result;
+      check(`${engine}: {{cpf}}/{{cnpj.formatado}}/{{cnpj.alfanumerico}} com dígitos válidos, celular e Pix no formato`,
+        isValidCpfE2e(first.body.cpf) && /^\d{11}$/.test(first.body.cpf) && isValidCnpjE2e(first.body.cnpj) && /\//.test(first.body.cnpj)
+          && isValidCnpjE2e(first.body.alfa) && /^\(\d{2}\) 9\d{4}-\d{4}$/.test(first.body.celular)
+          && /^[0-9a-f]{8}-[0-9a-f]{4}-4/.test(first.body.pix) && first.body.outro === '{{naoExiste}}',
+        JSON.stringify(first));
+      check(`${engine}: {{cpf#cliente}} repete o mesmo CPF no header e no body (com e sem máscara) e muda na resposta seguinte`,
+        first.body.mesmo === first.body.cliente.replace(/\D/g, '') && first.header === first.body.mesmo && isValidCpfE2e(first.body.cliente)
+          && second.body.mesmo !== first.body.mesmo && /^\d{8}$/.test(first.body.cep) && /^[A-Z]{2}$/.test(first.body.uf),
+        JSON.stringify({ first, second }));
+    };
+    await setRules([makeBrRule('page')]);
+    await pageB.reload();
+    await delay(300);
+    checkBr('page', await fetchBr(pageB));
+    await setRules([makeBrRule('cdp')]);
+    await delay(800);
+    checkBr('cdp', await fetchBr(pageB));
+
+    // Editor: menu "Inserir dado brasileiro" com rótulo; "Gerar com IA" sem a IA (headless não tem o modelo).
+    const brEditorRule = makeRule({
+      name: 'editor dados BR', mode: 'mock', match: { url: '/api/dados-br', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'replace', content: '{"cpf": ""}' } },
+    });
+    await setRules([brEditorRule]);
+    const brPanel = await browser.newPage();
+    await brPanel.setViewport({ width: 1400, height: 1000 });
+    const brPanelErrors = [];
+    brPanel.on('pageerror', (e) => brPanelErrors.push(e.message));
+    await brPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${brEditorRule.id}`);
+    await delay(500);
+    await openEditorStep(brPanel, 'response');
+    await brPanel.$eval('details.br-data-menu > summary', (summary) => { summary.scrollIntoView({ block: 'center' }); summary.click(); });
+    await delay(150);
+    await brPanel.evaluate(() => {
+      const textarea = document.querySelector('.body-generator-tools ~ textarea');
+      textarea.setSelectionRange(9, 9);
+      const label = document.querySelector('.br-data-label');
+      label.value = 'cliente';
+      label.dispatchEvent(new Event('input'));
+    });
+    await brPanel.$eval('[data-br-variable="cpf.formatado"]', (chip) => chip.scrollIntoView({ block: 'center' }));
+    await brPanel.click('[data-br-variable="cpf.formatado"]');
+    await delay(150);
+    const brMenuState = await brPanel.evaluate(() => ({
+      value: document.querySelector('.body-generator-tools ~ textarea').value,
+      chips: document.querySelectorAll('.br-data-chip').length,
+      title: document.querySelector('[data-br-variable="cnpj.formatado"]')?.title ?? '',
+      open: document.querySelector('details.br-data-menu').open,
+    }));
+    check('UI/dados BR: menu agrupado insere {{cpf.formatado#cliente}} no cursor; o título mostra um exemplo',
+      brMenuState.value === '{"cpf": "{{cpf.formatado#cliente}}"}' && brMenuState.chips >= 30 && brMenuState.open
+        && /\d{2}\.\d{3}\.\d{3}\/0001-\d{2}/.test(brMenuState.title),
+      JSON.stringify(brMenuState));
+    await delay(1600); // salvamento automático
+    const savedBrBody = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'][0].response.body);
+    check('UI/dados BR: o texto inserido é salvo na regra', savedBrBody.content === '{"cpf": "{{cpf.formatado#cliente}}"}', JSON.stringify(savedBrBody));
+    await brPanel.$eval('.body-generator-tools', (el) => el.scrollIntoView({ block: 'start' }));
+    await brPanel.screenshot({ path: path.join(screenshotDir, 'dados-br-menu.png') });
+
+    await brPanel.click('.ai-mock-open');
+    await brPanel.waitForSelector('dialog.ai-mock-dialog[open]', { timeout: 3000 });
+    await brPanel.waitForFunction(() => document.querySelector('.ai-mock-status')?.dataset.state !== 'checking', { timeout: 3000 });
+    const aiUnavailable = await brPanel.evaluate(() => ({
+      state: document.querySelector('.ai-mock-status').dataset.state,
+      status: document.querySelector('.ai-mock-status').textContent,
+      privacy: document.querySelector('.ai-mock-privacy')?.textContent ?? '',
+      howToOpen: document.querySelector('.ai-mock-howto-details').open,
+      generateDisabled: document.querySelector('.ai-mock-generate').disabled,
+      focus: document.activeElement?.id,
+      hasApi: 'LanguageModel' in globalThis,
+    }));
+    await brPanel.screenshot({ path: path.join(screenshotDir, 'ia-indisponivel.png') });
+    check('UI/IA: sem a IA embutida, a janela diz o motivo, mostra como habilitar e desliga Gerar (nada sai da máquina)',
+      ['unsupported', 'unavailable'].includes(aiUnavailable.state) && aiUnavailable.status.length > 20 && aiUnavailable.howToOpen
+        && aiUnavailable.generateDisabled && aiUnavailable.privacy.includes('Nada') && aiUnavailable.focus === 'ai-mock-description',
+      JSON.stringify(aiUnavailable));
+    await brPanel.keyboard.press('Escape');
+    await delay(200);
+    const afterEscape = await brPanel.evaluate(() => ({
+      open: !!document.querySelector('dialog.ai-mock-dialog'),
+      focus: document.activeElement?.classList.contains('ai-mock-open'),
+    }));
+    check('UI/IA: Esc fecha a janela e o foco volta ao botão', !afterEscape.open && afterEscape.focus, JSON.stringify(afterEscape));
+    await brPanel.close();
+
+    // IA falsa injetada na página do painel: modelo por baixar (progresso) e resposta com CPF inválido do "modelo".
+    const aiPanel = await browser.newPage();
+    await aiPanel.setViewport({ width: 1400, height: 1000 });
+    const aiPanelErrors = [];
+    aiPanel.on('pageerror', (e) => aiPanelErrors.push(e.message));
+    await aiPanel.evaluateOnNewDocument(() => {
+      window.__aiCalls = [];
+      globalThis.LanguageModel = {
+        availability: async () => 'downloadable',
+        create: async (options) => {
+          window.__aiCalls.push({ create: { system: options.initialPrompts?.[0]?.role, outputs: options.expectedOutputs } });
+          const monitor = { addEventListener: (_type, listener) => { window.__aiProgress = listener; } };
+          options.monitor?.(monitor);
+          for (const loaded of [0.25, 0.6, 1]) {
+            window.__aiProgress?.({ loaded });
+            await new Promise((resolve) => setTimeout(resolve, 120));
+          }
+          return {
+            prompt: async (input, promptOptions) => {
+              window.__aiCalls.push({ prompt: input, hasConstraint: !!promptOptions?.responseConstraint });
+              return '```json\n[{"id":1,"status":"pago","cliente":{"nome":"Fulano","cpf":"111.222.333-00"}},{"id":2,"status":"enviado","cliente":{"nome":"Ciclana","cpf":"000"}}]\n```';
+            },
+            destroy: () => window.__aiCalls.push('destroy'),
+          };
+        },
+      };
+    });
+    await aiPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${brEditorRule.id}`);
+    await delay(500);
+    await openEditorStep(aiPanel, 'response');
+    await aiPanel.$eval('.ai-mock-open', (button) => button.scrollIntoView({ block: 'center' }));
+    await aiPanel.click('.ai-mock-open');
+    await aiPanel.waitForSelector('dialog.ai-mock-dialog[open]', { timeout: 3000 });
+    await aiPanel.waitForFunction(() => document.querySelector('.ai-mock-status')?.dataset.state === 'downloadable', { timeout: 3000 });
+    await aiPanel.keyboard.type('lista de 2 pedidos com status e cliente');
+    await aiPanel.click('.ai-mock-generate');
+    await delay(150);
+    const downloading = await aiPanel.evaluate(() => ({
+      state: document.querySelector('.ai-mock-status').dataset.state,
+      progressVisible: !document.querySelector('.ai-mock-progress').hidden,
+      generateDisabled: document.querySelector('.ai-mock-generate').disabled,
+    }));
+    await aiPanel.waitForSelector('.ai-mock-accept:not([hidden])', { timeout: 5000 });
+    const aiGenerated = await aiPanel.evaluate(() => ({
+      preview: document.querySelector('.ai-mock-preview').textContent,
+      note: document.querySelector('.ai-mock-preview-note').textContent,
+      calls: window.__aiCalls,
+      focus: document.activeElement?.classList.contains('ai-mock-accept'),
+    }));
+    check('UI/IA: modelo por baixar mostra o progresso; o clique em Gerar baixa e gera',
+      downloading.state === 'downloading' && downloading.progressVisible && downloading.generateDisabled,
+      JSON.stringify(downloading));
+    let previewJson;
+    try {
+      previewJson = JSON.parse(aiGenerated.preview);
+    } catch {
+      previewJson = undefined;
+    }
+    check('UI/IA: prévia com o JSON validado (sem a cerca ```), CPF do modelo trocado por {{cpf}}, sessão destruída',
+      previewJson?.length === 2 && previewJson[0].cliente.cpf === '{{cpf}}' && previewJson[0].cliente.nome === '{{nome.completo}}'
+        && previewJson[1].status === 'enviado' && aiGenerated.note.includes('4') && aiGenerated.focus
+        && aiGenerated.calls[0].create.system === 'system' && aiGenerated.calls[1].hasConstraint
+        && aiGenerated.calls[1].prompt.includes('lista de 2 pedidos') && aiGenerated.calls.at(-1) === 'destroy',
+      JSON.stringify(aiGenerated));
+    await aiPanel.screenshot({ path: path.join(screenshotDir, 'ia-previa.png') });
+    await aiPanel.click('.ai-mock-accept');
+    await delay(200);
+    const accepted = await aiPanel.evaluate(() => ({
+      dialog: !!document.querySelector('dialog.ai-mock-dialog'),
+      value: document.querySelector('.body-generator-tools ~ textarea').value,
+      badge: document.querySelector('.json-live-badge')?.textContent ?? '',
+    }));
+    check('UI/IA: "Usar este JSON" fecha a janela e põe o JSON no body (selo de JSON válido)',
+      !accepted.dialog && JSON.parse(accepted.value)[1].cliente.cpf === '{{cpf}}' && accepted.badge.includes('JSON válido'),
+      JSON.stringify(accepted));
+    await delay(1600);
+    const savedAiBody = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'][0].response.body);
+    check('UI/IA: o body gerado é salvo na regra e não há erros de JavaScript',
+      savedAiBody.content.includes('{{nome.completo}}') && brPanelErrors.length === 0 && aiPanelErrors.length === 0,
+      JSON.stringify({ savedAiBody, brPanelErrors, aiPanelErrors }));
+    await aiPanel.close();
+    await setRules([]);
+  }
+
   // ── Layout novo: barra lateral de ícones, editor em etapas, prévia ao vivo fixa, Modo 2×2 e barra de status ──
   {
     const layoutRule = makeRule({

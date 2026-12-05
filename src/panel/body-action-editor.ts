@@ -13,6 +13,8 @@ import { type ScriptArgumentsInput, SCRIPT_EXAMPLE, SCRIPT_TIMEOUT_MS } from '..
 import { getCachedOptionalPermission, requestOptionalPermission } from '../shared/optional-permissions';
 import { isJsonTextIgnoringTemplates, TEMPLATE_VARIABLES } from '../shared/template';
 import type { BodyAction, ScriptResult } from '../shared/types';
+import { renderAiMockButton } from './ai-mock-dialog';
+import { renderBrazilianDataMenu } from './br-data-menu';
 import { renderGraphqlSchemaEditor } from './graphql-schema-editor';
 import { renderJsonPathPicker } from './json-path-picker';
 import { renderPermissionNotice } from './permission-notice';
@@ -158,8 +160,14 @@ function renderReplaceEditor(action: Extract<BodyAction, { type: 'replace' }>, o
     setLiveJsonBadge(liveBadge, action.content);
     onValueChanged();
   };
+  // Dados brasileiros ({{cpf}}…) e "Gerar com IA": módulos próprios (br-data-menu.ts, ai-mock-dialog.ts).
+  const bodyTools = createElement('div', { class: 'row wrap body-generator-tools' },
+    renderBrazilianDataMenu((text) => { insertTextAtCursor(textarea, text); onVariableInserted(); }),
+    renderAiMockButton({ onAccepted: (text) => { textarea.value = text; onVariableInserted(); textarea.focus(); } }),
+  );
   return createElement('div', { class: 'stack' },
     renderTemplateVariableChips(textarea, options.areTemplatesEnabled ?? false, onVariableInserted),
+    bodyTools,
     textarea,
     createElement('div', { class: 'row wrap body-format-row' },
       createElement('button', { class: 'btn', onclick: formatJson }, t('editor.formatJson')),

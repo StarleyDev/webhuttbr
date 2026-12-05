@@ -42,6 +42,10 @@ export const HELP_SECTIONS: HelpSection[] = [
     itemKeys: ['help.graphqlMockSchema', 'help.graphqlMockData', 'help.graphqlMockOverrides'],
   },
   {
+    id: 'br-data', icon: 'dices', tone: 'incoming', titleKey: 'help.brDataTitle', paragraphKeys: ['help.brDataText'],
+    itemKeys: ['help.brDataVariables', 'help.brDataLabels', 'help.brDataGenerators', 'help.brDataAi'],
+  },
+  {
     id: 'editor', icon: 'circle-check', tone: 'outgoing', titleKey: 'help.editorTitle', paragraphKeys: ['help.editorText'],
     itemKeys: ['help.editorLayout', 'help.editorAutoSave', 'help.editorSave', 'help.editorSend', 'help.editorSearch', 'help.editorEscape', 'help.editorDialogs', 'help.editorKeyboard', 'help.editorHistory', 'help.editorTrash'],
   },

@@ -16,6 +16,7 @@
  *   ciclo. `$ref` para outro arquivo não dá para seguir (aviso no relatório).
  */
 import type { HeaderEntry, Rule } from '../types';
+import { getBrazilianVariableForFieldName } from '../br-data';
 import {
   addValidatedRule, createImportedGroup, createImportedRule, getString, isRecord,
   type ExternalImportResult, type ImportSkippedItem, type UnknownRecord,
@@ -249,8 +250,15 @@ function getSchemaType(schema: UnknownRecord): string | undefined {
   return undefined;
 }
 
-function generateString(schema: UnknownRecord, state: GenerationState): string {
-  switch (getString(schema.format)) {
+function generateString(schema: UnknownRecord, state: GenerationState, fieldName?: string): string {
+  const format = getString(schema.format);
+  // Campo sem `format` com nome conhecido (cpf, cnpj, cep, telefone…): variável de dado brasileiro.
+  const brazilianVariable = !format && fieldName ? getBrazilianVariableForFieldName(fieldName) : undefined;
+  if (brazilianVariable) {
+    state.usesTemplates = true;
+    return `{{${brazilianVariable}}}`;
+  }
+  switch (format) {
     case 'date-time':
       state.usesTemplates = true;
       return '{{date}}';
@@ -281,7 +289,8 @@ function generateNumber(schema: UnknownRecord, isInteger: boolean): number {
 }
 
 /** Valor de exemplo para o schema. undefined = nada a gerar (ciclo, profundidade ou ref externa). */
-function generateValue(input: unknown, state: GenerationState, depth: number): unknown {
+/** `fieldName`: nome da propriedade (ou da lista) que o valor preenche, para o palpite de dado brasileiro. */
+function generateValue(input: unknown, state: GenerationState, depth: number, fieldName?: string): unknown {
   if (depth > SCHEMA_MAX_DEPTH || !isRecord(input)) return undefined;
   if (typeof input.$ref === 'string') {
     const ref = input.$ref;
@@ -292,7 +301,7 @@ function generateValue(input: unknown, state: GenerationState, depth: number): u
     if (state.refStack.includes(ref)) return undefined;
     state.refStack.push(ref);
     try {
-      return generateValue(getRefTarget(state.doc, ref), state, depth);
+      return generateValue(getRefTarget(state.doc, ref), state, depth, fieldName);
     } finally {
       state.refStack.pop();
     }
@@ -305,7 +314,7 @@ function generateValue(input: unknown, state: GenerationState, depth: number): u
   if (Array.isArray(schema.enum) && schema.enum.length) return schema.enum[0];
 
   if (Array.isArray(schema.allOf) && schema.allOf.length) {
-    const parts = schema.allOf.map((part) => generateValue(part, state, depth));
+    const parts = schema.allOf.map((part) => generateValue(part, state, depth, fieldName));
     const { allOf: _allOf, ...own } = schema;
     const ownValue = isRecord(own.properties) ? generateValue(own, state, depth) : undefined;
     const objects = [...parts, ownValue].filter(isRecord);
@@ -317,7 +326,7 @@ function generateValue(input: unknown, state: GenerationState, depth: number): u
     if (Array.isArray(options) && options.length) {
       // Primeira opção que não seja só `null`.
       const option = options.find((item) => !(isRecord(item) && item.type === 'null')) ?? options[0];
-      const value = generateValue(option, state, depth);
+      const value = generateValue(option, state, depth, fieldName);
       if (value !== undefined) return value;
     }
   }
@@ -330,7 +339,7 @@ function generateValue(input: unknown, state: GenerationState, depth: number): u
       for (const [name, property] of Object.entries(properties)) {
         if (depth >= SCHEMA_REQUIRED_ONLY_DEPTH && !required.includes(name)) continue;
         if (isRecord(property) && property.writeOnly === true) continue;
-        const value = generateValue(property, state, depth + 1);
+        const value = generateValue(property, state, depth + 1, name);
         if (value !== undefined) result[name] = value;
         else if (required.includes(name)) result[name] = null;
       }
@@ -341,10 +350,10 @@ function generateValue(input: unknown, state: GenerationState, depth: number): u
       return result;
     }
     case 'array': {
-      const items = Array.from({ length: GENERATED_ARRAY_LENGTH }, () => generateValue(schema.items, state, depth + 1));
+      const items = Array.from({ length: GENERATED_ARRAY_LENGTH }, () => generateValue(schema.items, state, depth + 1, fieldName));
       return items.every((item) => item === undefined) ? [] : items.map((item) => item ?? null);
     }
-    case 'string': return generateString(schema, state);
+    case 'string': return generateString(schema, state, fieldName);
     case 'integer': return generateNumber(schema, true);
     case 'number': return generateNumber(schema, false);
     case 'boolean': return true;
