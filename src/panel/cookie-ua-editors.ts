@@ -1,10 +1,12 @@
 /**
- * Editores de cookies e User-Agent: cookies enviados e User-Agent (em "Alterar a requisição") e
- * cookies gravados pela resposta (no bloco da resposta). Cada um diz o que vale em cada motor.
+ * Editores de cookies e User-Agent (etapa Avançado do editor): cookies enviados e User-Agent (parte
+ * de "Alterar a requisição", só no modo modify) e cookies gravados pela resposta. Cada um diz o que
+ * vale em cada motor.
  */
 import { createElement } from '../shared/dom';
 import { t } from '../shared/i18n';
 import { createIcon } from '../shared/icons';
+import { createEmptyRequestChanges } from '../shared/request-transform';
 import type { CookieSameSite, RequestChanges, ResponseCookie, Rule } from '../shared/types';
 import { USER_AGENT_PRESETS, getUserAgentPresetId } from '../shared/user-agent';
 import { createKvScrollArea, getKvRowAttributes, scrollKvAreaToEndOnNextRender } from './kv-scroll';
@@ -148,5 +150,35 @@ export function renderResponseCookiesEditor(draft: Rule, { onStructureChanged, o
     draft.engine === 'page'
       ? renderEngineNote(t('editor.setCookiesPageNote'), true)
       : renderEngineNote(t('editor.setCookiesCdpNote'), false),
+  );
+}
+
+/**
+ * Card "Cookies e User-Agent" da etapa Avançado. No modo modify: cookies enviados, User-Agent e
+ * cookies da resposta; no mock só os da resposta; falha de rede e WebSocket/SSE não têm nenhum.
+ */
+export function renderCookiesAndUserAgentCard(
+  draft: Rule,
+  { commitDraftChange, onValueChanged }: { commitDraftChange: () => void; onValueChanged: () => void },
+): HTMLElement {
+  const parts: HTMLElement[] = [];
+  if (draft.mode === 'modify') {
+    // Criado só quando o usuário mexe: regra sem alteração de requisição não grava o bloco vazio.
+    const changes = draft.request ?? createEmptyRequestChanges();
+    const attachChanges = () => { draft.request = changes; };
+    const requestCallbacks = {
+      onStructureChanged: () => { attachChanges(); commitDraftChange(); },
+      onValueChanged: () => { attachChanges(); onValueChanged(); },
+    };
+    parts.push(renderRequestCookiesEditor(draft, changes, requestCallbacks), renderUserAgentEditor(draft, changes, requestCallbacks));
+  }
+  if (draft.mode === 'modify' || draft.mode === 'mock') {
+    parts.push(renderResponseCookiesEditor(draft, { onStructureChanged: commitDraftChange, onValueChanged }));
+  }
+  if (draft.mode === 'mock') parts.push(createElement('div', { class: 'help' }, t('editor.cookiesMockNote')));
+  if (parts.length === 0) parts.push(createElement('div', { class: 'help' }, t('editor.cookiesUnavailable')));
+  return createElement('div', { class: 'card stack cookies-ua-card' },
+    createElement('div', { class: 'editor-card-head' }, createElement('h3', {}, t('editor.cookiesTitle'))),
+    ...parts,
   );
 }

@@ -147,7 +147,7 @@ export async function saveAppearance(appearance: Appearance): Promise<void> {
   await chrome.storage.local.set({ [STORAGE_KEYS.appearance]: appearance });
 }
 
-export const DEFAULT_PANEL_LAYOUT: PanelLayout = { sidebarWidth: 340 };
+export const DEFAULT_PANEL_LAYOUT: PanelLayout = { sidebarWidth: 300 };
 
 export async function getPanelLayout(): Promise<PanelLayout> {
   const data = await chrome.storage.local.get(STORAGE_KEYS.panelLayout);
