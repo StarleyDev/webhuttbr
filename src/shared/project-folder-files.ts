@@ -194,11 +194,13 @@ export function buildProjectFolderReadme(): string {
     'JSON com chaves em ordem alfabética e 2 espaços: o diff mostra só o que mudou. Pode editar à mão;',
     'na leitura cada regra é validada e a inválida é ignorada. Segredos NUNCA entram aqui: variáveis',
     'com nome de credencial (token, senha, api_key…) ou valor de token/JWT, cURL guardado e regras de aba',
-    'ficam só no navegador de cada pessoa.',
+    'ficam só no navegador de cada pessoa. Headers e cookies das regras com segredo (Authorization, Cookie…)',
+    'aparecem como `[secret not synced]`: cada pessoa preenche o seu na extensão.',
     '',
     'Files written by the WebHuttBr extension (Settings → Project folder). Commit this folder; after a',
     '`git pull`, use "Pull from disk" in the extension. Keys are sorted, so diffs stay small. Secrets',
-    '(credential-like variables, stored cURL, tab rules) are never written here.',
+    '(credential-like variables, stored cURL, tab rules) are never written here; secret rule headers and',
+    'cookies show as `[secret not synced]` and each person fills in their own.',
     '',
   ].join('\n');
 }

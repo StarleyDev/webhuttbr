@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ENVIRONMENTS_ENTITY_KEY, UNGROUPED_ENTITY_KEY, applySyncEntitiesToState, convertDataToSyncedRule, getGroupEntityKey, getLocalSyncEntities,
   getSyncEntityChanges, getSyncEntityHash, getSyncEntityHashes, getSyncRuleDiff, getUpdatedSyncBase, isSecretVariable, mergeSyncEntitiesWithoutBase,
+  SYNC_SECRET_PLACEHOLDER,
   type SyncEntity, type SyncLocalState,
 } from '../src/shared/sync-entities';
 import type { Rule, RuleGroup } from '../src/shared/types';
@@ -52,6 +53,23 @@ describe('entidades locais: sem segredo e sem o que é só deste navegador', () 
     expect(isSecretVariable({ name: 'API_KEY', value: 'x' })).toBe(true);
     expect(isSecretVariable({ name: 'header', value: 'Bearer abc.def' })).toBe(true);
     expect(isSecretVariable({ name: 'baseUrl', value: 'https://api.exemplo' })).toBe(false);
+  });
+
+  it('headers e cookies secretos dentro da regra saem com o marcador, não com o valor', () => {
+    const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI0MiJ9.assinatura';
+    const rule = makeRule({
+      request: {
+        redirectUrl: '', queryParams: [], body: { type: 'none' },
+        headers: [{ op: 'set', name: 'Authorization', value: `Bearer ${jwt}` }, { op: 'set', name: 'X-Debug', value: '1' }],
+        cookies: [{ op: 'set', name: 'sessionid', value: 'abc123' }],
+      },
+      response: { headers: [{ name: 'Set-Cookie', value: 'sid=9' }, { name: 'X-Mock', value: 'sim' }], body: { type: 'none' } },
+    });
+    const synced = (getLocalSyncEntities({ rules: [rule], groups: [], environments: [] }).get(UNGROUPED_ENTITY_KEY) as Extract<SyncEntity, { kind: 'ungrouped' }>).rules[0];
+    expect(JSON.stringify(synced)).not.toMatch(/eyJhbGci|abc123|sid=9/);
+    expect(synced.request?.headers).toEqual([{ op: 'set', name: 'Authorization', value: SYNC_SECRET_PLACEHOLDER }, { op: 'set', name: 'X-Debug', value: '1' }]);
+    expect(synced.request?.cookies).toEqual([{ op: 'set', name: 'sessionid', value: SYNC_SECRET_PLACEHOLDER }]);
+    expect(synced.response.headers).toEqual([{ name: 'Set-Cookie', value: SYNC_SECRET_PLACEHOLDER }, { name: 'X-Mock', value: 'sim' }]);
   });
 
   it('hash estável: a ordem das chaves dos objetos não muda o hash', () => {
@@ -131,6 +149,20 @@ describe('aplicar o que veio de fora', () => {
     const applied = applySyncEntitiesToState({ rules: [], groups: [group], environments: [] }, remote);
     const localHashes = getSyncEntityHashes(getLocalSyncEntities(applied));
     expect(localHashes.get(getGroupEntityKey(group.id))).toBe(getSyncEntityHash(remote.get(getGroupEntityKey(group.id)) as SyncEntity));
+  });
+
+  it('header secreto que chega com o marcador mantém o valor local; regra nova fica com o marcador', () => {
+    const request = (value: string) => ({
+      redirectUrl: '', queryParams: [], body: { type: 'none' as const }, headers: [{ op: 'set' as const, name: 'Authorization', value }],
+    });
+    const local = makeRule({ id: 'r1', request: request('Bearer local.token.aqui') });
+    const remote = getLocalSyncEntities({ rules: [{ ...local, name: 'renomeada', request: request('Bearer outro.token.la') }], groups: [], environments: [] });
+    const applied = applySyncEntitiesToState({ rules: [local], groups: [], environments: [] }, remote);
+    expect(applied.rules[0]).toMatchObject({ name: 'renomeada', request: { headers: [{ name: 'Authorization', value: 'Bearer local.token.aqui' }] } });
+    // Hash local depois de aplicar = hash remoto (não fica pendente para sempre).
+    expect(getSyncEntityHashes(getLocalSyncEntities(applied)).get(UNGROUPED_ENTITY_KEY)).toBe(getSyncEntityHash(remote.get(UNGROUPED_ENTITY_KEY) as SyncEntity));
+    const onNewComputer = applySyncEntitiesToState({ rules: [], groups: [], environments: [] }, remote);
+    expect(onNewComputer.rules[0].request?.headers[0].value).toBe(SYNC_SECRET_PLACEHOLDER);
   });
 
   it('grupo apagado lá: sai daqui com as regras dele; regra de aba fica, sem grupo', () => {

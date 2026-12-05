@@ -10,7 +10,9 @@
  * Fica de fora tudo que é segredo ou só vale neste navegador: o cURL guardado na regra (pode ter
  * Cookie/Authorization de outro site), as regras de aba (o id da aba não vale em outro lugar),
  * o "recolhido" do grupo e as variáveis com cara de credencial (nome como `token`/`senha` ou
- * valor como Bearer/JWT). Ao aplicar o que veio de fora, esses dados locais são mantidos.
+ * valor como Bearer/JWT). Dentro das regras, headers (ida e volta) e cookies da ida com segredo
+ * saem com SYNC_SECRET_PLACEHOLDER no lugar do valor. Ao aplicar o que veio de fora, esses dados
+ * locais são mantidos.
  *
  * Cada entidade tem um hash do seu conteúdo NORMALIZADO (validado campo a campo, como na
  * importação, e com as chaves em ordem): o mesmo conteúdo dá o mesmo hash nos dois lados.
@@ -70,6 +72,12 @@ export function isSecretVariable(variable: HeaderEntry): boolean {
     || maskSensitiveText(variable.value) !== variable.value;
 }
 
+/**
+ * Vai no lugar do valor de header/cookie secreto de uma regra. Ao aplicar o que veio de fora, volta o
+ * valor local da mesma regra; num computador sem ele, a pessoa vê o marcador e preenche.
+ */
+export const SYNC_SECRET_PLACEHOLDER = '[secret not synced]';
+
 function getPublicVariables(variables: HeaderEntry[] | undefined): HeaderEntry[] {
   return (variables ?? []).filter((v) => !isSecretVariable(v));
 }
@@ -125,12 +133,50 @@ export function convertDataToSyncedRule(data: unknown, fallbackId: string): Rule
 /** Regra local como sai para fora. Regra local que não passa na validação sai como está (menos o local). */
 function convertLocalRuleToSyncedRule(rule: Rule): Rule {
   const normalized = convertDataToSyncedRule(rule, rule.id);
-  if (normalized) return normalized;
+  if (normalized) return replaceRuleSecretsWithPlaceholder(normalized);
   const {
     groupId: _groupId, curl: _curl, groupVariables: _groupVariables, environmentVariables: _environmentVariables,
     graphqlSchemas: _graphqlSchemas, ...rest
   } = rule;
-  return rest;
+  return replaceRuleSecretsWithPlaceholder(rest);
+}
+
+/** Headers da ida/volta e cookies da ida com segredo saem com o marcador no lugar do valor. */
+function replaceRuleSecretsWithPlaceholder(rule: Rule): Rule {
+  const hide = <T extends HeaderEntry>(entry: T): T => (isSecretVariable(entry) ? { ...entry, value: SYNC_SECRET_PLACEHOLDER } : entry);
+  return {
+    ...rule,
+    ...(rule.request ? {
+      request: {
+        ...rule.request,
+        headers: rule.request.headers.map(hide),
+        ...(rule.request.cookies ? { cookies: rule.request.cookies.map(hide) } : {}),
+      },
+    } : {}),
+    response: { ...rule.response, headers: rule.response.headers.map(hide) },
+  };
+}
+
+/** Na regra que chegou, troca o marcador pelo valor local da mesma regra (mesmo nome de header/cookie). */
+function restoreRuleSecretsFromLocal(incoming: Rule, local: Rule | undefined): Rule {
+  if (!local) return incoming;
+  const restore = <T extends HeaderEntry>(entries: T[], localEntries: HeaderEntry[] | undefined): T[] => entries.map((entry) => {
+    if (entry.value !== SYNC_SECRET_PLACEHOLDER) return entry;
+    const name = entry.name.toLowerCase();
+    const localEntry = localEntries?.find((item) => item.name.toLowerCase() === name && item.value !== SYNC_SECRET_PLACEHOLDER);
+    return localEntry ? { ...entry, value: localEntry.value } : entry;
+  });
+  return {
+    ...incoming,
+    ...(incoming.request ? {
+      request: {
+        ...incoming.request,
+        headers: restore(incoming.request.headers, local.request?.headers),
+        ...(incoming.request.cookies ? { cookies: restore(incoming.request.cookies, local.request?.cookies) } : {}),
+      },
+    } : {}),
+    response: { ...incoming.response, headers: restore(incoming.response.headers, local.response.headers) },
+  };
 }
 
 function convertDataToVariables(value: unknown): HeaderEntry[] {
@@ -372,8 +418,9 @@ function replaceOwnedRules(rules: Rule[], isOwned: (rule: Rule) => boolean, inco
   const localById = new Map(rules.map((rule) => [rule.id, rule]));
   const isReplaced = (rule: Rule) => rule.scope.type !== 'tab' && (isOwned(rule) || incomingIds.has(rule.id));
   const placed = incoming.map((rule) => {
-    const curl = localById.get(rule.id)?.curl;
-    return { ...rule, ...(groupId ? { groupId } : {}), ...(curl ? { curl } : {}) } as Rule;
+    const local = localById.get(rule.id);
+    const curl = local?.curl;
+    return { ...restoreRuleSecretsFromLocal(rule, local), ...(groupId ? { groupId } : {}), ...(curl ? { curl } : {}) } as Rule;
   });
   const result: Rule[] = [];
   let isInserted = false;
