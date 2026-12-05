@@ -199,3 +199,12 @@ export function renderCrudCard(draft: Rule, { commitDraftChange, onValueChanged 
     renderCrudDataSection(draft, crud),
   );
 }
+
+/**
+ * Nota na prévia ao vivo: com o CRUD ligado, a prévia mostra o body do card Resposta (vazio), não o
+ * que o mock com memória responderia (lista, item, 201/204/404, que dependem dos dados guardados).
+ */
+export function renderCrudPreviewNote(draft: Rule): HTMLElement | null {
+  if (draft.mode !== 'mock' || !draft.crud) return null;
+  return createElement('p', { class: 'help status-warn crud-preview-note', role: 'note' }, t('crud.previewNote'));
+}
