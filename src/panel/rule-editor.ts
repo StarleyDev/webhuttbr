@@ -5,6 +5,7 @@ import { NETWORK_FAILURE_REASONS } from '../shared/rule-validation';
 import { TEMPLATE_VARIABLES } from '../shared/template';
 import type { NetworkFailureReason, Rule, RuleEngine, RuleGroup, RuleMode } from '../shared/types';
 import { renderBodyActionEditor } from './body-action-editor';
+import { renderBreakpointCard, renderThrottleField } from './breakpoint-editor';
 import { limitKvScrollAreas, restoreKvScrollPositions, saveKvScrollPositions } from './kv-scroll';
 import { renderHeadersEditor } from './list-editors';
 import { getTestResponseBody, openRulePreview, renderRequestCard } from './request-card';
@@ -133,6 +134,7 @@ function renderResponseEditor(draft: Rule, commitDraftChange: () => void, onValu
       })),
       renderDelayField(draft, onValueChanged),
     ),
+    renderThrottleField(draft, { commitDraftChange, onValueChanged }),
     draft.mode === 'modify'
       ? renderField(t('editor.whenStatus'), createElement('input', {
           type: 'text', class: 'mono', value: draft.response.whenStatus ?? '', placeholder: t('editor.whenStatusPlaceholder'),
@@ -352,6 +354,7 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
             commitDraftChange, onValueChanged: onDraftChanged,
             getSampleText: () => getTestResponseBody(draft.id), sampleLabel: t('editor.sampleResponse'),
           }),
+          renderBreakpointCard(draft, { commitDraftChange, onValueChanged: onDraftChanged }),
         ),
       ),
       general,

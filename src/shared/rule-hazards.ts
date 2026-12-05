@@ -1,14 +1,16 @@
 /**
  * Regras ativas que deixam a navegação "estranha" sem o usuário lembrar delas: atraso alto, falha
- * de rede (inclusive num passo da sequência ou por sorteio). Alimenta o aviso do painel e do popup.
+ * de rede (inclusive num passo da sequência ou por sorteio), limite de banda baixo. Alimenta o
+ * aviso do painel e do popup.
  */
 import { isRuleApplicableToTab } from './match';
+import { LOW_BANDWIDTH_KBPS, isThrottleActive } from './throttle';
 import type { Rule } from './types';
 
 /** Atraso a partir do qual a regra entra no aviso. */
 export const HIGH_DELAY_MS = 1000;
 
-export type RuleHazardKind = 'highDelay' | 'networkFailure';
+export type RuleHazardKind = 'highDelay' | 'networkFailure' | 'lowBandwidth';
 
 export interface RuleHazard {
   ruleId: string;
@@ -16,6 +18,8 @@ export interface RuleHazard {
   kind: RuleHazardKind;
   /** Maior atraso da regra (highDelay). */
   delayMs?: number;
+  /** Limite de banda da regra (lowBandwidth). */
+  throttleKbps?: number;
 }
 
 /**
@@ -31,6 +35,10 @@ export function getRuleHazards(rules: Rule[], tabId?: number): RuleHazard[] {
     if (delayMs >= HIGH_DELAY_MS) hazards.push({ ruleId: rule.id, ruleName: rule.name, kind: 'highDelay', delayMs });
     if (rule.mode === 'fail' || steps.some((step) => step.mode === 'fail')) {
       hazards.push({ ruleId: rule.id, ruleName: rule.name, kind: 'networkFailure' });
+    }
+    const throttleKbps = rule.response.throttleKbps;
+    if (rule.mode !== 'fail' && isThrottleActive(throttleKbps) && throttleKbps < LOW_BANDWIDTH_KBPS) {
+      hazards.push({ ruleId: rule.id, ruleName: rule.name, kind: 'lowBandwidth', throttleKbps });
     }
   }
   return hazards;

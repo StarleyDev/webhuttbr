@@ -30,7 +30,7 @@ import {
   updateGroups,
   updateRules,
 } from '../shared/storage';
-import type { CdpErrorInfo, CdpStatus, CapturedExchange, ListenState, Rule, RuleGroup, RuntimeMessage } from '../shared/types';
+import type { BreakpointPause, CdpErrorInfo, CdpStatus, CapturedExchange, ListenState, Rule, RuleGroup, RuntimeMessage } from '../shared/types';
 
 let currentTab: chrome.tabs.Tab | undefined;
 /** Máscara LGPD ligada: a URL da aba e as do feed aparecem mascaradas. */
@@ -122,7 +122,22 @@ async function renderHazardBanner(): Promise<void> {
   const tabId = currentTab?.id;
   const [settings, rules, groups] = await Promise.all([getSettings(), getRules(), getGroups()]);
   const hazards = settings.enabled && tabId !== undefined ? getRuleHazards(applyGroupStateToRules(rules, groups), tabId) : [];
-  banner.classList.toggle('hidden', hazards.length === 0);
+  const pauseCount = await getBreakpointPauseCount();
+  banner.classList.toggle('hidden', hazards.length === 0 && pauseCount === 0);
+
+  if (pauseCount > 0) {
+    banner.append(createElement('div', { class: 'hazard-line' },
+      createIcon('pause', { size: 14 }),
+      createElement('span', { class: 'grow' }, t('popup.breakpointPaused', { count: pauseCount })),
+      createElement('a', {
+        href: '#', class: 'hazard-link', id: 'open-breakpoint-pauses',
+        onclick: (e: Event) => {
+          e.preventDefault();
+          void openPanel({ view: 'pauses' });
+        },
+      }, t('popup.breakpointOpen')),
+    ));
+  }
 
   const delayHazards = hazards.filter((hazard) => hazard.kind === 'highDelay');
   if (delayHazards.length > 0) {
@@ -150,6 +165,27 @@ async function renderHazardBanner(): Promise<void> {
       }, t('popup.hazardOpenRule')),
     ));
   }
+  const slowHazard = hazards.find((hazard) => hazard.kind === 'lowBandwidth');
+  if (slowHazard) {
+    banner.append(createElement('div', { class: 'hazard-line' },
+      createIcon('warning', { size: 14 }),
+      createElement('span', { class: 'grow' }, t('popup.hazardLowBandwidth', { kbps: slowHazard.throttleKbps ?? 0, name: truncateText(slowHazard.ruleName, 28) })),
+      createElement('a', {
+        href: '#', class: 'hazard-link',
+        onclick: (e: Event) => {
+          e.preventDefault();
+          void openPanel({ rule: slowHazard.ruleId });
+        },
+      }, t('popup.hazardOpenRule')),
+    ));
+  }
+}
+
+/** Requisições pausadas por breakpoint agora (em qualquer aba). */
+async function getBreakpointPauseCount(): Promise<number> {
+  const message: RuntimeMessage = { type: 'getBreakpointPauses' };
+  const pauses = await chrome.runtime.sendMessage(message).catch(() => undefined) as BreakpointPause[] | undefined;
+  return Array.isArray(pauses) ? pauses.length : 0;
 }
 
 /** "Zerar": depois de confirmar, os atrasos ≥1 s dessas regras (e dos passos da sequência) viram 0. */
@@ -518,6 +554,13 @@ function addPopupEventListeners(): void {
   getElementById('open-panel').addEventListener('click', () => void openPanel());
 }
 
+/** Pausas do breakpoint chegam por mensagem do service worker (ficam só na memória dele). */
+function watchBreakpointPauses(): void {
+  chrome.runtime.onMessage.addListener((message: RuntimeMessage) => {
+    if (message.type === 'breakpointPausesChanged') void renderHazardBanner();
+  });
+}
+
 /** Tudo ao vivo: regras, grupos, configurações, ambientes, LGPD, log, escuta e CDP. */
 function watchStorageChanges(): void {
   chrome.storage.onChanged.addListener((changes) => {
@@ -558,6 +601,7 @@ async function initPopup(): Promise<void> {
 
   addPopupEventListeners();
   watchStorageChanges();
+  watchBreakpointPauses();
   watchCapturedExchanges();
   await renderPopupContent();
   // Idioma trocado nas Configurações com o popup aberto: redesenha no idioma novo.

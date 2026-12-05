@@ -1,9 +1,11 @@
 import { t } from './i18n';
 import { isUrlMatchType } from './match';
+import { BREAKPOINT_TIMEOUT_MAX_SECONDS } from './breakpoint-edit';
 import { parseStatusFilter } from './response-sequence';
+import { THROTTLE_KBPS_MAX, THROTTLE_KBPS_MIN } from './throttle';
 import type {
   BodyAction, CurlRequest, HeaderEntry, JsonPatchOperation, NameValueCondition, NameValueOperation, NetworkFailureReason,
-  RequestChanges, ResponseSequence, ResponseSequenceStep, Rule, RuleMode,
+  RequestChanges, ResponseSequence, ResponseSequenceStep, Rule, RuleBreakpoint, RuleMode,
 } from './types';
 
 export const NETWORK_FAILURE_REASONS: NetworkFailureReason[] = ['failed', 'offline', 'timeout', 'refused', 'blocked', 'hang'];
@@ -118,6 +120,14 @@ export function getRuleValidationErrors(rule: Rule): string[] {
     errors.push(t('validation.whenStatusInvalid'));
   }
   if (rule.sequence) errors.push(...getSequenceErrors(rule.sequence));
+  const throttleKbps = rule.response.throttleKbps;
+  if (throttleKbps !== undefined && (!Number.isInteger(throttleKbps) || throttleKbps < THROTTLE_KBPS_MIN || throttleKbps > THROTTLE_KBPS_MAX)) {
+    errors.push(t('validation.throttleRange', { max: THROTTLE_KBPS_MAX }));
+  }
+  const timeoutSeconds = rule.breakpoint?.timeoutSeconds;
+  if (timeoutSeconds !== undefined && (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > BREAKPOINT_TIMEOUT_MAX_SECONDS)) {
+    errors.push(t('validation.breakpointTimeoutRange', { max: BREAKPOINT_TIMEOUT_MAX_SECONDS }));
+  }
   if (rule.scope.type === 'tab' && rule.scope.tabId < 0 && rule.enabled) {
     errors.push(t('validation.tabClosed'));
   }
@@ -223,6 +233,21 @@ function convertToRequestChanges(value: unknown): RequestChanges | undefined | n
   return { redirectUrl: isString(value.redirectUrl) ? value.redirectUrl : '', headers, queryParams, body };
 }
 
+/** undefined = ausente ou sem nenhuma pausa marcada; null = malformado (a regra é recusada). */
+function convertToRuleBreakpoint(value: unknown): RuleBreakpoint | undefined | null {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) return null;
+  const { onRequest, onResponse, timeoutSeconds } = value;
+  if ((onRequest !== undefined && typeof onRequest !== 'boolean') || (onResponse !== undefined && typeof onResponse !== 'boolean')
+    || (timeoutSeconds !== undefined && typeof timeoutSeconds !== 'number')) return null;
+  if (!onRequest && !onResponse) return undefined;
+  return {
+    onRequest: onRequest === true,
+    onResponse: onResponse === true,
+    ...(typeof timeoutSeconds === 'number' ? { timeoutSeconds } : {}),
+  };
+}
+
 function convertToCurlRequest(value: unknown): CurlRequest | undefined {
   if (!isRecord(value) || !isString(value.url) || !isString(value.method)) return undefined;
   const headers = convertToHeaderEntries(value.headers);
@@ -264,7 +289,9 @@ export function convertImportedDataToRule(data: unknown): Rule | undefined {
   const requestHeaders = convertToNameValueConditions(match.requestHeaders);
   const queryParams = convertToNameValueConditions(match.queryParams);
   const sequence = convertToResponseSequence(data.sequence);
-  if (requestHeaders === null || queryParams === null || sequence === null) return undefined;
+  const breakpoint = convertToRuleBreakpoint(data.breakpoint);
+  if (requestHeaders === null || queryParams === null || sequence === null || breakpoint === null) return undefined;
+  if (response.throttleKbps !== undefined && typeof response.throttleKbps !== 'number') return undefined;
   if ((match.probability !== undefined && typeof match.probability !== 'number')
     || (response.whenStatus !== undefined && !isString(response.whenStatus))) return undefined;
 
@@ -300,9 +327,11 @@ export function convertImportedDataToRule(data: unknown): Rule | undefined {
       headers,
       body,
       ...(mode === 'modify' && isString(response.whenStatus) && response.whenStatus.trim() ? { whenStatus: response.whenStatus.trim() } : {}),
+      ...(mode !== 'fail' && typeof response.throttleKbps === 'number' && response.throttleKbps > 0 ? { throttleKbps: response.throttleKbps } : {}),
     },
     delayMs,
     ...(sequence ? { sequence } : {}),
+    ...(breakpoint ? { breakpoint } : {}),
     ...(convertToCurlRequest(data.curl) ? { curl: convertToCurlRequest(data.curl) } : {}),
     createdAt: typeof data.createdAt === 'number' ? data.createdAt : now,
     updatedAt: now,

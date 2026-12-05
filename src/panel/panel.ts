@@ -51,13 +51,14 @@ import { initEnvironmentSelector, renderEnvironmentSelector } from './environmen
 import { ENVIRONMENTS_SECTION_ID } from './environments-settings';
 import { convertImportedDataToEnvironments } from '../shared/environments';
 import { type OpenTabOption, renderRuleEditor } from './rule-editor';
+import { initBreakpointView, redrawBreakpointView, setBreakpointViewVisible } from './breakpoint-view';
 
 /** Formato do arquivo exportado (o identificador antigo continua, para importar exportações anteriores). */
 const EXPORT_FORMAT = 'webhutt-rules';
 const EXPORT_VERSION = 2;
 const NO_GROUP_KEY = '';
 
-type PanelView = 'rules' | 'listen' | 'log' | 'settings' | 'help';
+type PanelView = 'rules' | 'listen' | 'log' | 'settings' | 'help' | 'pauses';
 
 /** Colunas da tabela do log (guarda a chave, não o texto: o idioma pode mudar com o painel aberto). */
 const LOG_COLUMN_KEYS: TranslationKey[] = [
@@ -550,7 +551,7 @@ let dismissedHazardsKey: string | undefined;
 const MAX_HAZARD_NAMES = 4;
 
 function getHazardsKey(hazards: RuleHazard[]): string {
-  return hazards.map((h) => `${h.ruleId}:${h.kind}:${h.delayMs ?? ''}`).join('|');
+  return hazards.map((h) => `${h.ruleId}:${h.kind}:${h.delayMs ?? ''}:${h.throttleKbps ?? ''}`).join('|');
 }
 
 function getCurrentRuleHazards(): RuleHazard[] {
@@ -565,6 +566,8 @@ function getHazardSummaryText(hazards: RuleHazard[]): string {
   if (delayCount) parts.push(delayCount === 1 ? t('panel.hazardDelayOne') : t('panel.hazardDelayMany', { count: delayCount }));
   if (failCount && delayCount) parts.push(failCount === 1 ? t('panel.hazardFailOne') : t('panel.hazardFailMany', { count: failCount }));
   if (failCount && !delayCount) parts.push(failCount === 1 ? t('panel.hazardFailOnlyOne') : t('panel.hazardFailOnlyMany', { count: failCount }));
+  const slowCount = hazards.filter((h) => h.kind === 'lowBandwidth').length;
+  if (slowCount) parts.push(slowCount === 1 ? t('panel.hazardSlowOne') : t('panel.hazardSlowMany', { count: slowCount }));
   return parts.join(', ');
 }
 
@@ -585,7 +588,7 @@ function renderRuleHazardBanner(): void {
   const ruleLinks = ruleEntries.slice(0, MAX_HAZARD_NAMES).map((ruleHazards) => {
     const title = ruleHazards.map((h) => (h.kind === 'highDelay'
       ? t('panel.hazardDelayTitle', { delay: h.delayMs ?? 0 })
-      : t('panel.hazardFailTitle'))).join(' · ');
+      : h.kind === 'lowBandwidth' ? t('panel.hazardSlowTitle', { kbps: h.throttleKbps ?? 0 }) : t('panel.hazardFailTitle'))).join(' · ');
     return createElement('button', {
       class: 'hazard-rule', type: 'button', title,
       onclick: () => {
@@ -726,6 +729,8 @@ function trimEmptyEntries(rule: Rule): Rule {
   else cleaned.response.whenStatus = cleaned.response.whenStatus.trim();
   if (cleaned.sequence?.steps.length) cleaned.sequence.steps.forEach((step) => removeBlankJsonOperations(step.body));
   else delete cleaned.sequence;
+  if (cleaned.mode === 'fail' || !cleaned.response.throttleKbps) delete cleaned.response.throttleKbps;
+  if (!cleaned.breakpoint?.onRequest && !cleaned.breakpoint?.onResponse) delete cleaned.breakpoint;
   delete cleaned.groupVariables;
   delete cleaned.environmentVariables;
   return cleaned;
@@ -927,6 +932,8 @@ function switchView(view: PanelView): void {
   getElementById('log-view').classList.toggle('hidden', view !== 'log');
   getElementById('settings-view').classList.toggle('hidden', view !== 'settings');
   getElementById('help-view').classList.toggle('hidden', view !== 'help');
+  getElementById('pauses-view').classList.toggle('hidden', view !== 'pauses');
+  setBreakpointViewVisible(view === 'pauses');
   if (view === 'log') void renderLog();
   const params = new URLSearchParams(location.search);
   if (view === 'rules') params.delete('view');
@@ -1070,7 +1077,7 @@ function showPanelTarget(params: URLSearchParams, options: { isInitialLoad: bool
   const ruleId = params.get('rule');
   const newForTab = params.get('newForTab');
   const view = params.get('view');
-  if (view === 'listen' || view === 'log' || view === 'settings' || view === 'help') {
+  if (view === 'listen' || view === 'log' || view === 'settings' || view === 'help' || view === 'pauses') {
     switchView(view);
     if (options.isInitialLoad) renderEmptyEditor();
     return;
@@ -1108,6 +1115,7 @@ function redrawPanelInCurrentLanguage(): void {
   redrawListenView();
   void renderSettingsView();
   renderHelpView();
+  redrawBreakpointView();
 }
 
 /** Botão-escudo "LGPD" do cabeçalho: verde com a máscara ligada; o título explica o estado. */
@@ -1235,6 +1243,7 @@ async function initPanel(): Promise<void> {
     },
     onExchangeCountChanged: setListenTabCount,
   });
+  await initBreakpointView({ showPausesView: () => switchView('pauses') });
   void refreshLogTabCount();
   void getListenState().then((state) => setListenTabRecording(state.active));
   // Menu "⋯" do grupo: fecha com clique fora ou Esc.

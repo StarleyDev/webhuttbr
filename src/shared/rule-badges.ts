@@ -32,5 +32,11 @@ export function createRuleBehaviorBadges(rule: Rule): HTMLElement[] {
     const count = (rule.match.requestHeaders?.length ?? 0) + (rule.match.queryParams?.length ?? 0);
     badges.push(createElement('span', { class: 'badge', title: t('badge.entryConditionsTitle', { count }) }, t('badge.entryConditions', { count })));
   }
+  if (rule.breakpoint && (rule.breakpoint.onRequest || rule.breakpoint.onResponse)) {
+    badges.push(createElement('span', { class: 'badge badge-breakpoint', title: t('badge.breakpointTitle') }, '⏸'));
+  }
+  if (rule.mode !== 'fail' && rule.response.throttleKbps) {
+    badges.push(createElement('span', { class: 'badge', title: t('badge.throttleTitle', { kbps: rule.response.throttleKbps }) }, `${rule.response.throttleKbps} kbps`));
+  }
   return badges;
 }

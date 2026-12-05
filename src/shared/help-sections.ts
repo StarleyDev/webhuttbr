@@ -50,6 +50,10 @@ export const HELP_SECTIONS: HelpSection[] = [
     itemKeys: ['help.listsHazard', 'help.listsFilters', 'help.listsSearch', 'help.listsCounters'],
   },
   {
+    id: 'breakpoint', icon: 'pause', tone: 'guard', titleKey: 'help.breakpointTitle', paragraphKeys: ['help.breakpointText'],
+    itemKeys: ['help.breakpointPause', 'help.breakpointThrottle'],
+  },
+  {
     id: 'listen', icon: 'radio', tone: 'incoming', titleKey: 'help.listenTitle', paragraphKeys: ['help.listenText'],
     itemKeys: ['help.listenStart', 'help.listenCreate', 'help.listenLimits'],
   },

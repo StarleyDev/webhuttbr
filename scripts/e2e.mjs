@@ -40,6 +40,10 @@ const server = http.createServer((req, res) => {
     const code = Number(url.searchParams.get('code') ?? 200);
     res.writeHead(code, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ code }));
+  } else if (url.pathname === '/api/big') {
+    // ~20 KB para o limite de banda (a 50 kbps leva ~3,2 s).
+    res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('x'.repeat(20000));
   } else if (url.pathname === '/api/echo') {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ cookie: req.headers.cookie ?? null, ua: req.headers['user-agent'], method: req.method }));
@@ -789,6 +793,162 @@ try {
     await worker.evaluate(() => chrome.storage.local.remove('webhutt.environments'));
   }
 
+  // ── Breakpoint (pausar e editar, motor CDP) e limite de banda (os dois motores) ──
+  {
+    const slowRule = (engine) => makeRule({
+      name: `lenta ${engine}`, engine, match: { url: '/api/big', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'none' }, throttleKbps: 50 },
+    });
+    const measureSlowFetch = (page) => page.evaluate(async () => {
+      const startedAt = performance.now();
+      const response = await fetch('/api/big');
+      const headersMs = performance.now() - startedAt;
+      const text = await response.text();
+      return { headersMs: Math.round(headersMs), totalMs: Math.round(performance.now() - startedAt), size: text.length };
+    });
+    await setRules([slowRule('page')]);
+    const slowPage = await browser.newPage();
+    await slowPage.goto(`${origin}/page?aba=lenta`);
+    await delay(300);
+    const pageSlow = await measureSlowFetch(slowPage);
+    check('limite de banda/página: fetch de ~20 KB a 50 kbps leva ~3 s, headers antes do body',
+      pageSlow.size === 20000 && pageSlow.totalMs >= 2800 && pageSlow.totalMs < 5500 && pageSlow.headersMs < 1500, JSON.stringify(pageSlow));
+    const xhrSlow = await slowPage.evaluate(() => new Promise((resolve) => {
+      const xhr = new XMLHttpRequest();
+      const startedAt = performance.now();
+      const loadedSteps = [];
+      xhr.open('GET', '/api/big');
+      xhr.onprogress = (e) => loadedSteps.push(e.loaded);
+      xhr.onload = () => resolve({ totalMs: Math.round(performance.now() - startedAt), progressCount: loadedSteps.length, firstLoaded: loadedSteps[0], size: xhr.responseText.length });
+      xhr.send();
+    }));
+    check('limite de banda/página: XHR dispara progress aos poucos antes do load',
+      xhrSlow.size === 20000 && xhrSlow.totalMs >= 2800 && xhrSlow.progressCount >= 10 && xhrSlow.firstLoaded < 20000, JSON.stringify(xhrSlow));
+
+    await setRules([slowRule('cdp')]);
+    await delay(800);
+    const cdpSlow = await measureSlowFetch(slowPage);
+    check('limite de banda/CDP: resposta segura pelo tempo do limite (~3 s)',
+      cdpSlow.size === 20000 && cdpSlow.totalMs >= 2800 && cdpSlow.totalMs < 5500, JSON.stringify(cdpSlow));
+
+    // Breakpoint: na volta (edita status e body), na ida (edita URL e body), abortar e timeout.
+    const breakpointRule = (name, url, breakpoint) => makeRule({
+      name, engine: 'cdp', match: { url, matchType: 'contains', methods: [] }, breakpoint,
+    });
+    await setRules([
+      breakpointRule('bp volta', '/api/data?bp=resp', { onRequest: false, onResponse: true, timeoutSeconds: 30 }),
+      breakpointRule('bp ida', '/api/inspect?bp=req', { onRequest: true, onResponse: false, timeoutSeconds: 30 }),
+      breakpointRule('bp abortar', '/api/data?bp=abort', { onRequest: true, onResponse: false, timeoutSeconds: 30 }),
+      breakpointRule('bp timeout', '/api/data?bp=timeout', { onRequest: false, onResponse: true, timeoutSeconds: 1 }),
+    ]);
+    await delay(800);
+    const slowTabId = await getTabId('aba=lenta');
+    const pausesPanel = await browser.newPage();
+    await pausesPanel.setViewport({ width: 1400, height: 1000 });
+    const pausesPanelErrors = [];
+    pausesPanel.on('pageerror', (e) => pausesPanelErrors.push(e.message));
+    await pausesPanel.goto(`chrome-extension://${extensionId}/panel.html?view=pauses`);
+    await delay(300);
+    const setBreakpointField = (page, field, value) => page.$eval(`.breakpoint-editor [data-breakpoint-field="${field}"]`, (el, v) => {
+      el.value = v;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    }, value);
+
+    await slowPage.evaluate(() => {
+      window.__bpResponse = fetch('/api/data?bp=resp').then(async (r) => ({ status: r.status, body: await r.text() }));
+    });
+    await pausesPanel.waitForSelector('.breakpoint-editor [data-breakpoint-field="status"]', { timeout: 5000 }).catch(() => undefined);
+    const pauseShown = await pausesPanel.evaluate(() => ({
+      items: document.querySelectorAll('.breakpoint-item').length,
+      tabCount: document.querySelector('.view-tabs .btn[data-view="pauses"]')?.dataset.count,
+      tabHidden: document.querySelector('.view-tabs .btn[data-view="pauses"]')?.classList.contains('hidden'),
+      body: document.querySelector('.breakpoint-editor [data-breakpoint-field="body"]')?.value,
+    }));
+    check('breakpoint: pausa na volta aparece no painel com a resposta real', pauseShown.items === 1 && pauseShown.tabCount === '1'
+      && !pauseShown.tabHidden && pauseShown.body?.includes('"Ana"'), JSON.stringify(pauseShown));
+    await pausesPanel.screenshot({ path: path.join(screenshotDir, 'pausas.png') });
+    await setBreakpointField(pausesPanel, 'status', '202');
+    await setBreakpointField(pausesPanel, 'body', '{"editado":true}');
+    await pausesPanel.click('.breakpoint-editor [data-breakpoint-action="edit"]');
+    const editedResponse = await slowPage.evaluate(() => window.__bpResponse);
+    check('breakpoint/volta: status e body editados chegam à página', editedResponse.status === 202 && editedResponse.body === '{"editado":true}',
+      JSON.stringify(editedResponse));
+
+    await slowPage.evaluate(() => {
+      window.__bpRequest = fetch('/api/inspect?bp=req', { method: 'POST', body: 'original' }).then((r) => r.json());
+    });
+    await pausesPanel.waitForSelector('.breakpoint-editor [data-breakpoint-field="url"]', { timeout: 5000 }).catch(() => undefined);
+    await setBreakpointField(pausesPanel, 'url', `${origin}/api/v2/inspect?bp=req`);
+    await setBreakpointField(pausesPanel, 'body', 'editado');
+    await pausesPanel.click('.breakpoint-editor [data-breakpoint-action="edit"]');
+    const editedRequest = await slowPage.evaluate(() => window.__bpRequest);
+    check('breakpoint/ida: URL e body editados vão ao servidor', editedRequest.path === '/api/v2/inspect' && editedRequest.body === 'editado',
+      JSON.stringify(editedRequest));
+
+    // Abortar com o painel fechado: o ícone mostra ⏸ até alguém decidir.
+    await pausesPanel.close();
+    await slowPage.evaluate(() => {
+      window.__bpAbort = fetch('/api/data?bp=abort').then(() => 'respondeu', (error) => error.name);
+    });
+    await delay(700);
+    const pausedBadge = await worker.evaluate((tabId) => chrome.action.getBadgeText({ tabId }), slowTabId);
+    const abortPanel = await browser.newPage();
+    abortPanel.on('pageerror', (e) => pausesPanelErrors.push(e.message));
+    await abortPanel.goto(`chrome-extension://${extensionId}/panel.html`);
+    await abortPanel.waitForSelector('#breakpoint-banner:not(.hidden)', { timeout: 3000 }).catch(() => undefined);
+    const bannerText = await abortPanel.$eval('#breakpoint-banner', (el) => el.textContent);
+    await abortPanel.click('#breakpoint-banner .breakpoint-banner-open');
+    await abortPanel.waitForSelector('.breakpoint-editor [data-breakpoint-action="abort"]', { timeout: 3000 }).catch(() => undefined);
+    await abortPanel.click('.breakpoint-editor [data-breakpoint-action="abort"]');
+    const abortResult = await slowPage.evaluate(() => window.__bpAbort);
+    await delay(200);
+    const badgeAfterAbort = await worker.evaluate((tabId) => chrome.action.getBadgeText({ tabId }), slowTabId);
+    check('breakpoint: com o painel fechado o ícone mostra ⏸; a faixa abre as pausas',
+      pausedBadge === '⏸' && bannerText.includes('1 requisição pausada') && badgeAfterAbort !== '⏸', JSON.stringify({ pausedBadge, bannerText, badgeAfterAbort }));
+    check('breakpoint: abortar derruba a requisição na página', abortResult === 'TypeError', abortResult);
+
+    const timeoutResult = await slowPage.evaluate(async () => {
+      const startedAt = performance.now();
+      const body = await fetch('/api/data?bp=timeout').then((r) => r.json());
+      return { ms: Math.round(performance.now() - startedAt), name: body.user?.name };
+    });
+    await delay(200);
+    const pausesAfterTimeout = await abortPanel.$$eval('.breakpoint-item', (items) => items.length);
+    check('breakpoint: sem decisão, segue sem mudar quando o tempo acaba', timeoutResult.name === 'Ana' && timeoutResult.ms >= 900
+      && pausesAfterTimeout === 0, JSON.stringify({ timeoutResult, pausesAfterTimeout }));
+    check('breakpoint: painel sem erros de JavaScript', pausesPanelErrors.length === 0, pausesPanelErrors.join(' | '));
+    await abortPanel.close();
+
+    // Editor: card "Pausar para editar" (aviso no motor página) e campo de limite com presets.
+    const editorRule = makeRule({ name: 'editor bp', match: { url: '/api/x', matchType: 'contains', methods: [] },
+      breakpoint: { onRequest: true, onResponse: false }, response: { headers: [], body: { type: 'none' }, throttleKbps: 50 } });
+    await setRules([editorRule]);
+    const editorPanel = await browser.newPage();
+    await editorPanel.setViewport({ width: 1400, height: 1200 });
+    const editorErrors = [];
+    editorPanel.on('pageerror', (e) => editorErrors.push(e.message));
+    await editorPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${editorRule.id}`);
+    await editorPanel.waitForSelector('.breakpoint-rule-card', { timeout: 3000 }).catch(() => undefined);
+    const editorState = await editorPanel.evaluate(() => ({
+      warning: document.querySelector('.breakpoint-rule-note')?.textContent ?? '',
+      onRequest: document.querySelector('[data-breakpoint-option="onRequest"]')?.checked,
+      presetActive: document.querySelector('[data-throttle-preset="50"]')?.classList.contains('active'),
+      hazard: document.getElementById('hazard-banner')?.textContent ?? '',
+    }));
+    await editorPanel.$eval('.throttle-field', (el) => el.scrollIntoView());
+    await editorPanel.screenshot({ path: path.join(screenshotDir, 'editor-breakpoint.png') });
+    await editorPanel.click('[data-throttle-preset="1500"]');
+    await delay(1600);
+    const savedThrottle = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'][0].response.throttleKbps);
+    check('editor: breakpoint avisa no motor página; preset de banda marcado e salvo; aviso de conexão lenta',
+      editorState.warning.includes('motor CDP') && editorState.onRequest && editorState.presetActive && savedThrottle === 1500
+      && editorState.hazard.includes('limite de banda baixo'), JSON.stringify({ editorState, savedThrottle }));
+    check('editor/breakpoint: sem erros de JavaScript', editorErrors.length === 0, editorErrors.join(' | '));
+    await editorPanel.close();
+    await slowPage.close();
+    await setRules([]);
+  }
+
   // HAR do DevTools → mocks num grupo novo desligado; editor com lista longa rola depois de 6 linhas.
   const harPath = path.join(userDataDir, 'tela.har');
   await writeFile(harPath, JSON.stringify({ log: { entries: [
@@ -1170,7 +1330,7 @@ try {
   await delay(500);
   const panelInEnglish = await ui.evaluate(async () => ({
     lang: document.documentElement.lang,
-    tabs: [...document.querySelectorAll('.view-tabs .btn')].map((b) => b.textContent.trim()),
+    tabs: [...document.querySelectorAll('.view-tabs .btn:not(.hidden)')].map((b) => b.textContent.trim()),
     search: document.getElementById('rule-search').placeholder,
     credit: document.querySelector('.made-by')?.textContent,
     settingsTitle: document.querySelector('#settings-view h2')?.textContent,

@@ -169,6 +169,12 @@ export interface Rule {
      * (`500`, `502-504`, `5xx`, separados por vírgula). Ausente = qualquer status.
      */
     whenStatus?: string;
+    /**
+     * Limite de banda em kbps (kilobits/s): o body chega aos poucos, como numa conexão lenta.
+     * Só no modify/mock. Ausente = sem limite. Motor página: entrega em pedaços; CDP: segura a
+     * resposta pelo tempo que ela levaria (o Fetch.fulfillRequest entrega tudo de uma vez).
+     */
+    throttleKbps?: number;
   };
   delayMs: number;
   /** Respostas diferentes a cada chamada (2ª, 3ª…). Ausente = sempre a mesma. */
@@ -186,6 +192,18 @@ export interface Rule {
   curl?: CurlRequest;
   createdAt: number;
   updatedAt: number;
+  /** Pausa a requisição para o usuário editar ao vivo (só no motor CDP). Ausente = não pausa. */
+  breakpoint?: RuleBreakpoint;
+}
+
+/** Breakpoint da regra: onde pausar e quanto esperar a decisão do usuário. */
+export interface RuleBreakpoint {
+  /** Na ida: editar método, URL, headers e body antes de sair (só quando a requisição vai ao servidor). */
+  onRequest: boolean;
+  /** Na volta: editar status, headers e body antes de a página receber. */
+  onResponse: boolean;
+  /** Sem decisão nesse tempo, segue sozinha. Ausente = BREAKPOINT_DEFAULT_TIMEOUT_SECONDS. */
+  timeoutSeconds?: number;
 }
 
 /**
@@ -290,7 +308,13 @@ export type RuntimeMessage =
   /** Popup → service worker: abrir o painel (ou focar o já aberto) mostrando o destino. */
   | { type: 'openPanelWithTarget'; query: Record<string, string> }
   /** Service worker → painel já aberto: mostrar uma regra, criar regra ou trocar de aba (sem recarregar). */
-  | { type: 'showPanelTarget'; targetTabId: number; query: Record<string, string> };
+  | { type: 'showPanelTarget'; targetTabId: number; query: Record<string, string> }
+  /** Painel/popup → service worker: requisições pausadas por breakpoint agora. */
+  | { type: 'getBreakpointPauses' }
+  /** Painel → service worker: decisão sobre uma pausa (continuar, editar, abortar). */
+  | { type: 'resolveBreakpointPause'; pauseId: string; decision: BreakpointDecision }
+  /** Service worker → painel/popup: a lista de pausas mudou. */
+  | { type: 'breakpointPausesChanged'; pauses: BreakpointPause[] };
 
 /**
  * O que o motor página recebe de cada regra. Vai para o mundo da página (o JS do site
@@ -384,3 +408,48 @@ export interface PageCapturePayload {
   exchange: Omit<CapturedExchange, 'id' | 'tabId'>;
   bodies: Omit<CapturedExchangeBodies, 'id'>;
 }
+
+// ───────────────────────────── breakpoint (pausar e editar) ─────────────────────────────
+
+export type BreakpointStage = 'request' | 'response';
+
+/** A requisição como vai sair (na ida), editável na pausa. */
+export interface BreakpointRequestData {
+  method: string;
+  url: string;
+  headers: HeaderEntry[];
+  /** Body em texto; ausente = sem body (ou não é texto: segue o original). */
+  body?: string;
+}
+
+/** A resposta como a página vai receber (na volta), editável na pausa. */
+export interface BreakpointResponseData {
+  status: number;
+  headers: HeaderEntry[];
+  /** Body em texto. Binário ou grande demais: vazio e `isBodyEditable` false (segue o original). */
+  body: string;
+  isBodyEditable: boolean;
+}
+
+/** Requisição pausada por um breakpoint, como o painel mostra. */
+export interface BreakpointPause {
+  /** `<aba>:<requestId do Fetch>`. */
+  id: string;
+  tabId: number;
+  stage: BreakpointStage;
+  ruleId: string;
+  ruleName: string;
+  pausedAt: number;
+  /** Quando segue sozinha (timeout). */
+  expiresAt: number;
+  request: BreakpointRequestData;
+  /** Só na volta. */
+  response?: BreakpointResponseData;
+}
+
+/** O que fazer com a pausa. `continue` = sem mudar (também o que o timeout faz). */
+export type BreakpointDecision =
+  | { action: 'continue' }
+  | { action: 'abort' }
+  | { action: 'editRequest'; request: BreakpointRequestData }
+  | { action: 'editResponse'; response: BreakpointResponseData };

@@ -5,6 +5,15 @@
  */
 import { decodeBase64ToBytes, encodeBytesToBase64, encodeTextToBase64 } from '../shared/base64';
 import {
+  BREAKPOINT_BODY_LIMIT,
+  buildContinueRequestParams,
+  buildEditedResponse,
+  getBreakpointPauseId,
+  getBreakpointTimeoutMs,
+  isBreakpointActive,
+  parseBreakpointPauseId,
+} from '../shared/breakpoint-edit';
+import {
   NULL_BODY_STATUSES,
   applyBodyAction,
   buildMockBody,
@@ -20,10 +29,15 @@ import { applyRequestChanges, hasRequestChanges } from '../shared/request-transf
 import { getCdpStatus, saveCdpStatus } from '../shared/storage';
 import { getRuleModes, isResponseStatusAccepted, resolveRuleForHit } from '../shared/response-sequence';
 import { renderRuleTemplates } from '../shared/template';
-import type { CdpErrorInfo, CdpStatus, HeaderEntry, HitChange, NetworkFailureReason, Rule } from '../shared/types';
+import { getThrottleDurationMs, isThrottleActive } from '../shared/throttle';
+import type {
+  BreakpointDecision, BreakpointPause, BreakpointRequestData, BreakpointResponseData, CdpErrorInfo, CdpStatus, HeaderEntry,
+  HitChange, NetworkFailureReason, Rule,
+} from '../shared/types';
 import { isListeningOnTab } from '../shared/page-rules';
 import type { ListenState } from '../shared/types';
 import { clearPendingRequestsForTab, getCachedListenState, markNetworkRequestModified, processNetworkEvent } from './capture-recorder';
+import { dropBreakpointPausesForTab, settleBreakpointPause, waitForBreakpointDecision } from './breakpoint-pauses';
 import { saveRuleHit } from './hit-log';
 import { getCachedRules, getCachedSettings } from './rules-cache';
 
@@ -86,7 +100,9 @@ function getCdpRulesForTab(rules: Rule[], tabId: number): Rule[] {
  * resposta) pausa na volta.
  */
 function isRulePausingOnRequest(rule: Rule): boolean {
-  return getRuleModes(rule).some((mode) => mode !== 'modify') || hasRequestChanges(rule.request);
+  return getRuleModes(rule).some((mode) => mode !== 'modify') || hasRequestChanges(rule.request)
+    // Breakpoint na ida: precisa parar antes de a requisição sair.
+    || (isBreakpointActive(rule.breakpoint) && rule.breakpoint.onRequest);
 }
 
 /** Padrões do Fetch.enable: cada regra pausa na etapa em que age (ver isRulePausingOnRequest). */
@@ -209,50 +225,77 @@ async function continuePausedRequest(tabId: number, requestId: string, intercept
     .catch(() => undefined);
 }
 
-interface FulfillResult {
+/**
+ * Resposta pronta para o Fetch.fulfillRequest, montada pela regra antes do atraso, do limite de
+ * banda e da pausa do breakpoint (que pode trocá-la).
+ */
+interface PreparedResponse {
   status: number;
+  statusPhrase?: string;
+  headers: HeaderEntry[];
+  /** undefined = sem body. */
+  bodyBase64?: string;
+  /** Body em texto (só quando é texto e cabe no limite da pausa): o que a pausa mostra para editar. */
+  bodyText?: string;
+  /** Tamanho do body, para o limite de banda. */
+  bodyBytes: number;
+  /**
+   * A regra alterou algo (ou tem atraso/limite). false = só foi lida para a pausa: sem edição,
+   * a resposta segue como veio do servidor.
+   */
+  isChangedByRule: boolean;
   change: HitChange;
 }
 
-async function fulfillWithMock(tabId: number, params: FetchRequestPausedParams, rule: Rule): Promise<FulfillResult> {
+function getBase64ByteLength(base64: string): number {
+  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+  return Math.max(0, Math.floor((base64.length * 3) / 4) - padding);
+}
+
+function buildMockResponse(params: FetchRequestPausedParams, rule: Rule): PreparedResponse {
   const body = buildMockBody(rule.response.body);
   const status = rule.response.status ?? 200;
-  const headers = mergeResponseHeaders([], rule, {
-    bodyChanged: true,
-    finalBody: body,
-    requestOrigin: getHeaderValue(params.request.headers, 'Origin'),
-  });
-  await waitForDelay(rule.delayMs);
-  await sendCdpCommand(tabId, 'Fetch.fulfillRequest', {
-    requestId: params.requestId,
-    responseCode: status,
-    responsePhrase: getStatusText(status) || undefined,
-    responseHeaders: headers,
-    body: NULL_BODY_STATUSES.has(status) ? undefined : encodeTextToBase64(body),
-  });
-  return { status, change: buildHitChange({ finalBody: body }) };
+  const bytes = new TextEncoder().encode(body);
+  return {
+    status,
+    statusPhrase: getStatusText(status) || undefined,
+    headers: mergeResponseHeaders([], rule, {
+      bodyChanged: true,
+      finalBody: body,
+      requestOrigin: getHeaderValue(params.request.headers, 'Origin'),
+    }),
+    bodyBase64: encodeBytesToBase64(bytes),
+    bodyText: body,
+    bodyBytes: bytes.byteLength,
+    isChangedByRule: true,
+    change: buildHitChange({ finalBody: body }),
+  };
 }
 
 /**
- * Modify: lê o body real, aplica a regra e devolve. Retorna o status final e o antes × depois
- * (ou undefined se não alterou).
+ * Modify: lê o body real e aplica a regra. undefined = nada a fazer (a resposta segue como veio).
+ * Com `isNeededForPause`, lê a resposta mesmo sem alteração da regra, para o breakpoint mostrar.
  */
-async function fulfillWithModifiedResponse(
+async function buildModifiedResponse(
   tabId: number,
   params: FetchRequestPausedParams,
   rule: Rule,
-): Promise<FulfillResult | undefined> {
+  isNeededForPause: boolean,
+): Promise<PreparedResponse | undefined> {
   const originalStatus = params.responseStatusCode ?? 200;
   // Redirecionamento: o navegador precisa seguir o Location original.
   if (originalStatus >= 300 && originalStatus < 400) return undefined;
   // Fora do "só alterar quando": a resposta segue como veio do servidor.
-  if (!isResponseStatusAccepted(rule, originalStatus)) return undefined;
+  const isAccepted = isResponseStatusAccepted(rule, originalStatus);
 
   // Ação de texto em resposta binária (imagem, PDF, fonte) corromperia o conteúdo: só aplica em texto.
   const contentType = params.responseHeaders?.find((h) => h.name.toLowerCase() === 'content-type')?.value ?? '';
-  const changesBody = isTextBodyAction(rule.response.body) && (contentType === '' || isTextMimeType(contentType));
-  const changesMeta = rule.response.status !== undefined || rule.response.headers.length > 0;
-  if (!changesBody && !changesMeta && rule.delayMs === 0) return undefined;
+  const isTextResponse = contentType === '' || isTextMimeType(contentType);
+  const changesBody = isAccepted && isTextBodyAction(rule.response.body) && isTextResponse;
+  const changesMeta = isAccepted && (rule.response.status !== undefined || rule.response.headers.length > 0);
+  const isChangedByRule = changesBody || changesMeta
+    || (isAccepted && (rule.delayMs > 0 || isThrottleActive(rule.response.throttleKbps)));
+  if (!isChangedByRule && !isNeededForPause) return undefined;
 
   const { body: rawBody, base64Encoded } = await sendCdpCommand<{ body: string; base64Encoded: boolean }>(
     tabId, 'Fetch.getResponseBody', { requestId: params.requestId },
@@ -261,8 +304,11 @@ async function fulfillWithModifiedResponse(
   let bodyBase64 = base64Encoded ? rawBody : encodeTextToBase64(rawBody);
   let originalText: string | undefined;
   let finalText: string | undefined;
-  if (changesBody) {
+  if (changesBody || (isNeededForPause && isTextResponse)) {
     originalText = base64Encoded ? new TextDecoder().decode(decodeBase64ToBytes(rawBody)) : rawBody;
+    finalText = originalText;
+  }
+  if (changesBody && originalText !== undefined) {
     try {
       finalText = applyBodyAction(originalText, rule.response.body);
       bodyBase64 = encodeBytesToBase64(new TextEncoder().encode(finalText));
@@ -272,17 +318,37 @@ async function fulfillWithModifiedResponse(
     }
   }
 
-  const status = rule.response.status ?? originalStatus;
-  const headers = mergeResponseHeaders(params.responseHeaders ?? [], rule, { bodyChanged: true });
-  await waitForDelay(rule.delayMs);
+  const status = isAccepted ? rule.response.status ?? originalStatus : originalStatus;
+  const bodyBytes = getBase64ByteLength(bodyBase64);
+  return {
+    status,
+    statusPhrase: isAccepted && rule.response.status !== undefined ? getStatusText(status) || undefined : params.responseStatusText || undefined,
+    // O body do getResponseBody já vem descomprimido: os headers de tamanho/compressão sempre saem.
+    headers: isAccepted
+      ? mergeResponseHeaders(params.responseHeaders ?? [], rule, { bodyChanged: true })
+      : mergeResponseHeaders(params.responseHeaders ?? [], { mode: 'modify', response: { headers: [], body: { type: 'none' } } }, { bodyChanged: true }),
+    bodyBase64,
+    bodyText: finalText !== undefined && bodyBytes <= BREAKPOINT_BODY_LIMIT ? finalText : undefined,
+    bodyBytes,
+    isChangedByRule,
+    change: buildHitChange({ originalStatus, originalBody: changesBody ? originalText : undefined, finalBody: changesBody ? finalText : undefined }),
+  };
+}
+
+/** Entrega a resposta: espera o atraso e o tempo do limite de banda e responde de uma vez. */
+async function fulfillPreparedResponse(tabId: number, requestId: string, rule: Rule, prepared: PreparedResponse): Promise<void> {
+  const kbps = rule.response.throttleKbps;
+  // O Fetch.fulfillRequest entrega o body inteiro de uma vez: o limite de banda vira o tempo que
+  // o body levaria para chegar (a página não vê o progresso, só a demora total).
+  const throttleMs = isThrottleActive(kbps) ? getThrottleDurationMs(prepared.bodyBytes, kbps) : 0;
+  await waitForDelay(prepared.isChangedByRule ? rule.delayMs + throttleMs : 0);
   await sendCdpCommand(tabId, 'Fetch.fulfillRequest', {
-    requestId: params.requestId,
-    responseCode: status,
-    responsePhrase: rule.response.status !== undefined ? getStatusText(status) || undefined : params.responseStatusText || undefined,
-    responseHeaders: headers,
-    body: NULL_BODY_STATUSES.has(status) ? undefined : bodyBase64,
+    requestId,
+    responseCode: prepared.status,
+    responsePhrase: prepared.statusPhrase,
+    responseHeaders: prepared.headers,
+    body: NULL_BODY_STATUSES.has(prepared.status) ? undefined : prepared.bodyBase64,
   });
-  return { status, change: buildHitChange({ originalStatus, originalBody: originalText, finalBody: finalText }) };
 }
 
 /** Erro do Fetch.failRequest para cada motivo do modo falha (`hang` não falha: fica pausada). */
@@ -345,6 +411,116 @@ function recordRuleHit(tabId: number, params: FetchRequestPausedParams, rule: Ru
   });
 }
 
+// ───────────────────────────── breakpoint ─────────────────────────────
+
+function getPageRequestData(params: FetchRequestPausedParams): BreakpointRequestData {
+  return {
+    method: params.request.method,
+    url: params.request.url,
+    headers: convertHeaderObjectToEntries(params.request.headers),
+    ...(params.request.postData !== undefined ? { body: params.request.postData } : {}),
+  };
+}
+
+/** Pausa a requisição (ida ou volta), avisa o painel e espera a decisão do usuário. */
+function pauseForBreakpoint(
+  tabId: number,
+  params: FetchRequestPausedParams,
+  rule: Rule,
+  request: BreakpointRequestData,
+  response?: BreakpointResponseData,
+): Promise<BreakpointDecision | undefined> {
+  const pausedAt = Date.now();
+  const pause: BreakpointPause = {
+    id: getBreakpointPauseId(tabId, params.requestId),
+    tabId,
+    stage: response ? 'response' : 'request',
+    ruleId: rule.id,
+    ruleName: rule.name,
+    pausedAt,
+    expiresAt: pausedAt + getBreakpointTimeoutMs(rule.breakpoint!),
+    request,
+    ...(response ? { response } : {}),
+  };
+  return waitForBreakpointDecision(pause);
+}
+
+async function abortPausedRequest(tabId: number, requestId: string): Promise<void> {
+  await sendCdpCommand(tabId, 'Fetch.failRequest', { requestId, errorReason: 'Aborted' });
+}
+
+/**
+ * Volta com breakpoint: mostra a resposta montada pela regra e entrega o que o usuário decidir.
+ * Devolve o que foi entregue (para o log), ou undefined se nada da regra chegou à página.
+ */
+async function deliverResponseAfterBreakpoint(
+  tabId: number,
+  params: FetchRequestPausedParams,
+  rule: Rule,
+  prepared: PreparedResponse,
+): Promise<{ status: number; change: HitChange } | 'aborted' | 'lost' | undefined> {
+  const original: BreakpointResponseData = {
+    status: prepared.status,
+    headers: prepared.headers,
+    body: prepared.bodyText ?? '',
+    isBodyEditable: prepared.bodyText !== undefined,
+  };
+  const decision = await pauseForBreakpoint(tabId, params, rule, getPageRequestData(params), original);
+  if (!decision) return 'lost';
+  if (decision.action === 'abort') {
+    await abortPausedRequest(tabId, params.requestId);
+    return 'aborted';
+  }
+  if (decision.action === 'editResponse') {
+    const edited = buildEditedResponse(original, decision.response, prepared.bodyBase64);
+    const final: PreparedResponse = {
+      ...prepared,
+      status: edited.status,
+      statusPhrase: edited.status !== prepared.status ? getStatusText(edited.status) || undefined : prepared.statusPhrase,
+      headers: edited.headers,
+      bodyBase64: edited.bodyBase64,
+      bodyText: edited.bodyText,
+      bodyBytes: edited.bodyBase64 ? getBase64ByteLength(edited.bodyBase64) : 0,
+      isChangedByRule: true,
+      change: buildHitChange({
+        originalStatus: params.responseStatusCode,
+        originalBody: prepared.change.originalBody ?? (params.responseStatusCode !== undefined ? original.body || undefined : undefined),
+        finalBody: edited.bodyText,
+      }),
+    };
+    await fulfillPreparedResponse(tabId, params.requestId, rule, final);
+    return { status: final.status, change: final.change };
+  }
+  // Continuar sem mudar (ou o tempo acabou): entrega o que a regra montou.
+  if (!prepared.isChangedByRule) {
+    await continuePausedRequest(tabId, params.requestId);
+    return undefined;
+  }
+  await fulfillPreparedResponse(tabId, params.requestId, rule, prepared);
+  return { status: prepared.status, change: prepared.change };
+}
+
+function isBreakpointPausingOnRequest(rule: Rule): boolean {
+  return isBreakpointActive(rule.breakpoint) && rule.breakpoint.onRequest;
+}
+
+function isBreakpointPausingOnResponse(rule: Rule): boolean {
+  return isBreakpointActive(rule.breakpoint) && rule.breakpoint.onResponse;
+}
+
+/**
+ * Decisão do painel sobre uma pausa. Se a pausa não existe mais aqui (o service worker reiniciou e
+ * esqueceu), tenta ao menos soltar a requisição para a página não ficar presa.
+ */
+export async function resolveBreakpointPause(pauseId: string, decision: BreakpointDecision): Promise<{ ok: boolean }> {
+  if (settleBreakpointPause(pauseId, decision)) return { ok: true };
+  const ids = parseBreakpointPauseId(pauseId);
+  if (ids && attachedTabIds.has(ids.tabId)) await continuePausedRequest(ids.tabId, ids.requestId);
+  return { ok: false };
+}
+
+// ───────────────────────────── ida e volta ─────────────────────────────
+
 /** Ida: mock e falha respondem aqui; modify altera a requisição (se pedir) e pede para pausar na volta. */
 async function processPausedRequestStage(tabId: number, params: FetchRequestPausedParams): Promise<void> {
   const rule = await findAndPrepareRule(tabId, params);
@@ -353,9 +529,17 @@ async function processPausedRequestStage(tabId: number, params: FetchRequestPaus
     return;
   }
   if (rule.mode === 'mock') {
-    const { status, change } = await fulfillWithMock(tabId, params, rule);
+    const prepared = buildMockResponse(params, rule);
+    if (isBreakpointPausingOnResponse(rule)) {
+      const result = await deliverResponseAfterBreakpoint(tabId, params, rule, prepared);
+      if (result === 'lost') return;
+      markNetworkRequestModified(params.networkId, rule);
+      recordRuleHit(tabId, params, rule, result === 'aborted' || !result ? 0 : result.status, typeof result === 'object' ? result.change : undefined);
+      return;
+    }
+    await fulfillPreparedResponse(tabId, params.requestId, rule, prepared);
     markNetworkRequestModified(params.networkId, rule);
-    recordRuleHit(tabId, params, rule, status, change);
+    recordRuleHit(tabId, params, rule, prepared.status, prepared.change);
     return;
   }
   if (rule.mode === 'fail') {
@@ -365,14 +549,44 @@ async function processPausedRequestStage(tabId: number, params: FetchRequestPaus
     return;
   }
 
-  const request = { url: params.request.url, headers: convertHeaderObjectToEntries(params.request.headers), bodyText: params.request.postData };
+  const pageRequest = getPageRequestData(params);
+  const request = { url: params.request.url, headers: pageRequest.headers, bodyText: params.request.postData };
   const changed = hasRequestChanges(rule.request) ? applyRequestChanges(rule, rule.request, request) : undefined;
   const isHeaderListChanged = !!changed && (rule.request!.headers.some((op) => op.name.trim()) || changed.bodyText !== undefined);
-  pendingResponseRules.set(getPendingKey(tabId, params.requestId), {
+  // A requisição como vai sair (já com as alterações da regra).
+  const outgoing: BreakpointRequestData = {
+    method: pageRequest.method,
+    url: changed?.url ?? pageRequest.url,
+    headers: isHeaderListChanged ? changed!.headers : pageRequest.headers,
+    ...(changed?.bodyText !== undefined ? { body: changed.bodyText } : pageRequest.body !== undefined ? { body: pageRequest.body } : {}),
+  };
+  const key = getPendingKey(tabId, params.requestId);
+  const savePendingRule = (sent: BreakpointRequestData) => pendingResponseRules.set(key, {
     rule,
-    isRequestChanged: !!changed,
-    ...(changed && changed.url !== params.request.url ? { redirectedTo: changed.url } : {}),
+    isRequestChanged: !!changed || Object.keys(buildContinueRequestParams(params.requestId, pageRequest, sent)).length > 1,
+    ...(sent.url.trim() !== pageRequest.url ? { redirectedTo: sent.url.trim() } : {}),
   });
+
+  if (isBreakpointPausingOnRequest(rule)) {
+    const decision = await pauseForBreakpoint(tabId, params, rule, outgoing);
+    if (!decision) return;
+    if (decision.action === 'abort') {
+      recordRuleHit(tabId, params, rule, 0);
+      markNetworkRequestModified(params.networkId, rule);
+      await abortPausedRequest(tabId, params.requestId);
+      return;
+    }
+    const sent = decision.action === 'editRequest' ? decision.request : outgoing;
+    savePendingRule(sent);
+    // Comparado com o que a página mandou: o CDP só troca o que vier nos parâmetros.
+    await sendCdpCommand(tabId, 'Fetch.continueRequest', {
+      ...buildContinueRequestParams(params.requestId, pageRequest, sent),
+      interceptResponse: true,
+    });
+    return;
+  }
+
+  savePendingRule(outgoing);
   await sendCdpCommand(tabId, 'Fetch.continueRequest', {
     requestId: params.requestId,
     interceptResponse: true,
@@ -383,7 +597,7 @@ async function processPausedRequestStage(tabId: number, params: FetchRequestPaus
   });
 }
 
-/** Volta: aplica a regra de modify na resposta real. */
+/** Volta: aplica a regra de modify na resposta real (e pausa, se a regra pedir). */
 async function processPausedResponseStage(tabId: number, params: FetchRequestPausedParams): Promise<void> {
   const key = getPendingKey(tabId, params.requestId);
   const pending = pendingResponseRules.get(key);
@@ -394,9 +608,20 @@ async function processPausedResponseStage(tabId: number, params: FetchRequestPau
     await continuePausedRequest(tabId, params.requestId);
     return;
   }
-  let result = await fulfillWithModifiedResponse(tabId, params, rule);
-  if (result === undefined) {
+  const isPausing = isBreakpointPausingOnResponse(rule);
+  const prepared = await buildModifiedResponse(tabId, params, rule, isPausing);
+  let result: { status: number; change: HitChange } | undefined;
+  if (prepared && isPausing) {
+    const outcome = await deliverResponseAfterBreakpoint(tabId, params, rule, prepared);
+    if (outcome === 'lost') return;
+    result = outcome === 'aborted' ? { status: 0, change: buildHitChange({ originalStatus: params.responseStatusCode }) } : outcome;
+  } else if (prepared?.isChangedByRule) {
+    await fulfillPreparedResponse(tabId, params.requestId, rule, prepared);
+    result = { status: prepared.status, change: prepared.change };
+  } else {
     await continuePausedRequest(tabId, params.requestId);
+  }
+  if (result === undefined) {
     // Só a requisição mudou: a regra agiu, mesmo com a resposta intacta.
     if (!pending?.isRequestChanged) return;
     const status = params.responseStatusCode ?? 0;
@@ -419,9 +644,10 @@ async function processPausedRequest(tabId: number, params: FetchRequestPausedPar
   }
 }
 
-/** Esquece contagens e regras pendentes da aba (recarregou, fechou ou saiu do debugger). */
+/** Esquece contagens, regras pendentes e pausas da aba (fechou ou saiu do debugger). */
 function clearTabState(tabId: number): void {
   hitCounter.clearScope(String(tabId));
+  dropBreakpointPausesForTab(tabId);
   for (const key of [...pendingResponseRules.keys()]) if (key.startsWith(`${tabId}:`)) pendingResponseRules.delete(key);
 }
 

@@ -5,10 +5,20 @@ import type { HitLogEntry } from '../shared/types';
 /** Contagem de regras aplicadas por aba desde a última navegação (vai no badge). */
 const hitCountByTab = new Map<number, number>();
 let pendingWrite: Promise<void> = Promise.resolve();
+/** Abas com requisição pausada por breakpoint e o painel fechado: o badge mostra ⏸ no lugar da contagem. */
+const pausedBadgeTabIds = new Set<number>();
 
 export async function setBadgeForTab(tabId: number): Promise<void> {
   const count = hitCountByTab.get(tabId) ?? 0;
-  await chrome.action.setBadgeText({ tabId, text: count > 0 ? String(count) : '' }).catch(() => undefined);
+  const text = pausedBadgeTabIds.has(tabId) ? '⏸' : count > 0 ? String(count) : '';
+  await chrome.action.setBadgeText({ tabId, text }).catch(() => undefined);
+}
+
+/** Liga/desliga o ⏸ do badge da aba (breakpoint esperando o usuário). */
+export async function setBadgePausedForTab(tabId: number, isPaused: boolean): Promise<void> {
+  if (isPaused) pausedBadgeTabIds.add(tabId);
+  else pausedBadgeTabIds.delete(tabId);
+  await setBadgeForTab(tabId);
 }
 
 export async function setGlobalBadgeForSettings(enabled: boolean): Promise<void> {

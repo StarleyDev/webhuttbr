@@ -22,6 +22,7 @@ import {
 } from '../shared/request-transform';
 import { isResponseStatusAccepted, resolveRuleForHit } from '../shared/response-sequence';
 import { renderRuleTemplates } from '../shared/template';
+import { buildThrottleChunkPlan, createThrottledStream, createThrottledStreamFromBytes, isThrottleActive } from '../shared/throttle';
 import type { HeaderEntry, HitChange, HitLogEntry, PageRulesPayload, PageEngineRule } from '../shared/types';
 import { BRIDGE_EVENTS, dispatchBridgeEvent, parseBridgeEventDetail } from './bridge-events';
 import {
@@ -408,8 +409,13 @@ export function installPageEngine(): void {
       preparedRule = prepareRuleForRequest(rule, request, hitCount);
       result = await buildRuleResponse(preparedRule, request, (changed) => fetchWithRequestChanges(input, init, changed));
       const body = NULL_BODY_STATUSES.has(result.status) ? null : (result.body ?? result.originalResponse?.body ?? null);
+      const kbps = preparedRule.response.throttleKbps;
+      // Limite de banda: o body chega aos poucos (a página recebe os headers e lê o resto devagar).
+      const deliveredBody = body && !result.isSkipped && isThrottleActive(kbps)
+        ? (body instanceof ArrayBuffer ? createThrottledStreamFromBytes(body, kbps) : createThrottledStream(body, kbps))
+        : body;
       // Status fora de 200–599 ou header inválido na regra fazem o construtor lançar.
-      response = new Response(body, {
+      response = new Response(deliveredBody, {
         status: result.status,
         statusText: result.statusText,
         headers: result.headers.map((h) => [h.name, h.value] as [string, string]),
@@ -492,10 +498,10 @@ export function installPageEngine(): void {
     Object.defineProperty(xhr, key, { value, configurable: true, writable: false });
   }
 
-  function dispatchXhrEvent(xhr: XMLHttpRequest, type: string, loaded = 0): void {
+  function dispatchXhrEvent(xhr: XMLHttpRequest, type: string, loaded = 0, total = loaded): void {
     const event = type === 'readystatechange'
       ? new Event(type)
-      : new ProgressEvent(type, { lengthComputable: loaded > 0, loaded, total: loaded });
+      : new ProgressEvent(type, { lengthComputable: total > 0, loaded, total });
     xhr.dispatchEvent(event);
   }
 
@@ -541,7 +547,30 @@ export function installPageEngine(): void {
     dispatchXhrEvent(xhr, 'loadend');
   }
 
-  /** Faz a requisição do XHR via fetch, aplica a regra e simula o ciclo de eventos do XHR. */
+  /**
+   * Limite de banda no XHR: dispara `progress` (readyState 3) a cada pedaço, no ritmo do limite,
+   * com o texto parcial em responseText. O último pedaço sai junto com o `load`. false = abortado.
+   */
+  async function deliverXhrBodyGradually(xhr: XMLHttpRequest, state: XhrRequestState, bytes: ArrayBuffer, kbps: number): Promise<boolean> {
+    const plan = buildThrottleChunkPlan(bytes.byteLength, kbps);
+    const isTextResponse = xhr.responseType === '' || xhr.responseType === 'text';
+    const startedAt = Date.now();
+    for (const [index, chunk] of plan.entries()) {
+      await waitForDelay(startedAt + chunk.atMs - Date.now());
+      if (state.aborted) return false;
+      if (index === plan.length - 1) break;
+      const loaded = chunk.offset + chunk.length;
+      if (isTextResponse) {
+        const partialText = textDecoder.decode(new Uint8Array(bytes, 0, loaded));
+        defineXhrProperty(xhr, 'response', partialText);
+        defineXhrProperty(xhr, 'responseText', partialText);
+      }
+      setXhrReadyState(xhr, 3);
+      dispatchXhrEvent(xhr, 'progress', loaded, bytes.byteLength);
+    }
+    return true;
+  }
+
   /** Body do XHR em texto, quando é texto (Blob e FormData ficam de fora: o send é síncrono). */
   function getXhrBodyText(body: Document | XMLHttpRequestBodyInit | null | undefined): string | undefined {
     if (typeof body === 'string') return body;
@@ -623,6 +652,10 @@ export function installPageEngine(): void {
       result.headers.map((h) => `${h.name.toLowerCase()}: ${h.value}`).join('\r\n') + (result.headers.length ? '\r\n' : ''),
     );
     setXhrReadyState(xhr, 2);
+    const kbps = preparedRule.response.throttleKbps;
+    if (!result.isSkipped && isThrottleActive(kbps) && bytes.byteLength > 0) {
+      if (!(await deliverXhrBodyGradually(xhr, state, bytes, kbps))) return;
+    }
 
     defineXhrProperty(xhr, 'response', responseValue);
     defineXhrProperty(xhr, 'responseText', typeof responseValue === 'string' ? responseValue : textDecoder.decode(bytes));

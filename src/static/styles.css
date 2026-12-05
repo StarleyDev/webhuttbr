@@ -1428,3 +1428,58 @@ div#settings-view { padding: 16px; background: var(--bg); }
 .brand-link:hover span, .brand-link:focus-visible span { text-decoration: underline; text-underline-offset: 3px; }
 .topbar-brand .brand-share { width: 28px; height: 28px; border-radius: 8px; }
 a.popup-icon-btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+
+/* ───── Breakpoint (pausar e editar) e limite de banda ───── */
+.breakpoint-banner {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; padding: 6px 16px;
+  font-size: 12px; line-height: 16px; color: var(--tone-ref);
+  background: color-mix(in srgb, var(--tone-ref) 10%, transparent); border-bottom: 1px solid color-mix(in srgb, var(--tone-ref) 30%, transparent);
+}
+.breakpoint-banner > svg.icon { width: 16px; height: 16px; }
+.breakpoint-banner-text { font-weight: 500; }
+.breakpoint-banner .breakpoint-banner-open {
+  margin-left: auto; padding: 0 8px; background: none; border: 0; box-shadow: none; color: inherit; font-weight: 600;
+  text-decoration: underline dotted; text-underline-offset: 3px;
+}
+.view-tabs .btn[data-view='pauses'][data-count]::after { background: color-mix(in srgb, var(--tone-ref) 22%, transparent); color: var(--tone-ref); }
+#pauses-view { flex: 1; overflow: auto; padding: 16px; }
+.breakpoint-head { margin-bottom: 16px; }
+.breakpoint-head h2 { font-size: 14px; line-height: 20px; font-weight: 700; color: var(--brand-text); margin: 0 0 2px; }
+.breakpoint-layout { display: grid; grid-template-columns: minmax(260px, 360px) minmax(0, 1fr); gap: 16px; align-items: start; max-width: 1400px; }
+@media (max-width: 900px) { .breakpoint-layout { grid-template-columns: minmax(0, 1fr); } }
+.breakpoint-list { display: flex; flex-direction: column; gap: 8px; }
+.breakpoint-item {
+  display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; text-align: left; cursor: pointer; font: inherit; color: var(--text);
+  background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius-lg);
+}
+.breakpoint-item:hover { background: var(--bg-hover); }
+.breakpoint-item.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.breakpoint-item-head { display: flex; align-items: center; gap: 8px; }
+.breakpoint-method { font-weight: 700; font-size: 12px; }
+.breakpoint-status { font-size: 12px; color: var(--text-muted); }
+.breakpoint-url { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.breakpoint-countdown { font-size: 11px; color: var(--warn); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.breakpoint-stage { text-transform: uppercase; }
+.breakpoint-stage-request { background: rgb(14 165 233 / .15); color: #7dd3fc; border-color: rgb(14 165 233 / .3); }
+.breakpoint-stage-response { background: rgb(16 185 129 / .15); color: #6ee7b7; border-color: rgb(16 185 129 / .3); }
+.breakpoint-editor { gap: 12px; }
+.breakpoint-editor-head { display: flex; align-items: center; gap: 8px; }
+.breakpoint-editor-head h3 { margin: 0; }
+.breakpoint-editor .editor-label { font-size: 11px; font-weight: 600; color: var(--text-muted); }
+.breakpoint-editor .editor-subsection { gap: 6px; }
+.breakpoint-request-line { align-items: center; gap: 10px; padding: 6px 10px; }
+.breakpoint-request-line .breakpoint-url { flex: 1; }
+.breakpoint-status-field { max-width: 160px; }
+.breakpoint-actions { gap: 8px; border-top: 1px solid var(--border); padding-top: 12px; }
+.breakpoint-empty { display: flex; flex-direction: column; gap: 6px; }
+.badge-breakpoint { background: color-mix(in srgb, var(--tone-ref) 15%, transparent); color: var(--tone-ref); border-color: color-mix(in srgb, var(--tone-ref) 30%, transparent); }
+.breakpoint-rule-card h3 { display: inline-flex; align-items: center; gap: 4px; }
+.breakpoint-rule-options { flex-wrap: wrap; align-items: center; gap: 8px 18px; }
+.breakpoint-timeout-field { margin-left: auto; }
+.breakpoint-timeout-field input { width: 90px; }
+.throttle-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.throttle-controls .throttle-input { width: 130px; flex: 0 0 auto; }
+.throttle-controls .throttle-presets button { white-space: nowrap; }
+.editor .throttle-field { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--text-muted); }
+.editor label.field.breakpoint-timeout-field { flex-direction: row; align-items: center; gap: 8px; }
+.help.breakpoint-rule-note { color: var(--warn); }

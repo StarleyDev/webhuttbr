@@ -93,6 +93,7 @@
       <button class="btn active" data-view="rules" data-icon="clipboard" data-i18n="tab.rules">Regras</button>
       <button class="btn" data-view="listen" data-icon="radio" data-i18n="tab.listen">Escuta</button>
       <button class="btn" data-view="log" data-icon="clock" data-i18n="tab.log">Log</button>
+      <button class="btn hidden" data-view="pauses" data-icon="pause" data-i18n="tab.pauses">Pausas</button>
       <button class="btn" data-view="settings" data-icon="settings" data-i18n="tab.settings">Configurações</button>
       <button class="btn" data-view="help" data-icon="help" data-i18n="tab.help">Ajuda</button>
     </nav>
@@ -113,6 +114,8 @@
   </header>
   <!-- Aviso de regras arriscadas (atraso alto, falha de rede): preenchido por panel.ts. -->
   <div id="hazard-banner" class="hazard-banner hidden" role="status"></div>
+  <!-- Requisições pausadas por breakpoint (motor CDP): preenchido por breakpoint-view.ts. -->
+  <div id="breakpoint-banner" class="breakpoint-banner hidden" role="status"></div>
 
   <div class="layout" id="rules-view">
     <aside>
@@ -172,6 +175,8 @@
     </div>
     <div id="log-table"></div>
   </div>
+
+  <div id="pauses-view" class="hidden"></div>
 
   <div id="settings-view" class="hidden"></div>
 

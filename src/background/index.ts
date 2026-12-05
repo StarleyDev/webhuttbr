@@ -2,7 +2,8 @@ import { buildPageRulesPayload } from '../shared/page-rules';
 import { DEFAULT_LISTEN_STATE, STORAGE_KEYS, getRules, saveListenState, updateRules } from '../shared/storage';
 import type { ListenState, PageRulesPayload, Rule, RuntimeMessage } from '../shared/types';
 import { getCachedListenState, savePageCapture, setCachedListenState } from './capture-recorder';
-import { getCurrentCdpStatus, reconcileCdpAttachments, resumeCdpEngine } from './cdp-engine';
+import { getBreakpointPauses } from './breakpoint-pauses';
+import { getCurrentCdpStatus, reconcileCdpAttachments, resolveBreakpointPause, resumeCdpEngine } from './cdp-engine';
 import { executeCurlRequest } from './curl-executor';
 import { openPanelWithTarget } from './panel-opener';
 import { resetHitCountForTab, saveRuleHit, setGlobalBadgeForSettings } from './hit-log';
@@ -76,6 +77,11 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       if (tabId !== undefined) void savePageCapture(tabId, message.capture);
       return false;
     }
+    case 'getBreakpointPauses':
+      sendResponse(getBreakpointPauses());
+      return false;
+    case 'resolveBreakpointPause':
+      return respondWith(resolveBreakpointPause(message.pauseId, message.decision));
   }
 });
 
