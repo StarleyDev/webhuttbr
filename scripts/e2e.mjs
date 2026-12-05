@@ -98,6 +98,14 @@ const server = http.createServer((req, res) => {
     res.write('event: preco\ndata: {"price":1}\n\n');
     setTimeout(() => res.end(), 5000);
 
+  } else if (url.pathname.startsWith('/api/contrato/')) {
+    // Contrato de JSON: ?v=2 muda o formato (campo some, tipo troca, null e campo novo).
+    const id = Number(url.pathname.split('/').pop());
+    const body = url.searchParams.get('v') === '2'
+      ? { id: String(id), email: null, createdAt: '2024-05-02T11:00:00Z', tags: ['b'], address: { city: 'Natal' }, 'x-trace': 'def', novo: true }
+      : { id, name: 'Ana', email: 'ana@exemplo.com', createdAt: '2024-05-01T10:00:00Z', tags: ['a'], address: { city: 'Recife' }, 'x-trace': 'abc' };
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(body));
   } else if (url.pathname === '/api/products') {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ items: [{ id: 1, stock: 0, price: 10 }, { id: 2, stock: 3, price: 5 }, { id: 3, stock: 1, price: 7 }] }));
@@ -4078,6 +4086,171 @@ try {
     await crudPage.close();
     await setRules([]);
     await worker.evaluate(() => chrome.storage.local.remove('webhutt.crudResources'));
+  }
+
+  // ── Escuta: contrato de JSON (referência, diferenças nos motores página e CDP) e "Gerar tipos" ──
+  {
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.trafficAssertions'));
+    const contractPanel = await browser.newPage();
+    await contractPanel.setViewport({ width: 1400, height: 1000 });
+    const contractErrors = [];
+    contractPanel.on('pageerror', (e) => contractErrors.push(e.message));
+    await contractPanel.goto(`chrome-extension://${extensionId}/panel.html?view=listen`);
+    const contractPage = await browser.newPage();
+    await contractPage.goto(`${origin}/page?aba=contrato`);
+    const contractTabId = await getTabId('aba=contrato');
+    const setContractListen = (engine) => worker.evaluate((tabId, listenEngine) => chrome.storage.session.set({
+      'webhutt.listenState': { active: true, engine: listenEngine, scope: { type: 'tab', tabId }, startedAt: Date.now() },
+    }), contractTabId, engine);
+    await setContractListen('page');
+    await delay(400);
+    await contractPage.evaluate(() => fetch('/api/contrato/1?v=1').then((r) => r.text()));
+    await delay(700);
+    const openContractItem = async (part) => {
+      await contractPanel.bringToFront();
+      await contractPanel.reload();
+      await delay(700);
+      // Cópia sem clipboard de verdade: guarda o texto copiado.
+      await contractPanel.evaluate(() => {
+        Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: async (text) => { window.__copiedText = text; } });
+      });
+      await contractPanel.evaluate((p) => {
+        [...document.querySelectorAll('#listen-list .listen-item')].find((item) => item.querySelector('.listen-item-url')?.textContent.includes(p))?.click();
+      }, part);
+      await delay(400);
+    };
+    const readContractAssertions = () => worker.evaluate(async () => (await chrome.storage.local.get('webhutt.trafficAssertions'))['webhutt.trafficAssertions'] ?? []);
+    await openContractItem('/api/contrato/1?v=1');
+    await contractPanel.click('[data-action="save-contract-reference"]');
+    await delay(700);
+    const [reference] = await readContractAssertions();
+    const referenceCheck = reference?.checks?.[0];
+    check('contrato: "Salvar como referência" cria a asserção da rota com ids generalizados e o formato (sem valores)',
+      reference?.name === 'GET /api/contrato/:id' && reference.match.matchType === 'regex' && reference.match.methods.join() === 'GET'
+        && referenceCheck?.type === 'jsonShape' && referenceCheck.sampleCount === 1 && referenceCheck.urlPattern === `${origin}/api/contrato/:id`
+        && referenceCheck.shape.fields.map((f) => f.name).join() === 'id,name,email,createdAt,tags,address,x-trace'
+        && !JSON.stringify(referenceCheck.shape).includes('Recife'),
+      JSON.stringify(reference));
+    const contractEditor = await contractPanel.evaluate(() => ({
+      isOpen: !document.querySelector('#listen-assertions')?.classList.contains('hidden'),
+      summary: document.querySelector('#listen-assertions .contract-check-summary')?.textContent,
+      passes: document.querySelectorAll('.listen-assertions-card .listen-assertion-check-result.is-pass').length,
+    }));
+    check('contrato: a referência abre no editor de asserções com o resumo e a própria resposta passa',
+      contractEditor.isOpen && contractEditor.summary === 'Formato do JSON: 8 campo(s), 1 amostra(s)' && contractEditor.passes === 1,
+      JSON.stringify(contractEditor));
+
+    // Gerar tipos pelo teclado: TypeScript, nome editável, Zod, JSON Schema, Copiar e Esc devolve o foco.
+    await contractPanel.focus('[data-action="generate-types"]');
+    await contractPanel.keyboard.press('Enter');
+    await delay(300);
+    const readTypesDialog = () => contractPanel.evaluate(() => ({
+      isOpen: !!document.querySelector('dialog.json-types-dialog[open]'),
+      name: document.querySelector('dialog.json-types-dialog [data-field="type-name"]')?.value,
+      focused: document.activeElement?.getAttribute('data-field') ?? document.activeElement?.getAttribute('data-language'),
+      output: document.querySelector('dialog.json-types-dialog [data-field="generated-types"]')?.textContent ?? '',
+      checked: document.querySelector('dialog.json-types-dialog [role="radio"][aria-checked="true"]')?.dataset.language,
+      source: document.querySelector('dialog.json-types-dialog .json-types-source')?.textContent,
+    }));
+    const tsDialog = await readTypesDialog();
+    check('tipos: janela abre com o nome sugerido da rota e interfaces TypeScript (data ISO comentada, chave com aspas)',
+      tsDialog.isOpen && tsDialog.name === 'Contrato' && tsDialog.focused === 'type-name' && tsDialog.checked === 'typescript'
+        && tsDialog.output.startsWith('export interface Contrato {') && tsDialog.output.includes('  /** ISO 8601 date-time */\n  createdAt: string;')
+        && tsDialog.output.includes('  address: ContratoAddress;') && tsDialog.output.includes('  "x-trace": string;')
+        && tsDialog.source.includes('1 amostras'),
+      JSON.stringify(tsDialog));
+    await contractPanel.click('dialog.json-types-dialog [data-field="type-name"]', { clickCount: 3 });
+    await contractPanel.type('dialog.json-types-dialog [data-field="type-name"]', 'Pessoa');
+    await contractPanel.click('dialog.json-types-dialog [data-language="zod"]');
+    const zodDialog = await readTypesDialog();
+    await delay(250); // transição do .segmented
+    await contractPanel.screenshot({ path: path.join(screenshotDir, 'contrato-gerar-tipos.png') });
+    await contractPanel.keyboard.press('ArrowRight');
+    const schemaDialog = await readTypesDialog();
+    await contractPanel.click('dialog.json-types-dialog [data-action="copy-types"]');
+    await delay(200);
+    const copiedTypes = await contractPanel.evaluate(() => window.__copiedText ?? '');
+    let schema = {};
+    try {
+      schema = JSON.parse(schemaDialog.output);
+    } catch {
+      // checado abaixo
+    }
+    check('tipos: nome editável, Zod e JSON Schema (setas trocam a aba) e Copiar',
+      zodDialog.output.includes('export const PessoaSchema = z.object({') && zodDialog.output.includes('createdAt: z.string().datetime({ offset: true }),')
+        && schemaDialog.checked === 'jsonSchema' && schemaDialog.focused === 'jsonSchema' && schema.title === 'Pessoa'
+        && schema.properties?.createdAt?.format === 'date-time' && copiedTypes === schemaDialog.output,
+      JSON.stringify({ zod: zodDialog.output.slice(0, 120), schema: schemaDialog.output.slice(0, 120), copied: copiedTypes.length }));
+    await contractPanel.keyboard.press('Escape');
+    await delay(200);
+    const afterTypesClose = await readTypesDialog();
+    const focusAfterClose = await contractPanel.evaluate(() => document.activeElement?.getAttribute('data-action'));
+    check('tipos: Esc fecha a janela e o foco volta ao botão', !afterTypesClose.isOpen && focusAfterClose === 'generate-types', focusAfterClose);
+
+    // Motor página: o servidor muda o formato → ✕ de contrato com a tabela de diferenças.
+    await contractPage.evaluate(() => fetch('/api/contrato/2?v=2').then((r) => r.text()));
+    await delay(900);
+    const contractBadge = await worker.evaluate((tabId) => chrome.action.getBadgeText({ tabId }), contractTabId);
+    check('contrato: badge do ícone mostra ✕ quando o formato muda', contractBadge === '✕1', contractBadge);
+    await openContractItem('/api/contrato/2?v=2');
+    const readDiffs = () => contractPanel.evaluate(() => ({
+      listBadge: document.querySelector('#listen-list .listen-item.is-selected .listen-assertion-badge')?.textContent ?? null,
+      reason: document.querySelector('.listen-assertions-card .listen-assertion-check-result.is-fail')?.textContent ?? '',
+      rows: [...document.querySelectorAll('.listen-assertions-card .contract-diff-table tbody tr')]
+        .map((row) => [...row.cells].map((cell) => cell.textContent).join('|')),
+    }));
+    const pageDiffs = await readDiffs();
+    const expectedRows = ['id|tipo mudou|number|string', 'name|sumiu|string|—', 'email|null inesperado|string|null', 'novo|campo novo|—|boolean'];
+    check('contrato/página: selo ✕ na lista e inspetor com campo que sumiu, tipo trocado, null e campo novo (campo / esperado / obtido)',
+      pageDiffs.rows.join(';') === expectedRows.join(';') && pageDiffs.reason.includes('4 diferença(s) no formato') && pageDiffs.listBadge === '✕ 1',
+      JSON.stringify(pageDiffs));
+    await contractPanel.screenshot({ path: path.join(screenshotDir, 'contrato-diferencas.png') });
+
+    // Motor CDP (Completo): a mesma referência confere a resposta gravada pelo depurador.
+    await setContractListen('cdp');
+    await delay(900);
+    await contractPage.evaluate(() => fetch('/api/contrato/3?v=2').then((r) => r.text()));
+    await delay(1200);
+    await openContractItem('/api/contrato/3?v=2');
+    const cdpDiffs = await readDiffs();
+    const cdpBadge = await worker.evaluate((tabId) => chrome.action.getBadgeText({ tabId }), contractTabId);
+    check('contrato/CDP: resposta gravada pelo motor Completo também é comparada (tabela e badge)',
+      cdpDiffs.rows.join(';') === expectedRows.join(';') && cdpBadge === '✕2', JSON.stringify({ cdpDiffs, cdpBadge }));
+    await worker.evaluate(() => chrome.storage.session.set({ 'webhutt.listenState': { active: false, engine: 'page', scope: { type: 'global' } } }));
+
+    // Salvar a resposta nova também como amostra: combina (opcional/união) e a diferença some.
+    await contractPanel.click('[data-action="save-contract-reference"]');
+    await delay(900);
+    const mergedList = await readContractAssertions();
+    const mergedFields = Object.fromEntries((mergedList[0]?.checks?.[0]?.shape?.fields ?? []).map((f) => [f.name, `${f.optional ? '?' : ''}${f.shape.types.join('|')}`]));
+    const afterMerge = await readDiffs();
+    check('contrato: salvar outra amostra combina (2 amostras, opcionais e uniões) e a resposta passa a conferir',
+      mergedList.length === 1 && mergedList[0].checks[0].sampleCount === 2 && mergedFields.id === 'string|number'
+        && mergedFields.name === '?string' && mergedFields.email === 'string|null' && mergedFields.novo === '?boolean' && afterMerge.rows.length === 0,
+      JSON.stringify({ mergedFields, afterMerge }));
+
+    // Corrida: nome digitado no editor (salvamento automático pendente) e amostra combinada logo em seguida.
+    await contractPanel.evaluate(() => {
+      const toggle = document.querySelector('#listen-assertions-toggle');
+      if (document.querySelector('#listen-assertions')?.classList.contains('hidden')) toggle?.click();
+    });
+    await delay(200);
+    await contractPanel.click('#listen-assertions .listen-assertion-item');
+    await delay(200);
+    await contractPanel.click('#listen-assertions .assertion-name', { clickCount: 3 });
+    await contractPanel.type('#listen-assertions .assertion-name', 'contrato renomeado');
+    await contractPanel.click('[data-action="save-contract-reference"]');
+    await delay(1500);
+    const [afterRace] = await readContractAssertions();
+    const raceEditor = await contractPanel.evaluate(() => document.querySelector('#listen-assertions .assertion-name')?.value);
+    check('contrato: salvamento automático do editor não apaga a amostra combinada (nome editado e 3 amostras)',
+      afterRace?.name === 'contrato renomeado' && afterRace.checks[0].sampleCount === 3 && raceEditor === 'contrato renomeado',
+      JSON.stringify({ name: afterRace?.name, samples: afterRace?.checks[0].sampleCount, raceEditor }));
+    check('contrato e tipos/painel: sem erros de JavaScript', contractErrors.length === 0, contractErrors.join(' | '));
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.trafficAssertions'));
+    await contractPage.close();
+    await contractPanel.close();
   }
 
   // ── Layout novo: barra lateral de ícones, editor em etapas, prévia ao vivo fixa, Modo 2×2 e barra de status ──
