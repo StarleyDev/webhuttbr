@@ -7,6 +7,7 @@
 import { createElement, formatTime } from '../shared/dom';
 import { stringifyWithSortedKeys } from '../shared/stable-json';
 import { getCleanEnvironmentVariables, getEnvironmentTone, isEnvironmentVariableNameValid } from '../shared/environments';
+import { showConfirmDialog } from '../shared/app-dialog';
 import { t } from '../shared/i18n';
 import { createIcon } from '../shared/icons';
 import {
@@ -60,7 +61,10 @@ function scheduleEnvironmentAutoSave(environmentId: string, status: HTMLElement)
 }
 
 async function removeEnvironmentAfterConfirm(environment: Environment, isActive: boolean): Promise<void> {
-  if (!confirm(t('environment.confirmDelete', { name: environment.name }))) return;
+  if (!await showConfirmDialog({
+    title: t('dialog.deleteEnvironmentTitle'), message: t('environment.confirmDelete', { name: environment.name }),
+    confirmLabel: t('dialog.delete'), tone: 'danger',
+  })) return;
   environmentDrafts.delete(environment.id);
   if (isActive) await saveActiveEnvironmentId(undefined);
   await updateEnvironments((environments) => environments.filter((e) => e.id !== environment.id));

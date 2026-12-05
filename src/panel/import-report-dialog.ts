@@ -21,6 +21,8 @@ const SKIP_REASON_KEYS: Record<ImportSkipReason, TranslationKey> = {
   extraExample: 'importer.skipExtraExample',
   pageFilter: 'importer.skipPageFilter',
   invalidRule: 'importer.skipInvalidRule',
+  noSuccessResponse: 'importer.skipNoSuccessResponse',
+  externalRef: 'importer.skipExternalRef',
 };
 
 export function getSkipReasonText(reason: ImportSkipReason): string {

@@ -3,6 +3,7 @@
  * (status, tempo, header, campo JSON, texto no body). Salva sozinho a cada alteração. A avaliação
  * e os selos da lista ficam em listen-view.ts; as frases dos checks, em describeAssertionCheck.
  */
+import { showConfirmDialog } from '../shared/app-dialog';
 import { createElement, getElementById, showToast } from '../shared/dom';
 import { t, type TranslationKey } from '../shared/i18n';
 import { createIcon } from '../shared/icons';
@@ -256,7 +257,13 @@ function renderAssertionEditor(): HTMLElement {
       createElement('button', {
         type: 'button', class: 'btn btn-icon btn-danger', title: t('assertions.remove'),
         onclick: async () => {
-          if (!confirm(t('assertions.confirmRemove', { name: current.name || t('assertions.unnamed') }))) return;
+          const isConfirmed = await showConfirmDialog({
+            title: t('assertions.remove'),
+            message: t('assertions.confirmRemove', { name: current.name || t('assertions.unnamed') }),
+            confirmLabel: t('dialog.erase'),
+            tone: 'danger',
+          });
+          if (!isConfirmed) return;
           if (saveTimer !== undefined) clearTimeout(saveTimer);
           saveTimer = undefined;
           assertions = assertions.filter((assertion) => assertion.id !== current.id);

@@ -66,7 +66,29 @@ export type BodyAction =
    * base64 na regra; o Content-Type da resposta vira `mimeType` (a menos que a regra defina outro).
    * Só no body da resposta (e nos passos da sequência), não no da requisição.
    */
-  | { type: 'file'; name: string; mimeType: string; dataBase64: string };
+  | { type: 'file'; name: string; mimeType: string; dataBase64: string }
+  /**
+   * Mock de GraphQL a partir de um schema guardado (`STORAGE_KEYS.graphqlSchemas`): lê a query da
+   * requisição e devolve dados falsos só com os campos pedidos (veja shared/graphql-mock.ts).
+   * Só no mock (body da resposta e passos da sequência em modo mock).
+   */
+  | { type: 'graphqlSchema'; schemaId: string; overrides?: GraphqlMockOverride[] };
+
+/**
+ * Valor fixo no mock de GraphQL. `path` é o tipo raiz e os campos do schema (`Query.user.name`, sem
+ * alias) ou tipo e campo (`User.name`, em qualquer lugar); `value` é JSON (`"Ana"`, `42`) ou texto.
+ */
+export interface GraphqlMockOverride {
+  path: string;
+  value: string;
+}
+
+/** Schema GraphQL guardado (sempre em SDL: o JSON de introspecção é convertido ao salvar). */
+export interface GraphqlSchema {
+  id: string;
+  name: string;
+  sdl: string;
+}
 
 /** Operação sobre uma lista nome/valor (headers ou query da requisição). */
 export interface NameValueOperation {
@@ -275,6 +297,11 @@ export interface Rule {
    * (applyGroupStateToRules). Nunca gravado no storage nem exportado.
    */
   environmentVariables?: HeaderEntry[];
+  /**
+   * Schemas GraphQL que a regra usa (ação `graphqlSchema`), anexados pelos motores na hora de aplicar
+   * (attachGraphqlSchemasToRules). Nunca gravado no storage nem exportado na regra.
+   */
+  graphqlSchemas?: GraphqlSchema[];
   curl?: CurlRequest;
   createdAt: number;
   updatedAt: number;
@@ -482,7 +509,7 @@ export type PageEngineRule = Pick<
   Rule,
   'id' | 'name' | 'enabled' | 'scope' | 'engine' | 'match' | 'mode' | 'response' | 'delayMs'
   | 'failureReason' | 'request' | 'templatesEnabled' | 'updatedAt' | 'sequence' | 'groupVariables'
-  | 'environmentVariables' | 'stream'
+  | 'environmentVariables' | 'stream' | 'graphqlSchemas'
 >;
 
 export interface PageRulesPayload {

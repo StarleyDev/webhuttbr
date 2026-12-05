@@ -31,8 +31,29 @@ export const TEMPLATE_VARIABLES = [
 const FIRST_NAMES = ['Ana', 'Bruno', 'Carla', 'Diego', 'Elisa', 'Felipe', 'Gabriela', 'Henrique', 'Isabela', 'João', 'Larissa', 'Marcos', 'Natália', 'Otávio', 'Paula', 'Rafael', 'Sofia', 'Thiago', 'Valéria', 'William'];
 const LAST_NAMES = ['Silva', 'Souza', 'Oliveira', 'Santos', 'Pereira', 'Costa', 'Rodrigues', 'Almeida', 'Nascimento', 'Lima', 'Araújo', 'Ferreira', 'Carvalho', 'Gomes', 'Martins'];
 
-function pickRandom<T>(items: readonly T[]): T {
-  return items[Math.floor(Math.random() * items.length)];
+/** Gerador de número em [0, 1): Math.random ou um sorteio com semente (mock de GraphQL). */
+export type RandomSource = () => number;
+
+function pickRandom<T>(items: readonly T[], random: RandomSource = Math.random): T {
+  return items[Math.floor(random() * items.length)];
+}
+
+/** Primeiro nome, sobrenome e nome completo de exemplo ({{randomName}} e o mock de GraphQL). */
+export function createRandomFirstName(random: RandomSource = Math.random): string {
+  return pickRandom(FIRST_NAMES, random);
+}
+
+export function createRandomLastName(random: RandomSource = Math.random): string {
+  return pickRandom(LAST_NAMES, random);
+}
+
+export function createRandomName(random: RandomSource = Math.random): string {
+  return `${createRandomFirstName(random)} ${createRandomLastName(random)}`;
+}
+
+/** E-mail de exemplo ({{randomEmail}} e o mock de GraphQL). */
+export function createRandomEmail(random: RandomSource = Math.random): string {
+  return `${toEmailPart(createRandomFirstName(random))}.${toEmailPart(createRandomLastName(random))}${Math.floor(random() * 1000)}@exemplo.com`;
 }
 
 /** Sem acento e em minúsculas, para virar parte de um e-mail. */
@@ -53,10 +74,13 @@ function resolveDate(offset: string | undefined): string | undefined {
 
 const TEMPLATE_PATTERN = /\{\{\s*([^{}]+?)\s*\}\}/g;
 
-function createUuid(): string {
+/** UUID v4. Com `random` (sorteio com semente), o mesmo sorteio dá o mesmo UUID. */
+export function createUuid(random?: RandomSource): string {
   // randomUUID só existe em contexto seguro (https/localhost); páginas http usam o fallback.
-  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  if (!random && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const bytes = random
+    ? Uint8Array.from({ length: 16 }, () => Math.floor(random() * 256))
+    : crypto.getRandomValues(new Uint8Array(16));
   bytes[6] = (bytes[6] & 0x0f) | 0x40;
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
   const hex = [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -100,9 +124,9 @@ function resolveTemplateExpression(expression: string, context: TemplateContext)
     case 'date':
       return resolveDate(args[0]);
     case 'randomName':
-      return `${pickRandom(FIRST_NAMES)} ${pickRandom(LAST_NAMES)}`;
+      return createRandomName();
     case 'randomEmail':
-      return `${toEmailPart(pickRandom(FIRST_NAMES))}.${toEmailPart(pickRandom(LAST_NAMES))}${Math.floor(Math.random() * 1000)}@exemplo.com`;
+      return createRandomEmail();
     case 'randomInt': {
       const min = Number(args[0] ?? 0);
       const max = Number(args[1] ?? 100);
@@ -158,6 +182,8 @@ function renderBodyAction(action: BodyAction, context: TemplateContext): BodyAct
   switch (action.type) {
     case 'none':
     case 'file':
+    case 'graphqlSchema':
+      // Mock de GraphQL: a semente depende da query; variáveis nos valores fixos não entram.
       return action;
     case 'replace':
       return { ...action, content: renderTemplate(action.content, context) };

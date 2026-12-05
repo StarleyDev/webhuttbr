@@ -46,6 +46,8 @@ export function convertRuleToPageEngineRule(rule: Rule): PageEngineRule {
     // Variáveis do grupo só vão para a página quando a regra usa variáveis.
     ...(rule.templatesEnabled && rule.groupVariables?.length ? { groupVariables: rule.groupVariables } : {}),
     ...(rule.templatesEnabled && rule.environmentVariables?.length ? { environmentVariables: rule.environmentVariables } : {}),
+    // Mock de GraphQL: só os schemas que a regra usa (attachGraphqlSchemasToRules já filtrou).
+    ...(rule.graphqlSchemas?.length ? { graphqlSchemas: rule.graphqlSchemas } : {}),
   };
 }
 
