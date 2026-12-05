@@ -98,6 +98,8 @@ import { showWelcomeIfNotDismissed, type WelcomeActions } from './welcome-dialog
 import { initReleaseNotesBanner, renderReleaseNotesBanner } from './release-notes-banner';
 import { initCommandPalette, openCommandPalette } from './command-palette';
 import { setPanelViewNavigator } from './command-registry';
+import { getRoutinesForExport, initRoutinesView, redrawRoutinesView, setRoutinesViewVisible } from './routines-view';
+import { convertImportedDataToTestRoutine, remapRoutineImportedIds, updateTestRoutines } from '../shared/test-routines';
 import { registerPanelCommands } from './panel-commands';
 import { initCurlPasteShortcut, openCurlImportDialog } from './curl-import-dialog';
 import { registerToolCommands } from './tool-commands';
@@ -109,7 +111,7 @@ const EXPORT_FORMAT = 'webhutt-rules';
 const EXPORT_VERSION = 2;
 const NO_GROUP_KEY = '';
 
-type PanelView = 'rules' | 'listen' | 'log' | 'settings' | 'help' | 'collections' | 'sessions' | 'pauses' | 'personas' | 'timeTravel';
+type PanelView = 'rules' | 'listen' | 'log' | 'settings' | 'help' | 'collections' | 'sessions' | 'pauses' | 'personas' | 'timeTravel' | 'routines';
 
 /** Colunas da tabela do log (guarda a chave, não o texto: o idioma pode mudar com o painel aberto). */
 const LOG_COLUMN_KEYS: TranslationKey[] = [
@@ -816,6 +818,7 @@ function getRailItem(view: PanelView): HTMLButtonElement | null {
 const VIEW_LABEL_KEYS: Record<PanelView, TranslationKey> = {
   rules: 'tab.rules', listen: 'tab.listen', collections: 'tab.collections', sessions: 'tab.sessions',
   log: 'tab.log', pauses: 'tab.pauses', settings: 'tab.settings', help: 'tab.help', personas: 'tab.personas', timeTravel: 'tab.timeTravel',
+  routines: 'tab.routines',
 };
 
 /** Pílula com o total no item da barra lateral (some com 0). Vai em data-count: o CSS desenha. */
@@ -1275,6 +1278,8 @@ function switchView(view: PanelView): void {
   getElementById('collections-view').classList.toggle('hidden', view !== 'collections');
   if (view !== 'collections') flushCollectionsAutoSave();
   getElementById('time-travel-view').classList.toggle('hidden', view !== 'timeTravel');
+  getElementById('routines-view').classList.toggle('hidden', view !== 'routines');
+  setRoutinesViewVisible(view === 'routines');
   if (view === 'log') void renderLog();
   const params = new URLSearchParams(location.search);
   if (view === 'rules') params.delete('view');
@@ -1307,6 +1312,8 @@ async function exportRules(groupId?: string): Promise<void> {
   const injections = group ? allInjections.filter((injection) => injection.groupId === group.id) : allInjections;
   // Asserções da escuta não têm grupo: vão só na exportação geral (como os ambientes).
   const assertions = group ? undefined : await getTrafficAssertions();
+  // Roteiros de teste (QA) também só na exportação geral; o histórico de execuções fica.
+  const testRoutines = group ? undefined : await getRoutinesForExport();
   // Schemas do mock de GraphQL: só os que as regras exportadas usam.
   const usedSchemaIds = new Set(groupRules.flatMap(getGraphqlSchemaIdsUsedByRule));
   const graphqlSchemas = getCachedGraphqlSchemas().filter((schema) => usedSchemaIds.has(schema.id));
@@ -1316,6 +1323,7 @@ async function exportRules(groupId?: string): Promise<void> {
     ...(injections.length ? { injections } : {}),
     ...(assertions?.length ? { assertions } : {}),
     ...(graphqlSchemas.length ? { graphqlSchemas } : {}),
+    ...(testRoutines?.length ? { testRoutines } : {}),
   };
   downloadJsonFile(data, group ? `webhuttbr-grupo-${toFileNamePart(group.name)}-${date}.json` : `webhuttbr-regras-${date}.json`);
   const maskedSuffix = isMaskEnabled && exportedRules.some((rule) => rule.curl) ? getMaskedToastSuffix() : '';
@@ -1339,7 +1347,7 @@ async function importRulesFromFile(file: File): Promise<void> {
     }
     const data = parseJsonOrYamlText(text, file.name) as {
       format?: string; rules?: unknown; groups?: RuleGroup[]; environments?: unknown; injections?: unknown; graphqlSchemas?: unknown;
-      assertions?: unknown;
+      assertions?: unknown; testRoutines?: unknown;
     };
     if (isHarFile(data)) {
       await importHarFile(data, file.name);
@@ -1396,9 +1404,21 @@ async function importRulesFromFile(file: File): Promise<void> {
     });
     // Asserções da escuta: conferidas campo a campo, entram no fim com ids novos.
     const dataAssertions: unknown[] = Array.isArray(data.assertions) ? data.assertions : [];
-    const importedAssertions = dataAssertions.flatMap((item) => convertImportedDataToTrafficAssertion(item) ?? []);
+    const assertionIdMap = new Map<string, string>();
+    const importedAssertions = dataAssertions.flatMap((item) => {
+      const assertion = convertImportedDataToTrafficAssertion(item);
+      const originalId = (item as { id?: unknown } | null)?.id;
+      if (assertion && typeof originalId === 'string') assertionIdMap.set(originalId, assertion.id);
+      return assertion ?? [];
+    });
+    // Roteiros de teste: conferidos campo a campo, apontando para os grupos/asserções com ids novos.
+    const dataTestRoutines: unknown[] = Array.isArray(data.testRoutines) ? data.testRoutines : [];
+    const importedTestRoutines = dataTestRoutines.flatMap((item) => {
+      const routine = convertImportedDataToTestRoutine(item);
+      return routine ? [remapRoutineImportedIds(routine, { groupIds: groupIdMap, assertionIds: assertionIdMap })] : [];
+    });
     const skippedCount = dataRules.length - importedRules.length + dataInjections.length - importedInjections.length
-      + dataAssertions.length - importedAssertions.length;
+      + dataAssertions.length - importedAssertions.length + dataTestRoutines.length - importedTestRoutines.length;
     // Ambientes são ADICIONADOS (ids novos); o ativo de quem importa não muda.
     const importedEnvironments = convertImportedDataToEnvironments(data.environments);
     await updateGroups((current) => [...current, ...importedGroups]);
@@ -1406,6 +1426,7 @@ async function importRulesFromFile(file: File): Promise<void> {
     if (importedEnvironments.length) await updateEnvironments((current) => [...current, ...importedEnvironments]);
     if (importedInjections.length) await updateInjections((current) => [...current, ...importedInjections]);
     if (importedAssertions.length) await updateTrafficAssertions((current) => [...current, ...importedAssertions]);
+    if (importedTestRoutines.length) await updateTestRoutines((current) => [...current, ...importedTestRoutines]);
     // Schemas do mock de GraphQL mantêm o id (as regras apontam para ele); o que já existe fica.
     const importedGraphqlSchemas = convertImportedDataToGraphqlSchemas(data.graphqlSchemas);
     if (importedGraphqlSchemas.length) {
@@ -1420,6 +1441,7 @@ async function importRulesFromFile(file: File): Promise<void> {
         + (importedEnvironments.length ? ` ${t('panel.importEnvironments', { count: importedEnvironments.length })}` : '')
         + (importedInjections.length ? ` ${t('injection.importDone', { count: importedInjections.length })}` : '')
         + (importedAssertions.length ? ` ${t('assertions.importDone', { count: importedAssertions.length })}` : '')
+        + (importedTestRoutines.length ? ` ${t('routines.importDone', { count: importedTestRoutines.length })}` : '')
         + (skippedCount > 0 ? ` ${t('panel.importSkipped', { count: skippedCount })}` : ''),
       skippedCount > 0 ? 'error' : 'ok',
     );
@@ -1565,7 +1587,7 @@ async function showPanelTarget(params: URLSearchParams, options: { isInitialLoad
     return;
   }
   if (view === 'listen' || view === 'log' || view === 'settings' || view === 'help' || view === 'collections' || view === 'sessions'
-    || view === 'pauses' || view === 'personas' || view === 'timeTravel') {
+    || view === 'pauses' || view === 'personas' || view === 'timeTravel' || view === 'routines') {
     switchView(view);
     if (options.isInitialLoad) renderEmptyEditor();
     // Atalhos do popup (Personas, Viagem no tempo): já abrem na aba de onde o usuário veio.
@@ -1648,6 +1670,7 @@ function redrawPanelInCurrentLanguage(): void {
   renderHelpView();
   redrawBreakpointView();
   redrawTimeTravelView();
+  redrawRoutinesView();
 }
 
 /** Botão-escudo "LGPD" do cabeçalho: verde com a máscara ligada; o título explica o estado. */
@@ -1914,6 +1937,7 @@ async function initPanel(): Promise<void> {
   // Sem await: o layout da aba é montado na hora; só o estado da gravação chega depois.
   void initSessionsView();
   void initPersonasView(getElementById('personas-view'));
+  void initRoutinesView();
   void initFeatureFlagsPanel();
   initTimeTravelView({ onActiveTabCountChanged: (count) => { timeTravelTabCount = count; renderStatusBar(); } });
   await initCollectionsView({ onCreateRule: (partial) => void openNewRuleFromPartial(partial, 'collections.ruleFromRequest') });

@@ -27,6 +27,8 @@ import {
   ExternalLink,
   // Barra de ícones recolhível (panel-layout.ts)
   PanelLeftClose, PanelLeftOpen,
+  // Roteiros de teste e IA local (routines-view.ts, local-ai-dialog.ts)
+  ListChecks, Play, GripVertical, ArrowUp, ArrowDown, Sparkles,
 } from 'lucide';
 
 const ICONS = {
@@ -99,6 +101,12 @@ const ICONS = {
   flag: Flag,
   'panel-left-close': PanelLeftClose,
   'panel-left-open': PanelLeftOpen,
+  'list-checks': ListChecks,
+  play: Play,
+  'grip-vertical': GripVertical,
+  'arrow-up': ArrowUp,
+  'arrow-down': ArrowDown,
+  sparkles: Sparkles,
 } satisfies Record<string, IconNode>;
 
 export type IconName = keyof typeof ICONS;

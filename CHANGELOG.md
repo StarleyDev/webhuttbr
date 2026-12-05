@@ -2,6 +2,11 @@
 
 All notable changes to WebHuttBr. Versions follow the `version` in `src/static/manifest.json`.
 
+## Unreleased
+
+- **Test scripts (QA):** new *Test scripts* screen — one-click steps with ✓/✕ (groups/scenarios, environment, time travel preset, persona, open/reload URL, wait, wait for/check a request, Listen assertions, manual step), progress with cancel, run history, Markdown result for Jira/Azure DevOps, previous state restored at the end, command palette "Run test script" and included in the general export/import.
+- **Local AI (Gemini Nano):** "Explain this failure" in the Listen inspector for 4xx/5xx/network errors (masked request data, suggestion and "create mock to reproduce") and "Summarize session" in Sessions (summary and steps to reproduce, sent to the bug report). Runs on the computer; without the built-in AI the buttons explain how to enable it.
+
 ## 0.4.0 — 2026-12-05
 
 - **New layout:** icon side rail (collapsible), rule editor in steps (When / Request / Response / Sequence / Advanced) with actions in its header, fixed live preview, Mode in a single compact row, status bar footer, and every side pane resizable (drag, keyboard, double-click resets; widths remembered).

@@ -47,6 +47,9 @@ export const STORAGE_KEYS = {
   timeTravelCdpScripts: 'webhutt.timeTravelCdpScripts', // session — Record<string, string> (id do script do Page.addScriptToEvaluateOnNewDocument, por id da aba)
   paneWidths: 'webhutt.paneWidths', // local — PaneWidths (largura de cada painel lateral arrastável, por id do painel; ver pane-widths.ts)
   railCollapsed: 'webhutt.railCollapsed', // local — true (barra lateral de ícones recolhida, só ícones; ausente = expandida)
+  testRoutines: 'webhutt.testRoutines', // local — TestRoutine[] (roteiros de teste, na ordem da lista; ver test-routines.ts)
+  testRoutineRuns: 'webhutt.testRoutineRuns', // local — RoutineRun[] (histórico das execuções dos roteiros, a mais recente primeiro)
+  sessionAiSummaries: 'webhutt.sessionAiSummaries', // session — Record<id da sessão gravada, SessionAiSummary> (resumo da IA local, lido pelo Relatório de bug)
 } as const;
 
 export const DEFAULT_LISTEN_STATE: ListenState = { active: false, scope: { type: 'global' }, engine: 'page' };

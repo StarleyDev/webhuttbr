@@ -41,6 +41,7 @@ import { createCopyAsButton } from './copy-as-menu';
 import { registerCommandProvider, showPanelView } from './command-registry';
 import { isProtobufExchange } from '../shared/protobuf-exchange';
 import { renderProtobufInspectorCard } from './protobuf-inspector';
+import { renderFailureExplainButton } from './failure-explainer';
 import { renderContractActionButtons, renderJsonShapeDiffTable } from './json-contract';
 
 export interface ListenViewOptions {
@@ -651,6 +652,7 @@ async function renderExchangeDetail(): Promise<void> {
         onclick: () => void createAssertion(buildTrafficAssertionFromExchange(exchange, bodies)), disabled: !response,
       }, createIcon('shield-check', { tone: 'guard' }), ` ${t('assertions.createFromRequest')}`),
       ...renderContractActionButtons(exchange, bodies, { getAssertions: () => trafficAssertions, onReferenceCreated: (assertion) => void createAssertion(assertion) }),
+      renderFailureExplainButton(exchange, bodies, { onCreateMock: () => createRule('mock') }),
     ),
     engineHint,
   );
