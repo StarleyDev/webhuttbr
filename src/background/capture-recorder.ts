@@ -14,6 +14,7 @@ import type {
   CapturedExchange, CapturedExchangeBodies, ListenState, PageCapturePayload, PageStreamCapturePayload, TrafficAssertion,
 } from '../shared/types';
 import { addAssertionFailureForTab, clearAssertionFailuresForAllTabs } from './hit-log';
+import { notifyAssertionFailures } from './assertion-notifier';
 
 const captureChannel = new BroadcastChannel(CAPTURE_CHANNEL_NAME);
 let cachedListenState: ListenState | undefined;
@@ -59,7 +60,10 @@ async function countAssertionFailures(exchange: CapturedExchange, bodies: Captur
     const assertions = (await getCachedTrafficAssertions()).filter((assertion) => assertion.enabled);
     if (assertions.length === 0) return;
     const results = evaluateTrafficAssertions(assertions, exchange, assertions.some(hasBodyCheck) ? bodies : undefined);
-    if (getFailedCheckCount(results) > 0) addAssertionFailureForTab(exchange.tabId);
+    if (getFailedCheckCount(results) > 0) {
+      addAssertionFailureForTab(exchange.tabId);
+      notifyAssertionFailures(exchange, results, assertions);
+    }
   } catch {
     // Asserção é só aviso: nunca impede a gravação.
   }

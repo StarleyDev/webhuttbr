@@ -10,7 +10,7 @@ import { getLiveFileContentForTab, refreshLiveFileNow } from './live-files';
 import { openPanelWithTarget } from './panel-opener';
 import { openSharedScenarioImport } from './shared-scenario-import';
 import { clearAssertionFailuresForTab, resetHitCountForTab, saveRuleHit, setGlobalBadgeForSettings } from './hit-log';
-import { addRulesChangeListener, getCachedRules, getCachedSettings } from './rules-cache';
+import { addRulesChangeListener, getCachedChaosConfig, getCachedRules, getCachedSettings } from './rules-cache';
 import {
   getSessionRecordingTargetForFrame, injectSessionRecorderIntoFrame, saveCdpExchangeToSession, saveSessionBatchFromTab,
   startSessionRecording, stopSessionRecording, stopSessionRecordingOnClosedTab,
@@ -25,6 +25,9 @@ import { startServiceWorkerLanguageSync } from './service-worker-language';
 import { getCrudResourceItems, resetCrudResource, runCrudRequestForTab, saveCrudResourceItems } from './crud-store';
 import { checkRuleRateLimitForTab } from './rate-limiter';
 import { startBrowserSync } from './browser-sync';
+import './chaos-mode';
+import './auto-disable-timers';
+import './assertion-notifier';
 
 // storage.session (log com URLs de todas as abas, estado do debugger) fica só para as páginas da
 // extensão. Os content scripts recebem o estado da escuta por mensagem (listenStateChanged).
@@ -46,10 +49,10 @@ async function sendListenStateToTabs(state: ListenState): Promise<void> {
 
 /** `pageUrl`: URL da página de topo (enviada pelo content script; senão, a da aba). */
 async function getPageRulesForTab(tabId: number, pageUrl: string | undefined): Promise<PageRulesPayload> {
-  const [rules, settings, listenState, timeTravel] = await Promise.all([
-    getCachedRules(), getCachedSettings(), getCachedListenState(), getPageTimeTravelForTab(tabId),
+  const [rules, settings, listenState, timeTravel, chaos] = await Promise.all([
+    getCachedRules(), getCachedSettings(), getCachedListenState(), getPageTimeTravelForTab(tabId), getCachedChaosConfig(),
   ]);
-  const payload = buildPageRulesPayload(tabId, rules, settings, listenState, pageUrl);
+  const payload = buildPageRulesPayload(tabId, rules, settings, listenState, pageUrl, chaos);
   return timeTravel ? { ...payload, timeTravel } : payload;
 }
 

@@ -321,6 +321,7 @@ export function convertImportedDataToTrafficAssertion(data: unknown): TrafficAss
     enabled: data.enabled !== false,
     match: { url, matchType, methods: ((methods as string[] | undefined) ?? []).map((method) => method.trim().toUpperCase()).filter(Boolean) },
     checks: checks as AssertionCheck[],
+    ...(data.notify === true ? { notify: true } : {}),
   });
 }
 

@@ -1,3 +1,5 @@
+import { createAutoDisableMenuButton } from './auto-disable-menu';
+import { createAutoDisableBadge } from '../shared/auto-disable-badge';
 import { getDomainPatternFromUrl, getWildcardDomainPattern } from '../shared/domain-scope';
 import { openRuleTestCodeExport, shareRuleByLink } from './export-share-actions';
 import { createElement } from '../shared/dom';
@@ -507,6 +509,7 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
     pausingGroup && draft.enabled
       ? createElement('span', { class: 'badge badge-paused', title: t('panel.rulePausedByGroupTitle', { group: pausingGroup.name }) }, t('panel.rulePausedByGroup'))
       : null,
+    !options.isNew && createAutoDisableBadge({ kind: 'rule', id: draft.id }),
     createElement('div', { class: 'editor-actions' },
       // Preenchido pelo salvamento automático do painel (salvo às…, falta algo…).
       createElement('span', { id: 'autosave-status', class: 'small muted autosave-status', role: 'status' },
@@ -518,6 +521,8 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
         class: 'btn', 'data-action': 'rule-history', title: t('history.buttonTitle'), 'aria-label': t('history.button'),
         onclick: options.onShowHistory,
       }, createIcon('history'), renderActionLabel(t('history.button'))),
+      // "Ligar por X min": liga a regra salva e ela desliga sozinha no fim do prazo (auto-disable-menu.ts).
+      !options.isNew && createAutoDisableMenuButton({ kind: 'rule', id: draft.id }, { isIconOnly: true, className: 'btn auto-disable-button' }),
       !options.isNew && createElement('button', { class: 'btn', 'aria-label': t('editor.duplicate'), onclick: options.onDuplicate },
         createIcon('copy'), renderActionLabel(t('editor.duplicate'))),
       createElement('button', {

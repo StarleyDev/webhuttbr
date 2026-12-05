@@ -19,7 +19,9 @@
     "userScripts",
     "cookies",
     "webRequest",
-    "webRequestAuthProvider"
+    "webRequestAuthProvider",
+    "alarms",
+    "notifications"
   ],
   "host_permissions": [
     "<all_urls>"

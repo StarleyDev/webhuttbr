@@ -5,6 +5,8 @@
  * - `cookies`: personas (ler e gravar os cookies do site, inclusive HttpOnly, com chrome.cookies);
  * - `webRequestAuthProvider` (junto com `webRequest`): responder ao pedido de senha dos perfis de
  *   proxy HTTP/HTTPS com as credenciais salvas (chrome.webRequest.onAuthRequired).
+ * - `alarms`: "ligar por X minutos" desliga no prazo mesmo com o service worker dormindo (sem pergunta);
+ * - `notifications`: notificação do sistema quando uma asserção falha ou um tempo acaba.
  * Assim uma atualização pela loja não desativa a extensão esperando a pessoa aceitar permissão nova.
  *
  * Cada contexto (service worker, painel) guarda o estado em cache e o atualiza com
@@ -13,10 +15,10 @@
  */
 import type { Rule } from './types';
 
-export type OptionalPermission = 'offscreen' | 'userScripts' | 'cookies' | 'webRequestAuthProvider';
+export type OptionalPermission = 'offscreen' | 'userScripts' | 'cookies' | 'webRequestAuthProvider' | 'alarms' | 'notifications';
 
 /** Na ordem em que aparecem nas Configurações. */
-export const OPTIONAL_PERMISSIONS: readonly OptionalPermission[] = ['offscreen', 'userScripts', 'cookies', 'webRequestAuthProvider'];
+export const OPTIONAL_PERMISSIONS: readonly OptionalPermission[] = ['offscreen', 'userScripts', 'cookies', 'webRequestAuthProvider', 'alarms', 'notifications'];
 
 /** Permissões do navegador pedidas juntas (o onAuthRequired bloqueante precisa das duas). */
 function getBrowserPermissions(permission: OptionalPermission): string[] {

@@ -1,5 +1,6 @@
 import type { SessionBatch, SessionRecordingTarget, SessionStopReason } from './session-recording';
 import type { PageTimeTravelConfig } from './time-travel';
+import type { ChaosSettings } from './chaos-roll';
 
 /**
  * Onde a regra vale: em todas as abas, só numa aba específica ou nas abas cuja página (documento de
@@ -499,7 +500,9 @@ export type RuntimeMessage =
    */
   | { type: 'getLiveFileContent'; ruleId: string; hitCount: number }
   /** Painel → service worker: relê agora o arquivo local (depois de reautorizar ou de escolher outro). Responde LiveFileStatus | null. */
-  | { type: 'refreshLiveFile'; fileId: string };
+  | { type: 'refreshLiveFile'; fileId: string }
+  /** Service worker → painel: o tempo do "ligar por X min" acabou e estes itens foram desligados (nomes já prontos). */
+  | { type: 'autoDisableTimersFired'; names: string[] };
 
 /**
  * Pedido do motor página para rodar o código JS de uma regra. Leva o id da regra e a chamada
@@ -567,7 +570,8 @@ export interface PageRulesPayload {
   /** Escuta ativa nesta aba (qualquer motor): o MAIN grava as conexões WebSocket/SSE e as mensagens. */
   captureStreams?: boolean;
   /** Viagem no tempo desta aba (só no payload do service worker; ausente = desligada). */
-  timeTravel?: PageTimeTravelConfig;
+  timeTravel?: PageTimeTravelConfig;  /** Modo caos ligado nesta aba no motor página (ausente = desligado; ver chaos-roll.ts). */
+  chaos?: ChaosSettings;
 }
 
 export interface CdpStatus {
@@ -847,6 +851,8 @@ export interface TrafficAssertion {
   checks: AssertionCheck[];
   createdAt: number;
   updatedAt: number;
+  /** Notificação do sistema quando falha (com a opção global ligada). Ausente = não notifica. */
+  notify?: boolean;
 }
 
 /**

@@ -1,3 +1,4 @@
+import { getChaosConfig } from '../shared/chaos';
 import { attachGraphqlSchemasToRules } from '../shared/graphql-schema-rules';
 import { buildMapRemoteRules, convertToMapRemotes } from '../shared/map-remote';
 import { applyGroupStateToRules, buildPageRulesPayload, isListeningOnTab, isListeningOnTabInAnyEngine } from '../shared/page-rules';
@@ -63,15 +64,16 @@ function installContentBridge(): void {
    * ter visto a mudança.
    */
   async function getUpdatedPageRules(current: PageRulesPayload): Promise<PageRulesPayload> {
-    const [rules, groups, settings, activeEnvironment, graphqlSchemas, mapRemoteData, responseLibrary] = await Promise.all([
+    const [rules, groups, settings, activeEnvironment, graphqlSchemas, mapRemoteData, responseLibrary, chaos] = await Promise.all([
       getRules(), getGroups(), getSettings(), getActiveEnvironment(), getGraphqlSchemas(), chrome.storage.local.get(STORAGE_KEYS.mapRemotes), getResponseLibrary(),
+      getChaosConfig(),
     ]);
     // Map Remote no motor página: regras sintéticas no fim, como no service worker (rules-cache.ts).
     const mapRemoteRules = buildMapRemoteRules(convertToMapRemotes(mapRemoteData[STORAGE_KEYS.mapRemotes]).mappings);
     // Respostas da biblioteca usadas por referência entram com o conteúdo atual.
     const effectiveRules = [...attachLibraryResponsesToRules(
       attachGraphqlSchemasToRules(applyGroupStateToRules(rules, groups, activeEnvironment), graphqlSchemas), responseLibrary), ...mapRemoteRules];
-    const payload = buildPageRulesPayload(current.tabId, effectiveRules, settings, DEFAULT_LISTEN_STATE, getTopPageUrl());
+    const payload = buildPageRulesPayload(current.tabId, effectiveRules, settings, DEFAULT_LISTEN_STATE, getTopPageUrl(), chaos);
     return { ...payload, capture: current.capture, captureStreams: current.captureStreams };
   }
 
@@ -129,7 +131,7 @@ function installContentBridge(): void {
       && (STORAGE_KEYS.rules in changes || STORAGE_KEYS.groups in changes || STORAGE_KEYS.settings in changes
         || STORAGE_KEYS.environments in changes || STORAGE_KEYS.activeEnvironmentId in changes
         || STORAGE_KEYS.graphqlSchemas in changes || STORAGE_KEYS.mapRemotes in changes
-        || STORAGE_KEYS.responseLibrary in changes);
+        || STORAGE_KEYS.responseLibrary in changes || STORAGE_KEYS.chaosConfig in changes);
     if (!isRelevant) return;
     if (lastPayload) sendRulesToMainWorld(await getUpdatedPageRules(lastPayload));
     else await refreshPageRulesFromExtension();

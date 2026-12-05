@@ -45,7 +45,7 @@ describe('permissões opcionais', () => {
     expect(await hasOptionalPermission('offscreen')).toBe(true);
     expect(fake.permissions.contains).toHaveBeenCalledTimes(1);
     expect(getCachedOptionalPermission('offscreen')).toBe(true);
-    expect(await getOptionalPermissionStates()).toEqual({ offscreen: true, userScripts: false, cookies: false, webRequestAuthProvider: false });
+    expect(await getOptionalPermissionStates()).toEqual({ offscreen: true, userScripts: false, cookies: false, webRequestAuthProvider: false, alarms: false, notifications: false });
   });
 
   it('senha do proxy: pede, confere e revoga webRequest junto com webRequestAuthProvider', async () => {

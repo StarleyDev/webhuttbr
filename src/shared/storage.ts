@@ -63,6 +63,11 @@ export const STORAGE_KEYS = {
   testRoutineRuns: 'webhutt.testRoutineRuns', // local — RoutineRun[] (histórico das execuções dos roteiros, a mais recente primeiro)
   sessionAiSummaries: 'webhutt.sessionAiSummaries', // session — Record<id da sessão gravada, SessionAiSummary> (resumo da IA local, lido pelo Relatório de bug)
   pageTestsByTab: 'webhutt.pageTestsByTab', // session — PageTestsByTab (Testes da página ligados, por id da aba; sai quando a aba fecha)
+  chaosConfig: 'webhutt.chaosConfig', // local — ChaosConfig (modo caos: ligado, onde, motor e os % do sorteio; ver chaos.ts)
+  chaosStats: 'webhutt.chaosStats', // session — ChaosStats (quantas chamadas o caos alterou desde que ligou, por tipo; só o service worker grava, o painel zera)
+  autoDisableTimers: 'webhutt.autoDisableTimers', // local — AutoDisableTimers (prazo do "ligar por X min" de regras, grupos e do caos; ver auto-disable.ts)
+  assertionNotifications: 'webhutt.assertionNotifications', // local — AssertionNotificationSettings (notificação do sistema quando asserção falha: ligada e intervalo)
+  assertionNotifyState: 'webhutt.assertionNotifyState', // session — AssertionNotifyState (última notificação e falhas agrupadas por asserção; só o service worker grava)
 } as const;
 
 export const DEFAULT_LISTEN_STATE: ListenState = { active: false, scope: { type: 'global' }, engine: 'page' };

@@ -128,6 +128,8 @@ const PERMISSION_TEXT_KEYS: Record<OptionalPermission, { name: TranslationKey; d
   userScripts: { name: 'permissions.userScriptsName', description: 'permissions.userScriptsDescription' },
   cookies: { name: 'permissions.cookiesName', description: 'permissions.cookiesDescription' },
   webRequestAuthProvider: { name: 'permissions.proxyAuthName', description: 'permissions.proxyAuthDescription' },
+  alarms: { name: 'permissions.alarmsName', description: 'permissions.alarmsDescription' },
+  notifications: { name: 'permissions.notificationsName', description: 'permissions.notificationsDescription' },
 };
 
 /**

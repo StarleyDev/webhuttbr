@@ -39,6 +39,8 @@ import {
   ListChecks, GripVertical, ArrowUp, ArrowDown, Sparkles,
   // Testes da página (page-tests-view.ts)
   ScanEye, Languages,
+  // Modo caos, "ligar por X min" e notificação de asserção
+  Zap, Timer, Bell,
 } from 'lucide';
 
 const ICONS = {
@@ -128,6 +130,9 @@ const ICONS = {
   sparkles: Sparkles,
   'scan-eye': ScanEye,
   languages: Languages,
+  zap: Zap,
+  timer: Timer,
+  bell: Bell,
 } satisfies Record<string, IconNode>;
 
 export type IconName = keyof typeof ICONS;

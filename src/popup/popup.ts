@@ -1,3 +1,5 @@
+import { watchChaosNotice } from './chaos-notice';
+import { createAutoDisableBadge } from '../shared/auto-disable-badge';
 import { createElement, getElementById, truncateText, watchIconOnlyButtonLabels } from '../shared/dom';
 import { applySavedPaletteAndWatchChanges } from '../shared/appearance';
 import { createMadeByCredit, redrawMadeByCredit } from '../shared/brand';
@@ -564,6 +566,7 @@ function createGroupCard(group: RuleGroup, groupRuleCount: number, tabRules: Rul
       createIcon('folder', { size: 14, tone: 'ref' }),
       createElement('span', { class: 'group-name-text' }, truncateText(group.name, 30)),
       createIcon(isExpanded ? 'chevron-down' : 'chevron-right', { size: 11 })),
+      createAutoDisableBadge({ kind: 'group', id: group.id }),
       createElement('span', { class: 'grow' }),
       createElement('button', {
         type: 'button', class: 'group-expand', title: t('popup.groupExpandTitle'), onclick: switchGroupExpanded,
@@ -812,6 +815,7 @@ async function initPopup(): Promise<void> {
   watchCapturedExchanges();
   watchSessionChannel();
   initProxyNotice();
+  watchChaosNotice(getElementById('chaos-notice'), () => currentTab);
   await renderPopupContent();
   // Idioma trocado nas Configurações com o popup aberto: redesenha no idioma novo.
   watchLanguageChanges(() => {

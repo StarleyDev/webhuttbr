@@ -2221,7 +2221,7 @@ try {
     })));
     const grantedRows = await readPermissionRows();
     check('permissões/Configurações: lista offscreen e userScripts como concedidas (cookies ainda não)',
-      grantedRows.map((row) => `${row.permission}:${row.status}:${row.button}`).join() === 'offscreen:Concedida:Revogar,userScripts:Concedida:Revogar,cookies:Não concedida:Conceder,webRequestAuthProvider:Não concedida:Conceder',
+      grantedRows.map((row) => `${row.permission}:${row.status}:${row.button}`).join() === 'offscreen:Concedida:Revogar,userScripts:Concedida:Revogar,cookies:Não concedida:Conceder,webRequestAuthProvider:Não concedida:Conceder,alarms:Não concedida:Conceder,notifications:Não concedida:Conceder',
       JSON.stringify(grantedRows));
     await (await settingsPanel.$('#permissions-settings')).screenshot({ path: path.join(screenshotDir, 'configuracoes-permissoes.png') });
     // Uma injeção JS registrada, para ver o service worker desfazer e refazer o registro com a permissão.
@@ -5201,7 +5201,7 @@ try {
     const wide = await readLayout();
     await layoutPanel.screenshot({ path: path.join(screenshotDir, 'layout-novo-1400.png') });
     check('layout: barra lateral de ícones (76 px) com as áreas, Regras marcada e sem abas no topo; busca no topo',
-      wide.railWidth === 76 && wide.railLeft === 0 && wide.railViews === 'rules,listen,collections,recordings,library,sessions,personas,log,timeTravel,proxy,routines,pageTests,settings,help'
+      wide.railWidth === 76 && wide.railLeft === 0 && wide.railViews === 'rules,listen,collections,recordings,library,sessions,personas,log,timeTravel,proxy,routines,pageTests,chaos,settings,help'
         && wide.railCurrent === 'rules' && wide.topTabs === 0 && wide.searchInTopbar, JSON.stringify(wide));
     check('layout: editor em 5 etapas, só a Resposta aberta, ponto nas etapas configuradas e ações no cabeçalho (sem rodapé fixo)',
       wide.steps === 'Quando|Requisição|Resposta|Sequência|Avançado' && wide.visiblePanels.join() === 'response'
@@ -7893,6 +7893,337 @@ try {
     await corsPage.close();
   }
 
+  // ── Modo caos (semente, dois motores, some ao desligar), "ligar por X min" e notificação de asserção ──
+  {
+    const chaosShotDir = process.env.CHAOS_SHOT_DIR ?? screenshotDir;
+    const chaosErrors = [];
+    const chaosPage = await browser.newPage();
+    chaosPage.on('pageerror', (e) => chaosErrors.push(e.message));
+    await chaosPage.goto(`${origin}/page?aba=caos`);
+    const chaosTabId = await getTabId('aba=caos');
+    const setChaos = (config) => worker.evaluate((c) => chrome.storage.local.set({ 'webhutt.chaosConfig': c }), config);
+    const chaosConfig = (engine, partial = {}) => ({
+      enabled: true, target: { type: 'tab', tabId: chaosTabId }, engine,
+      failurePercent: 25, serverErrorPercent: 25, tooManyRequestsPercent: 15, truncatePercent: 0, delayPercent: 0,
+      delayMinMs: 0, delayMaxMs: 0, seed: 'e2e-semente', exceptions: ['excecao-caos'], ...partial,
+    });
+    /** 16 chamadas a URLs diferentes; devolve o status de cada uma ('falha' = erro de rede). */
+    const runChaosCalls = () => chaosPage.evaluate(async () => {
+      const out = [];
+      for (let i = 0; i < 16; i++) {
+        try {
+          const response = await fetch(`/api/data?caos=${i}`);
+          out.push(String(response.status));
+        } catch {
+          out.push('falha');
+        }
+      }
+      const excecao = await fetch('/api/data?excecao-caos=1').then((r) => r.status, () => 'falha');
+      return { out, excecao };
+    });
+    const readChaosHits = () => worker.evaluate(async () => ((await chrome.storage.session.get('webhutt.hitLog'))['webhutt.hitLog'] ?? [])
+      .filter((hit) => hit.ruleId.startsWith('webhutt-chaos:')));
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.session.remove(['webhutt.hitLog', 'webhutt.chaosStats']));
+
+    // A semente olha só caminho+query: o resultado não depende da porta do servidor de teste.
+    let expectedChaosRun;
+    for (const engine of ['page', 'cdp']) {
+      await setChaos(chaosConfig(engine));
+      // CDP: espera o debugger conectar na aba (com muitas abas abertas pode demorar).
+      for (let attempt = 0; engine === 'cdp' && attempt < 50; attempt++) {
+        const attached = await worker.evaluate(async () => (await chrome.storage.session.get('webhutt.cdpStatus'))['webhutt.cdpStatus']?.attachedTabIds ?? []);
+        if (attached.includes(chaosTabId)) break;
+        await delay(100);
+      }
+      await chaosPage.reload();
+      await delay(engine === 'cdp' ? 900 : 300);
+      const first = await runChaosCalls();
+      // Os acertos do motor página saem pelo content script: espera antes de recarregar.
+      await delay(500);
+      await chaosPage.reload();
+      await delay(engine === 'cdp' ? 600 : 300);
+      const second = await runChaosCalls();
+      const kinds = new Set(first.out);
+      // Os dois motores sorteiam igual com a mesma semente.
+      expectedChaosRun ??= JSON.stringify(first.out);
+      check(`caos/${engine}: com semente, a mesma sequência dá as mesmas falhas depois de recarregar (rede, 5xx e 429 misturados)`,
+        JSON.stringify(first.out) === JSON.stringify(second.out) && kinds.has('200') && kinds.has('falha')
+          && [...kinds].some((status) => /^50[0234]$/.test(status)) && kinds.has('429') && JSON.stringify(first.out) === expectedChaosRun,
+        JSON.stringify({ first: first.out, second: second.out }));
+      check(`caos/${engine}: URL nas exceções nunca é tocada`, first.excecao === 200 && second.excecao === 200, JSON.stringify([first.excecao, second.excecao]));
+      const changedCount = first.out.filter((status) => status !== '200').length * 2;
+      // O log grava em lotes: espera chegarem (até 3 s).
+      let hits = [];
+      for (let attempt = 0; attempt < 30; attempt++) {
+        hits = (await readChaosHits()).filter((hit) => hit.engine === engine);
+        if (hits.length >= changedCount) break;
+        await delay(100);
+      }
+      check(`caos/${engine}: cada alteração vai para o Log com o id do caos`, hits.length === changedCount, `${hits.length} de ${changedCount}`);
+      // Desligado: tudo volta ao normal, sem recarregar.
+      await setChaos({ ...chaosConfig(engine), enabled: false });
+      await delay(engine === 'cdp' ? 900 : 400);
+      const off = await runChaosCalls();
+      check(`caos/${engine}: ao desligar, as chamadas voltam ao normal`, off.out.every((status) => status === '200'), JSON.stringify(off.out));
+    }
+
+    // XHR (motor página) e o header que marca a resposta do caos; atraso dentro da faixa.
+    await setChaos(chaosConfig('page', { failurePercent: 0, serverErrorPercent: 100, tooManyRequestsPercent: 0, delayPercent: 100, delayMinMs: 300, delayMaxMs: 400 }));
+    await chaosPage.reload();
+    await delay(300);
+    const chaosXhr = await chaosPage.evaluate(() => new Promise((resolve) => {
+      const startedAt = performance.now();
+      const request = new XMLHttpRequest();
+      request.open('GET', '/api/data?caos-xhr=1');
+      request.onloadend = () => resolve({ status: request.status, marker: request.getResponseHeader('x-webhuttbr-chaos'), ms: performance.now() - startedAt });
+      request.send();
+    }));
+    check('caos/page XHR: 5xx com o header X-WebHuttBr-Chaos e atraso dentro da faixa', /^50[0234]$/.test(String(chaosXhr.status))
+      && chaosXhr.marker?.startsWith('serverError') && chaosXhr.ms >= 280, JSON.stringify(chaosXhr));
+    // Outra aba não é afetada (padrão: só a aba escolhida).
+    const otherTab = await browser.newPage();
+    await otherTab.goto(`${origin}/page?aba=sem-caos`);
+    await delay(300);
+    const otherStatus = await otherTab.evaluate(() => fetch('/api/data?outra-aba=1').then((r) => r.status));
+    check('caos: outra aba segue normal (o caos vale só na aba escolhida)', otherStatus === 200, String(otherStatus));
+    await otherTab.close();
+
+    // Painel: tela Caos, barra de status forte, contador e o selo "caos" no Log.
+    const chaosPanel = await browser.newPage();
+    chaosPanel.on('pageerror', (e) => chaosErrors.push(e.message));
+    await chaosPanel.setViewport({ width: 1400, height: 900 });
+    await chaosPanel.goto(`chrome-extension://${extensionId}/panel.html?view=chaos`);
+    await chaosPanel.waitForSelector('#chaos-view:not(.hidden) .chaos-status.is-on', { timeout: 3000 }).catch(() => undefined);
+    await delay(400);
+    const chaosUi = await chaosPanel.evaluate(() => ({
+      status: document.querySelector('#chaos-status')?.textContent ?? '',
+      statusBar: document.querySelector('.status-bar-chaos')?.textContent ?? '',
+      railActive: document.querySelector('.app-rail .rail-item[data-view="chaos"]')?.classList.contains('is-chaos-active'),
+      total: document.querySelector('#chaos-stats-total')?.textContent ?? '',
+      seed: document.querySelector('#chaos-seed')?.value,
+    }));
+    check('caos/painel: tela Caos mostra LIGADO, item da barra lateral em destaque e a barra de status com o total',
+      chaosUi.status.includes('LIGADO') && chaosUi.statusBar.includes('Caos ligado') && chaosUi.railActive === true
+        && /^[1-9]\d* chamadas alteradas/.test(chaosUi.total) && chaosUi.seed === 'e2e-semente', JSON.stringify(chaosUi));
+    await chaosPanel.screenshot({ path: path.join(chaosShotDir, 'chaos-painel.png'), fullPage: true });
+    await chaosPanel.click('.app-rail .rail-item[data-view="log"]');
+    await delay(400);
+    const logBadge = await chaosPanel.evaluate(() => document.querySelector('#log-table .badge-chaos')?.textContent ?? '');
+    check('caos/Log: entradas do caos com o selo "caos"', logBadge === 'caos', logBadge);
+    // Formulário: % somando mais de 100 mostra o erro e não liga.
+    await chaosPanel.click('.app-rail .rail-item[data-view="chaos"]');
+    await delay(200);
+    await chaosPanel.$eval('#chaos-failure', (input) => { input.value = '90'; input.dispatchEvent(new Event('input', { bubbles: true })); });
+    await chaosPanel.click('#chaos-turn-on');
+    await delay(200);
+    const chaosError = await chaosPanel.$eval('#chaos-error', (el) => ({ text: el.textContent, hidden: el.classList.contains('hidden') }));
+    check('caos/painel: % que passam de 100 mostram o erro (alerta) sem gravar', !chaosError.hidden && chaosError.text.includes('100%'), JSON.stringify(chaosError));
+
+    // Popup: UMA linha com "Desligar", que desliga de verdade.
+    const chaosPopup = await browser.newPage();
+    chaosPopup.on('pageerror', (e) => chaosErrors.push(e.message));
+    await chaosPopup.setViewport({ width: 376, height: 220 });
+    await chaosPopup.goto(`chrome-extension://${extensionId}/popup.html`);
+    await chaosPopup.waitForSelector('#chaos-notice:not(.hidden)', { timeout: 3000 }).catch(() => undefined);
+    const chaosNotice = await chaosPopup.evaluate(() => {
+      const notice = document.getElementById('chaos-notice');
+      const rect = notice.getBoundingClientRect();
+      return { visible: !notice.classList.contains('hidden'), text: notice.textContent, oneLine: rect.height > 0 && rect.height <= 28 };
+    });
+    await chaosPopup.screenshot({ path: path.join(chaosShotDir, 'chaos-popup.png') });
+    check('caos/popup: uma linha "Modo caos ligado" com "Desligar"', chaosNotice.visible && chaosNotice.oneLine
+      && chaosNotice.text.includes('Modo caos ligado') && chaosNotice.text.includes('Desligar'), JSON.stringify(chaosNotice));
+    await chaosPopup.click('#chaos-turn-off-popup');
+    await delay(400);
+    const chaosAfterPopup = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.chaosConfig'))['webhutt.chaosConfig']?.enabled);
+    check('caos/popup: "Desligar" desliga o caos', chaosAfterPopup === false);
+    await chaosPopup.close();
+
+    // ── Ligar por X minutos ──
+    const timerRule = makeRule({ name: 'regra com tempo', enabled: false, mode: 'mock',
+      match: { url: '/api/data?tempo', matchType: 'contains', methods: [] },
+      response: { status: 200, headers: [], body: { type: 'replace', content: '{"tempo":true}' } } });
+    const timerGroup = { id: 'grupo-tempo', name: 'Grupo com tempo', enabled: false, collapsed: false, createdAt: Date.now() };
+    await setRules([timerRule]);
+    await worker.evaluate((g) => chrome.storage.local.set({ 'webhutt.groups': [g] }), timerGroup);
+    await chaosPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${timerRule.id}`);
+    await chaosPanel.waitForSelector('.editor-actions .auto-disable-button', { timeout: 3000 });
+    await chaosPanel.click('.editor-actions .auto-disable-button');
+    await chaosPanel.waitForSelector('.auto-disable-menu [data-minutes="15"]', { timeout: 2000 });
+    const menuFocus = await chaosPanel.evaluate(() => document.activeElement?.getAttribute('data-minutes'));
+    await chaosPanel.screenshot({ path: path.join(chaosShotDir, 'chaos-ligar-por-menu.png') });
+    await chaosPanel.click('.auto-disable-menu [data-minutes="15"]');
+    await delay(700);
+    const timerState = await worker.evaluate(async (ruleId) => {
+      const timers = (await chrome.storage.local.get('webhutt.autoDisableTimers'))['webhutt.autoDisableTimers'];
+      const rule = ((await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'] ?? []).find((r) => r.id === ruleId);
+      const alarm = chrome.alarms ? await chrome.alarms.get('webhutt-auto-disable') : undefined;
+      return { remainingMs: timers?.rules?.[ruleId] - Date.now(), enabled: rule?.enabled, hasAlarm: !!alarm, alarms: await chrome.permissions.contains({ permissions: ['alarms'] }) };
+    }, timerRule.id);
+    const rowBadge = await chaosPanel.evaluate((ruleId) => [...document.querySelectorAll('.rule-row')]
+      .find((row) => row.textContent.includes('regra com tempo'))?.querySelector('.auto-disable-badge:not([hidden])')?.textContent ?? '', timerRule.id);
+    check('tempo: "Ligar por → 15 min" liga a regra, grava o prazo, cria o alarme (permissão alarms sem pergunta) e a lista mostra ⏱',
+      menuFocus === '5' && timerState.enabled === true && timerState.remainingMs > 14 * 60_000 && timerState.remainingMs <= 15 * 60_000
+        && timerState.alarms && timerState.hasAlarm && rowBadge === '⏱ 15 min', JSON.stringify({ menuFocus, timerState, rowBadge }));
+    // Prazo curto (injetado no storage): desliga sozinho e avisa no painel.
+    await worker.evaluate(({ ruleId, groupId }) => chrome.storage.local.set({
+      'webhutt.groups': [{ id: groupId, name: 'Grupo com tempo', enabled: true, collapsed: false, createdAt: Date.now() }],
+    }).then(() => chrome.storage.local.set({ 'webhutt.autoDisableTimers': { rules: { [ruleId]: Date.now() + 1500 }, groups: { [groupId]: Date.now() + 1500 } } })),
+    { ruleId: timerRule.id, groupId: timerGroup.id });
+    await delay(400);
+    const groupBadge = await chaosPanel.evaluate(() => document.querySelector('.group-header .auto-disable-badge:not([hidden])')?.textContent ?? '');
+    await delay(2600);
+    const afterExpiry = await worker.evaluate(async ({ ruleId, groupId }) => {
+      const data = await chrome.storage.local.get(['webhutt.rules', 'webhutt.groups', 'webhutt.autoDisableTimers']);
+      return {
+        rule: data['webhutt.rules'].find((r) => r.id === ruleId)?.enabled,
+        group: data['webhutt.groups'].find((g) => g.id === groupId)?.enabled,
+        timers: data['webhutt.autoDisableTimers'],
+      };
+    }, { ruleId: timerRule.id, groupId: timerGroup.id });
+    const firedToast = await chaosPanel.evaluate(() => [...document.querySelectorAll('.toast')].map((toast) => toast.textContent).join(' | '));
+    check('tempo: regra e grupo com prazo curto desligam sozinhos, os prazos somem e o painel avisa',
+      groupBadge.startsWith('⏱') && afterExpiry.rule === false && afterExpiry.group === false
+        && Object.keys(afterExpiry.timers.rules).length === 0 && Object.keys(afterExpiry.timers.groups).length === 0
+        && firedToast.includes('Tempo esgotado'), JSON.stringify({ groupBadge, afterExpiry, firedToast }));
+    // Caos com tempo: desliga sozinho também.
+    await setChaos(chaosConfig('page'));
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.autoDisableTimers': { rules: {}, groups: {}, chaos: Date.now() + 1200 } }));
+    await delay(2500);
+    const chaosAfterTimer = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.chaosConfig'))['webhutt.chaosConfig']?.enabled);
+    check('tempo: modo caos com prazo desliga sozinho', chaosAfterTimer === false);
+    // Desligar à mão tira o prazo (não vale para a próxima vez).
+    await worker.evaluate((ruleId) => chrome.storage.local.get('webhutt.rules').then((data) => chrome.storage.local.set({
+      'webhutt.rules': data['webhutt.rules'].map((r) => (r.id === ruleId ? { ...r, enabled: true } : r)),
+    })).then(() => chrome.storage.local.set({ 'webhutt.autoDisableTimers': { rules: { [ruleId]: Date.now() + 600_000 }, groups: {} } }))
+      .then(() => chrome.storage.local.get('webhutt.rules')).then((data) => chrome.storage.local.set({
+        'webhutt.rules': data['webhutt.rules'].map((r) => (r.id === ruleId ? { ...r, enabled: false } : r)),
+      })), timerRule.id);
+    await delay(600);
+    const staleTimers = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.autoDisableTimers'))['webhutt.autoDisableTimers']);
+    check('tempo: regra desligada à mão perde o prazo', Object.keys(staleTimers.rules).length === 0, JSON.stringify(staleTimers));
+    await worker.evaluate(() => chrome.storage.local.remove(['webhutt.groups', 'webhutt.autoDisableTimers']));
+    await setRules([]);
+
+    // ── Notificação quando uma asserção falha ──
+    // Aqui: a opção aparece na seção Asserções e o "Notificar" de cada asserção grava. O pedido da
+    // permissão "notifications" abre o diálogo do navegador (o headless não aceita sozinho), então o
+    // envio das notificações é testado logo abaixo num navegador à parte com a permissão já dada.
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.trafficAssertions': [{
+      id: 'assercao-notifica', name: 'status ok', enabled: true,
+      match: { url: '/api/status', matchType: 'contains', methods: [] }, checks: [{ type: 'status', statuses: '2xx' }],
+      createdAt: Date.now(), updatedAt: Date.now(),
+    }] }));
+    await chaosPanel.goto(`chrome-extension://${extensionId}/panel.html?view=listen`);
+    await chaosPanel.waitForSelector('#listen-assertions-toggle', { timeout: 3000 });
+    await chaosPanel.click('#listen-assertions-toggle');
+    await chaosPanel.waitForSelector('#assertion-notify-enabled', { timeout: 3000 });
+    await chaosPanel.click('.listen-assertion-item[data-assertion-id="assercao-notifica"]');
+    await chaosPanel.waitForSelector('.assertion-notify-toggle input', { timeout: 3000 });
+    await chaosPanel.click('.assertion-notify-toggle');
+    await delay(600);
+    const notifyFlag = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.trafficAssertions'))['webhutt.trafficAssertions'][0].notify);
+    const notifyUi = await chaosPanel.evaluate(() => ({
+      global: !!document.getElementById('assertion-notify-enabled') && !document.getElementById('assertion-notify-enabled').checked,
+      interval: document.getElementById('assertion-notify-interval')?.value,
+    }));
+    check('asserção/notificação: opção global (desligada, intervalo 60 s) e o "Notificar" da asserção grava',
+      notifyFlag === true && notifyUi.global && notifyUi.interval === '60' && !(await hasOptionalPermission('notifications')), JSON.stringify({ notifyFlag, notifyUi }));
+    await chaosPanel.screenshot({ path: path.join(chaosShotDir, 'chaos-assercao-notificacao.png') });
+    await worker.evaluate(() => chrome.storage.local.remove(['webhutt.trafficAssertions', 'webhutt.chaosConfig']));
+    check('caos/tempo/notificação: sem erros de JavaScript', chaosErrors.length === 0, chaosErrors.join(' | '));
+    await chaosPanel.close();
+    await chaosPage.close();
+  }
+
+  // Notificação de asserção de verdade: cópia do dist com "notifications" já concedida (no manifest),
+  // porque o pedido da permissão abre o diálogo do navegador, que o headless não responde.
+  {
+    const { cp } = await import('node:fs/promises');
+    const notifyDir = await mkdtemp(path.join(tmpdir(), 'webhutt-notify-'));
+    const notifyExtension = path.join(notifyDir, 'ext');
+    await cp(extensionPath, notifyExtension, { recursive: true });
+    const manifestPath = path.join(notifyExtension, 'manifest.json');
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+    manifest.permissions.push('notifications');
+    manifest.optional_permissions = manifest.optional_permissions.filter((name) => name !== 'notifications');
+    await writeFile(manifestPath, JSON.stringify(manifest));
+    const notifyBrowser = await puppeteer.launch({
+      executablePath: browserPath, headless: true, userDataDir: path.join(notifyDir, 'profile'),
+      args: [`--disable-extensions-except=${notifyExtension}`, `--load-extension=${notifyExtension}`, '--no-first-run', '--no-default-browser-check'],
+    });
+    try {
+      const notifySw = await notifyBrowser.waitForTarget((t) => t.type() === 'service_worker' && t.url().endsWith('/background.js'), { timeout: 10000 });
+      const notifyWorker = await notifySw.worker();
+      for (let attempt = 0; attempt < 50 && !(await notifyWorker.evaluate(() => typeof chrome !== 'undefined' && !!chrome.storage?.local).catch(() => false)); attempt++) {
+        await delay(100);
+      }
+      const notifyExtensionId = new URL(notifySw.url()).host;
+      await notifyWorker.evaluate(() => chrome.storage.local.set({ 'webhutt.language': 'pt-BR', 'webhutt.welcomeDismissed': true }));
+      for (const page of await notifyBrowser.pages()) if (page.url().includes('/panel.html')) await page.close();
+      await notifyWorker.evaluate(() => chrome.storage.local.set({ 'webhutt.trafficAssertions': [{
+        id: 'assercao-notifica', name: 'status ok', enabled: true, notify: true,
+        match: { url: '/api/status', matchType: 'contains', methods: [] }, checks: [{ type: 'status', statuses: '2xx' }],
+        createdAt: Date.now(), updatedAt: Date.now(),
+      }] }));
+      // Liga a opção global pela interface (a permissão já existe: o pedido volta "sim" na hora).
+      const notifyPanel = await notifyBrowser.newPage();
+      const notifyErrors = [];
+      notifyPanel.on('pageerror', (e) => notifyErrors.push(e.message));
+      await notifyPanel.goto(`chrome-extension://${notifyExtensionId}/panel.html?view=listen`);
+      await notifyPanel.waitForSelector('#listen-assertions-toggle', { timeout: 3000 });
+      await notifyPanel.click('#listen-assertions-toggle');
+      await notifyPanel.waitForSelector('#assertion-notify-enabled', { timeout: 3000 });
+      await notifyPanel.click('label[for="assertion-notify-enabled"]');
+      await delay(600);
+      const notifySettings = await notifyWorker.evaluate(async () => (await chrome.storage.local.get('webhutt.assertionNotifications'))['webhutt.assertionNotifications']);
+      check('asserção/notificação: ligar "Notificar falhas" grava a opção global', notifySettings?.enabled === true, JSON.stringify(notifySettings));
+      const notifyPage = await notifyBrowser.newPage();
+      await notifyPage.goto(`${origin}/page?aba=notifica`);
+      const notifyTabId = await notifyWorker.evaluate(async () => (await chrome.tabs.query({})).find((t) => t.url?.includes('aba=notifica'))?.id);
+      await notifyWorker.evaluate((tabId) => chrome.storage.session.set({
+        'webhutt.listenState': { active: true, engine: 'page', scope: { type: 'tab', tabId }, startedAt: Date.now() },
+      }), notifyTabId);
+      await delay(500);
+      await notifyPage.evaluate(async () => {
+        for (let i = 0; i < 3; i++) await fetch(`/api/status?code=500&notifica=${i}`).then((r) => r.text());
+      });
+      await delay(1200);
+      const notifications = await notifyWorker.evaluate(async () => {
+        const all = await new Promise((resolve) => chrome.notifications.getAll(resolve));
+        const state = (await chrome.storage.session.get('webhutt.assertionNotifyState'))['webhutt.assertionNotifyState'];
+        return { ids: Object.keys(all).filter((id) => id.startsWith('webhutt-assertion|')), state };
+      });
+      check('asserção/notificação: 3 falhas seguidas = 1 notificação (as outras 2 agrupadas para o fim da janela)',
+        notifications.ids.length === 1 && notifications.ids[0].startsWith('webhutt-assertion|assercao-notifica|')
+          && notifications.state?.['assercao-notifica']?.pendingCount === 2, JSON.stringify(notifications));
+      // Clique: o service worker abre a Escuta já na requisição (o mesmo destino, aqui pela URL).
+      const notifiedExchangeId = notifications.ids[0]?.split('|')[2];
+      await notifyPanel.goto(`chrome-extension://${notifyExtensionId}/panel.html?view=listen&exchange=${notifiedExchangeId}`);
+      await delay(800);
+      const selectedExchange = await notifyPanel.evaluate(() => document.querySelector('#listen-list .listen-item.is-selected .listen-item-url')?.textContent ?? '');
+      check('asserção/notificação: o destino do clique abre a Escuta na requisição que falhou', selectedExchange.includes('notifica=0'), selectedExchange);
+      // Asserção sem "Notificar": a falha não notifica.
+      await notifyWorker.evaluate(async () => {
+        const all = await new Promise((resolve) => chrome.notifications.getAll(resolve));
+        await Promise.all(Object.keys(all).map((id) => new Promise((resolve) => chrome.notifications.clear(id, resolve))));
+        await chrome.storage.session.remove('webhutt.assertionNotifyState');
+        const data = await chrome.storage.local.get('webhutt.trafficAssertions');
+        await chrome.storage.local.set({ 'webhutt.trafficAssertions': data['webhutt.trafficAssertions'].map(({ notify: _n, ...a }) => a) });
+      });
+      await delay(300);
+      await notifyPage.evaluate(() => fetch('/api/status?code=500&sem-notificar=1').then((r) => r.text()));
+      await delay(800);
+      const silentCount = await notifyWorker.evaluate(async () => Object.keys(await new Promise((resolve) => chrome.notifications.getAll(resolve))).length);
+      check('asserção/notificação: asserção sem "Notificar" não notifica', silentCount === 0, String(silentCount));
+      check('asserção/notificação: sem erros de JavaScript', notifyErrors.length === 0, notifyErrors.join(' | '));
+    } finally {
+      await notifyBrowser.close();
+      await rm(notifyDir, { recursive: true, force: true });
+    }
+  }
+
   // HAR do DevTools → mocks num grupo novo desligado; editor com lista longa rola depois de 6 linhas.
   const harPath = path.join(userDataDir, 'tela.har');
   await writeFile(harPath, JSON.stringify({ log: { entries: [
@@ -8283,7 +8614,7 @@ try {
     saved: (await chrome.storage.local.get('webhutt.language'))['webhutt.language'],
   }));
   check('idioma: painel troca para inglês na hora e salva a escolha', panelInEnglish.lang === 'en' && panelInEnglish.saved === 'en'
-    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Collections|Recordings|Responses|Sessions|Personas|Log|Time|Proxy|Scripts|Page|Settings|Help' && panelInEnglish.search === 'Search rules or run a command…'
+    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Collections|Recordings|Responses|Sessions|Personas|Log|Time|Proxy|Scripts|Page|Chaos|Settings|Help' && panelInEnglish.search === 'Search rules or run a command…'
     && panelInEnglish.credit?.includes('with ♥ from Starley - Mestre Jedi') && panelInEnglish.settingsTitle === 'Settings',
     JSON.stringify(panelInEnglish));
   const popupInEnglish = await popupForLanguage.evaluate(() => ({
