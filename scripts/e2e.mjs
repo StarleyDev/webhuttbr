@@ -2490,7 +2490,8 @@ try {
         stepTabs: document.querySelectorAll('.editor-steps [role="tab"]').length,
         selectedStep: document.querySelector('.editor-steps [role="tab"][aria-selected="true"]')?.dataset.step,
         pressedEngine: document.querySelector('.editor-where-grid .segmented button[aria-pressed="true"]')?.textContent,
-        modeCards: [...document.querySelectorAll('.editor-mode .mode-card')].map((b) => `${b.dataset.mode}:${b.getAttribute('aria-pressed')}`),
+        modeGroupRole: document.querySelector('.editor-mode .mode-options')?.getAttribute('role'),
+        modeCards: [...document.querySelectorAll('.editor-mode .mode-option')].map((b) => `${b.dataset.mode}:${b.getAttribute('aria-checked')}:${b.tabIndex}`),
         activeMode: document.querySelector('.editor-mode .segmented button.active')?.textContent,
         caretExpanded: document.querySelector('.group-header .caret')?.getAttribute('aria-expanded'),
         filterChips: document.querySelector('#rule-filter-chips')?.getAttribute('role'),
@@ -2498,11 +2499,12 @@ try {
         iconOnly,
       };
     });
-    check('a11y: barra lateral com aria-current (1 item no Tab), etapas com role=tab, chips de filtro em radiogroup, segmentados com aria-pressed, botões só com ícone com nome',
+    check('a11y: barra lateral com aria-current (1 item no Tab), etapas com role=tab, chips de filtro e Modo em radiogroup, segmentados com aria-pressed, botões só com ícone com nome',
       aria.railLabel && aria.railItems >= 7 && aria.currentItem === 'rules' && aria.tabbableRailItems === 1
         && aria.stepTabs === 5 && aria.selectedStep === 'response' && aria.filterChips === 'radiogroup' && aria.checkedChip === 'all'
         && aria.pressedEngine?.startsWith('Página') && aria.caretExpanded === 'true'
-        && aria.modeCards.join() === 'modify:true,mock:false,fail:false,stream:false' && aria.activeMode === 'Alterar resposta real'
+        && aria.modeGroupRole === 'radiogroup' && aria.modeCards.join() === 'modify:true:0,mock:false:-1,fail:false:-1,stream:false:-1'
+        && aria.activeMode === 'Alterar resposta real'
         && aria.iconOnly.length === 0,
       JSON.stringify(aria));
     // ↑/↓ na barra lateral movem o foco; Enter abre a área (aria-current muda); Tab volta a parar só na aberta.
@@ -2534,15 +2536,16 @@ try {
       stepAfterArrow.focused === 'sequence' && stepAfterArrow.visiblePanel === 'sequence', JSON.stringify(stepAfterArrow));
     await openEditorStep(a11yPanel, 'response');
 
-    // Modo em 2×2 e Body em chips: sem rótulo cortado nem botão em duas linhas, em 1400 e 1100 px.
+    // Modo em uma linha e Body em chips: sem rótulo cortado nem botão em duas linhas, em 1400 e 1100 px.
     const readEditorLayout = () => a11yPanel.evaluate(() => {
-      const modeButtons = [...document.querySelectorAll('.editor-mode .mode-card')];
+      const modeButtons = [...document.querySelectorAll('.editor-mode .mode-option')];
       const rows = new Set(modeButtons.map((b) => Math.round(b.getBoundingClientRect().top)));
       const columns = new Set(modeButtons.map((b) => Math.round(b.getBoundingClientRect().left)));
       const chips = [...document.querySelectorAll('.body-type-chips button')];
       const lineHeight = (el) => parseFloat(getComputedStyle(el).lineHeight) || 16;
       return {
         modeRows: rows.size, modeColumns: columns.size,
+        modeClipped: modeButtons.some((b) => b.scrollWidth > b.clientWidth + 1 || b.scrollHeight > b.clientHeight + 1),
         chips: chips.length,
         chipsSingleLine: chips.every((chip) => chip.getBoundingClientRect().height <= lineHeight(chip) + 12),
         chipsOverflow: chips.some((chip) => chip.scrollWidth > chip.clientWidth + 1),
@@ -2557,8 +2560,8 @@ try {
     await a11yPanel.$eval('.editor-mode', (el) => el.scrollIntoView({ block: 'start' }));
     const layoutNarrow = await readEditorLayout();
     await a11yPanel.screenshot({ path: path.join(screenshotDir, 'a11y-editor-1100.png') });
-    check('a11y/layout: Modo em cartões 2×2 (ou 4 lado a lado) e Body em chips de uma linha, em 1400 e 1100 px',
-      [layoutWide, layoutNarrow].every((layout) => layout.modeRows * layout.modeColumns === 4 && layout.chips >= 5
+    check('a11y/layout: Modo em uma linha (4 lado a lado, sem texto cortado) e Body em chips de uma linha, em 1400 e 1100 px',
+      [layoutWide, layoutNarrow].every((layout) => layout.modeRows === 1 && layout.modeColumns === 4 && !layout.modeClipped && layout.chips >= 5
         && layout.chipsSingleLine && !layout.chipsOverflow && !layout.pageOverflow),
       JSON.stringify({ layoutWide, layoutNarrow }));
     check('a11y: sem erros de JavaScript', a11yErrors.length === 0, a11yErrors.join(' | '));
@@ -4470,7 +4473,7 @@ try {
     const crudPlacement = await crudPanel.evaluate(() => {
       const card = document.querySelector('.crud-card');
       const panel = card?.closest('[data-step-panel]');
-      const modeIndex = [...(panel?.children ?? [])].findIndex((el) => el.querySelector('.mode-cards'));
+      const modeIndex = [...(panel?.children ?? [])].findIndex((el) => el.querySelector('.mode-options'));
       return {
         step: panel?.dataset.stepPanel, afterMode: modeIndex >= 0 && [...panel.children].indexOf(card) === modeIndex + 1,
         previewNote: !!document.querySelector('.live-preview .crud-preview-note'),
@@ -4967,7 +4970,7 @@ try {
     await delay(300);
   }
 
-  // ── Layout novo: barra lateral de ícones, editor em etapas, prévia ao vivo fixa, Modo 2×2 e barra de status ──
+  // ── Layout novo: barra lateral de ícones, editor em etapas, prévia ao vivo fixa, Modo em uma linha e barra de status ──
   {
     const layoutRule = makeRule({
       name: 'layout novo', mode: 'mock', match: { url: `${origin}/api/data`, matchType: 'contains', methods: ['GET'] },
@@ -5007,9 +5010,22 @@ try {
         form: box('.editor-form'), preview: box('.live-preview'), head: box('.editor-head'),
         previewPosition: getComputedStyle(document.querySelector('.live-preview')).position,
         previewHasSend: !!document.querySelector('.live-preview .pm-send[data-shortcut="send"]'),
-        modeRows: new Set([...document.querySelectorAll('.editor-mode .mode-card')].map((b) => Math.round(b.getBoundingClientRect().top))).size,
-        modeColumns: new Set([...document.querySelectorAll('.editor-mode .mode-card')].map((b) => Math.round(b.getBoundingClientRect().left))).size,
-        activeModeBorder: getComputedStyle(document.querySelector('.editor-mode .mode-card.active')).borderTopColor,
+        modeRows: new Set([...document.querySelectorAll('.editor-mode .mode-option')].map((b) => Math.round(b.getBoundingClientRect().top))).size,
+        modeColumns: new Set([...document.querySelectorAll('.editor-mode .mode-option')].map((b) => Math.round(b.getBoundingClientRect().left))).size,
+        modeHeight: Math.round(document.querySelector('.editor-mode .mode-options')?.getBoundingClientRect().height ?? 0),
+        modeDescriptionsInText: [...document.querySelectorAll('.editor-mode .mode-option')].some((b) => b.textContent.includes(b.title)),
+        modeTitles: [...document.querySelectorAll('.editor-mode .mode-option')].every((b) => b.title.length > 0),
+        modeHelpLines: document.querySelectorAll('.editor-mode > .help').length,
+        activeModeBorder: getComputedStyle(document.querySelector('.editor-mode .mode-option.active')).borderTopColor,
+        activeModeBackground: getComputedStyle(document.querySelector('.editor-mode .mode-option.active')).backgroundColor,
+        selectedBackground: (() => {
+          const probe = document.createElement('div');
+          probe.style.background = 'var(--bg-selected)';
+          document.body.append(probe);
+          const color = getComputedStyle(probe).backgroundColor;
+          probe.remove();
+          return color;
+        })(),
         statusItems: [...(footer?.querySelectorAll('.status-bar-item') ?? [])].map((item) => item.textContent.trim()),
         footerAtBottom: footer ? Math.round(footer.getBoundingClientRect().bottom) === window.innerHeight : false,
         version: version?.textContent, credit: credit?.textContent, creditHref: credit?.getAttribute('href'),
@@ -5033,8 +5049,10 @@ try {
     check('layout: prévia ao vivo fixa (sticky) à direita do formulário, com o Enviar',
       wide.previewPosition === 'sticky' && wide.previewHasSend && wide.preview.left >= wide.form.right
         && Math.abs(wide.preview.top - wide.form.top) < 4, JSON.stringify({ form: wide.form, preview: wide.preview }));
-    check('layout: Modo em cartões 2×2 com o escolhido em borda laranja',
-      wide.modeRows === 2 && wide.modeColumns === 2 && wide.activeModeBorder === 'rgb(249, 115, 22)', JSON.stringify(wide));
+    check('layout: Modo em uma linha (4 opções lado a lado, só o título; descrição no tooltip e uma frase abaixo), escolhido com fundo selecionado e borda laranja',
+      wide.modeRows === 1 && wide.modeColumns === 4 && wide.modeHeight <= 44 && !wide.modeDescriptionsInText && wide.modeTitles
+        && wide.modeHelpLines === 1 && wide.activeModeBorder === 'rgb(249, 115, 22)' && wide.activeModeBackground === wide.selectedBackground,
+      JSON.stringify(wide));
     check('layout: barra de status no rodapé com regras ativas, CDP e respostas alteradas; crédito "com ♥ de Starley - Mestre Jedi" ao lado da versão',
       wide.footerAtBottom && wide.statusItems.some((item) => item.includes('regra(s) ativa(s)')) && wide.statusItems.some((item) => item.startsWith('CDP'))
         && wide.statusItems.some((item) => item.includes('resposta(s) alterada(s)'))
@@ -5093,6 +5111,247 @@ try {
         && compactActions.join() === 'Histórico,Duplicar,Comparar', JSON.stringify({ narrow, compactActions }));
     check('layout: sem erros de JavaScript', layoutErrors.length === 0, layoutErrors.join(' | '));
     await layoutPanel.close();
+    await setRules([]);
+  }
+
+  // ── Painéis ajustáveis: divisor da prévia ao vivo e da Escuta (arrastar, teclado, salvar/restaurar, duplo clique),
+  //    largura limitada ao espaço em 1100 px, Modo em uma linha com setas e barra de ícones recolhível ──
+  {
+    const paneRule = makeRule({
+      name: 'painéis ajustáveis', mode: 'mock', match: { url: `${origin}/api/data`, matchType: 'contains', methods: ['GET'] },
+      curl: { url: `${origin}/api/data`, method: 'GET', headers: [] },
+      response: { status: 200, headers: [], body: { type: 'replace', content: '{"ok": true}' } },
+    });
+    await setRules([paneRule]);
+    await worker.evaluate(() => chrome.storage.local.remove(['webhutt.paneWidths', 'webhutt.railCollapsed']));
+    const panePanel = await browser.newPage();
+    await panePanel.setViewport({ width: 1400, height: 900 });
+    const paneErrors = [];
+    panePanel.on('pageerror', (e) => paneErrors.push(e.message));
+    const openPaneEditor = async () => {
+      await panePanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${paneRule.id}`);
+      await panePanel.waitForSelector('.rule-editor .live-preview', { timeout: 3000 }).catch(() => undefined);
+      await delay(250);
+      await openEditorStep(panePanel, 'response');
+    };
+    const readSavedWidths = () => worker.evaluate(async () => (await chrome.storage.local.get('webhutt.paneWidths'))['webhutt.paneWidths'] ?? {});
+    const readPreview = () => panePanel.evaluate(() => {
+      const handle = document.querySelector('.editor-body > .pane-resizer');
+      const form = document.querySelector('.editor-form')?.getBoundingClientRect();
+      const preview = document.querySelector('.live-preview')?.getBoundingClientRect();
+      return {
+        width: Math.round(preview?.width ?? 0), formWidth: Math.round(form?.width ?? 0),
+        side: preview && form ? preview.left >= form.right && Math.abs(preview.top - form.top) < 4 : false,
+        role: handle?.getAttribute('role'), orientation: handle?.getAttribute('aria-orientation'), tabIndex: handle?.tabIndex,
+        now: Number(handle?.getAttribute('aria-valuenow')), min: Number(handle?.getAttribute('aria-valuemin')), max: Number(handle?.getAttribute('aria-valuemax')),
+        cursor: handle ? getComputedStyle(handle).cursor : null, label: handle?.getAttribute('aria-label'),
+        focused: document.activeElement === handle,
+        pageOverflow: document.documentElement.scrollWidth > window.innerWidth,
+      };
+    });
+    const dragHandle = async (selector, dx) => {
+      const box = await (await panePanel.$(selector)).boundingBox();
+      const x = box.x + box.width / 2;
+      const y = box.y + Math.min(80, box.height / 2);
+      await panePanel.mouse.move(x, y);
+      await panePanel.mouse.down();
+      await panePanel.mouse.move(x + dx, y, { steps: 8 });
+      await panePanel.mouse.up();
+      await delay(250);
+    };
+    const pressOn = async (selector, key, times = 1) => {
+      await panePanel.focus(selector);
+      for (let i = 0; i < times; i++) await panePanel.keyboard.press(key);
+      await delay(250);
+    };
+
+    await openPaneEditor();
+    const previewDefault = await readPreview();
+    const handles = await panePanel.evaluate(() => [...document.querySelectorAll('.pane-resizer[role="separator"]')].map((h) => h.dataset.pane).sort().join());
+    await panePanel.screenshot({ path: path.join(screenshotDir, 'ajustes-layout-editor-1400.png') });
+    check('painéis: divisor em todo painel lateral (regras, prévia, Escuta, Coleções, Sessões, Pausas, Ajuda), separator vertical focável com aria-value*, cursor col-resize',
+      handles === 'collectionsList,helpIndex,listenList,livePreview,pausesList,rules,sessionsList'
+        && previewDefault.role === 'separator' && previewDefault.orientation === 'vertical' && previewDefault.tabIndex === 0
+        && previewDefault.cursor === 'col-resize' && previewDefault.label === 'Largura da prévia ao vivo'
+        && previewDefault.width === 360 && previewDefault.now === 360 && previewDefault.min === 260 && previewDefault.max > 360 && previewDefault.side,
+      JSON.stringify({ handles, previewDefault }));
+
+    // Arrastar o divisor da prévia para a esquerda alarga a prévia (o formulário estreita) e salva.
+    await dragHandle('.editor-body > .pane-resizer', -120);
+    const previewDragged = await readPreview();
+    const savedAfterDrag = await readSavedWidths();
+    check('painéis: arrastar o divisor da prévia 120 px para a esquerda alarga a prévia e salva a largura',
+      previewDragged.width === 480 && previewDragged.now === 480 && previewDragged.formWidth < previewDefault.formWidth
+        && savedAfterDrag.livePreview === 480 && previewDragged.side, JSON.stringify({ previewDragged, savedAfterDrag }));
+
+    // Teclado: → move o divisor para a direita (prévia estreita 24 px), Home = mínimo, End = máximo.
+    await pressOn('.editor-body > .pane-resizer', 'ArrowRight');
+    const previewArrow = await readPreview();
+    await pressOn('.editor-body > .pane-resizer', 'Home');
+    const previewHome = await readPreview();
+    await pressOn('.editor-body > .pane-resizer', 'End');
+    const previewEnd = await readPreview();
+    await pressOn('.editor-body > .pane-resizer', 'Home');
+    await pressOn('.editor-body > .pane-resizer', 'ArrowLeft', 2);
+    const previewKeyboard = await readPreview();
+    check('painéis: teclado no divisor da prévia (→ estreita 24 px, Home = mínimo, End = máximo, ← alarga) com aria-valuenow junto',
+      previewArrow.width === 456 && previewHome.width === 260 && previewHome.now === 260 && previewEnd.width === previewEnd.max
+        && previewEnd.max >= 500 && !previewEnd.pageOverflow && previewKeyboard.width === 308 && previewKeyboard.focused,
+      JSON.stringify({ previewArrow, previewHome, previewEnd, previewKeyboard }));
+
+    // Recarregar: a largura volta; trocar o Modo redesenha o editor e mantém a largura.
+    await openPaneEditor();
+    const previewReloaded = await readPreview();
+    await panePanel.focus('.editor-mode .mode-option.active');
+    await panePanel.keyboard.press('ArrowRight');
+    await delay(200);
+    const modeAfterArrow = await panePanel.evaluate(() => ({
+      checked: document.querySelector('.editor-mode [role="radio"][aria-checked="true"]')?.dataset.mode,
+      focused: document.activeElement?.dataset.mode,
+      tabbable: [...document.querySelectorAll('.editor-mode [role="radio"]')].filter((b) => b.tabIndex === 0).length,
+    }));
+    await panePanel.keyboard.press('ArrowLeft');
+    await delay(200);
+    const modeBack = await panePanel.evaluate(() => document.querySelector('.editor-mode [aria-checked="true"]')?.dataset.mode);
+    const previewAfterMode = await readPreview();
+    check('painéis: largura da prévia restaurada ao recarregar e mantida ao redesenhar o editor',
+      previewReloaded.width === 308 && previewAfterMode.width === 308, JSON.stringify({ previewReloaded, previewAfterMode }));
+    check('modo: setas no radiogroup do Modo escolhem o vizinho e levam o foco (só o escolhido no Tab)',
+      modeAfterArrow.checked === 'fail' && modeAfterArrow.focused === 'fail' && modeAfterArrow.tabbable === 1 && modeBack === 'mock',
+      JSON.stringify({ modeAfterArrow, modeBack }));
+
+    // Duplo clique: volta ao padrão e some do storage.
+    const previewHandleBox = await (await panePanel.$('.editor-body > .pane-resizer')).boundingBox();
+    await panePanel.mouse.click(previewHandleBox.x + previewHandleBox.width / 2, previewHandleBox.y + 60, { clickCount: 2 });
+    await delay(250);
+    const previewReset = await readPreview();
+    const savedAfterReset = await readSavedWidths();
+    check('painéis: duplo clique no divisor da prévia volta ao padrão (360 px) e apaga a largura salva',
+      previewReset.width === 360 && !('livePreview' in savedAfterReset), JSON.stringify({ previewReset, savedAfterReset }));
+
+    // Escuta: lista × inspetor (padrão 5/12), arrastar, teclado, recarregar e duplo clique.
+    const openListen = async () => {
+      await panePanel.click('.app-rail [data-view="listen"]');
+      await delay(250);
+    };
+    const readListen = () => panePanel.evaluate(() => {
+      const split = document.querySelector('#listen-view .listen-split').getBoundingClientRect();
+      const list = document.getElementById('listen-list').getBoundingClientRect();
+      const detail = document.getElementById('listen-detail').getBoundingClientRect();
+      const handle = document.querySelector('#listen-view .listen-split > .pane-resizer');
+      const handleRect = handle.getBoundingClientRect();
+      return {
+        split: Math.round(split.width), list: Math.round(list.width), detail: Math.round(detail.width),
+        handleAtEdge: Math.abs(handleRect.left + handleRect.width / 2 - list.right) <= 1, handleHeight: Math.round(handleRect.height),
+        now: Number(handle.getAttribute('aria-valuenow')), cursor: getComputedStyle(handle).cursor,
+        pageOverflow: document.documentElement.scrollWidth > window.innerWidth,
+      };
+    });
+    await openListen();
+    const listenDefault = await readListen();
+    await dragHandle('#listen-view .listen-split > .pane-resizer', 100);
+    const listenDragged = await readListen();
+    await pressOn('#listen-view .listen-split > .pane-resizer', 'ArrowRight');
+    const listenKeyboard = await readListen();
+    await panePanel.hover('#listen-view .listen-split > .pane-resizer');
+    await panePanel.screenshot({ path: path.join(screenshotDir, 'ajustes-layout-escuta.png') });
+    const savedListen = await readSavedWidths();
+    check('painéis: Escuta começa em 5/12, arrastar 100 px e → (24 px) alargam a lista e salvam; divisor na borda e na altura toda',
+      Math.abs(listenDefault.list - Math.round(listenDefault.split * 5 / 12)) <= 2 && listenDefault.handleAtEdge
+        && listenDefault.handleHeight >= listenDefault.split / 4 && listenDefault.cursor === 'col-resize'
+        && Math.abs(listenDragged.list - (listenDefault.list + 100)) <= 1 && listenKeyboard.list === listenDragged.list + 24
+        && listenKeyboard.now === listenKeyboard.list && savedListen.listenList === listenKeyboard.list && listenKeyboard.handleAtEdge,
+      JSON.stringify({ listenDefault, listenDragged, listenKeyboard, savedListen }));
+    await panePanel.reload();
+    await delay(400);
+    await openListen();
+    const listenReloaded = await readListen();
+    const listenHandleBox = await (await panePanel.$('#listen-view .listen-split > .pane-resizer')).boundingBox();
+    await panePanel.mouse.click(listenHandleBox.x + listenHandleBox.width / 2, listenHandleBox.y + 60, { clickCount: 2 });
+    await delay(250);
+    const listenReset = await readListen();
+    check('painéis: Escuta restaura a largura ao recarregar e o duplo clique volta aos 5/12',
+      listenReloaded.list === listenKeyboard.list && Math.abs(listenReset.list - listenDefault.list) <= 2 && !('listenList' in await readSavedWidths()),
+      JSON.stringify({ listenReloaded, listenReset }));
+
+    // 1100 px com a lista de regras salva bem larga: mostra no máximo o que cabe (editor com 480 px), sem rolagem
+    // lateral; a largura escolhida continua salva para quando a janela crescer. Modo em uma linha, sem cortar texto.
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.paneWidths': { rules: 700 } }));
+    await panePanel.setViewport({ width: 1100, height: 900 });
+    await openPaneEditor();
+    const narrowLayout = await panePanel.evaluate(() => {
+      const aside = document.querySelector('#rules-view > aside').getBoundingClientRect();
+      const main = document.getElementById('editor-container').getBoundingClientRect();
+      const modes = [...document.querySelectorAll('.editor-mode .mode-option')];
+      return {
+        aside: Math.round(aside.width), main: Math.round(main.width),
+        modeRows: new Set(modes.map((b) => Math.round(b.getBoundingClientRect().top))).size,
+        modeClipped: modes.some((b) => b.scrollWidth > b.clientWidth + 1 || b.scrollHeight > b.clientHeight + 1),
+        modeVisible: modes.every((b) => {
+          const rect = b.getBoundingClientRect();
+          const row = b.parentElement.getBoundingClientRect();
+          return rect.left >= row.left - 1 && rect.right <= row.right + 1;
+        }),
+        pageOverflow: document.documentElement.scrollWidth > window.innerWidth,
+      };
+    });
+    const savedWide = await readSavedWidths();
+    check('painéis: em 1100 px a lista salva com 700 px aparece com o máximo que cabe, sem rolagem lateral, e o Modo fica numa linha inteira',
+      narrowLayout.aside === 1100 - 76 - 480 && narrowLayout.main >= 480 && !narrowLayout.pageOverflow && savedWide.rules === 700
+        && narrowLayout.modeRows === 1 && !narrowLayout.modeClipped && narrowLayout.modeVisible, JSON.stringify({ narrowLayout, savedWide }));
+    // Print do editor em 1100 px com a lista no padrão (o caso comum).
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.paneWidths'));
+    await openPaneEditor();
+    const defaultNarrow = await panePanel.evaluate(() => {
+      const modes = [...document.querySelectorAll('.editor-mode .mode-option')];
+      return {
+        modeRows: new Set(modes.map((b) => Math.round(b.getBoundingClientRect().top))).size,
+        modeClipped: modes.some((b) => b.scrollWidth > b.clientWidth + 1 || b.scrollHeight > b.clientHeight + 1),
+        previewBeside: document.querySelector('.live-preview').getBoundingClientRect().left >= document.querySelector('.editor-form').getBoundingClientRect().right,
+        pageOverflow: document.documentElement.scrollWidth > window.innerWidth,
+      };
+    });
+    await panePanel.screenshot({ path: path.join(screenshotDir, 'ajustes-layout-editor-1100.png') });
+    check('painéis: em 1100 px no padrão a prévia fica ao lado, o Modo numa linha sem cortar texto e sem rolagem lateral',
+      defaultNarrow.modeRows === 1 && !defaultNarrow.modeClipped && defaultNarrow.previewBeside && !defaultNarrow.pageOverflow,
+      JSON.stringify(defaultNarrow));
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.paneWidths': { rules: 700 } }));
+    await openPaneEditor();
+    await panePanel.setViewport({ width: 1400, height: 900 });
+    await delay(300);
+    const wideAgain = await panePanel.$eval('#rules-view > aside', (el) => Math.round(el.getBoundingClientRect().width));
+    check('painéis: a janela crescendo de novo devolve a largura escolhida (700 px)', wideAgain === 700, String(wideAgain));
+
+    // Barra de ícones: recolhe para só ícones (nome no tooltip e no nome acessível), fica salva e expande de novo.
+    const readRail = () => panePanel.evaluate(() => {
+      const toggle = document.querySelector('.app-rail .rail-toggle');
+      const item = document.querySelector('.app-rail .rail-item[data-view="listen"]');
+      return {
+        width: Math.round(document.querySelector('.app-rail').getBoundingClientRect().width),
+        expanded: toggle?.getAttribute('aria-expanded'), toggleLabel: toggle?.getAttribute('aria-label'),
+        itemName: item?.textContent.trim(), itemTitle: item?.getAttribute('title'),
+        itemHeight: Math.round(item?.getBoundingClientRect().height ?? 0),
+      };
+    });
+    const railBefore = await readRail();
+    await panePanel.click('.app-rail .rail-toggle');
+    await delay(250);
+    const railCollapsed = await readRail();
+    await panePanel.reload();
+    await delay(400);
+    const railReloaded = await readRail();
+    await panePanel.click('.app-rail .rail-toggle');
+    await delay(250);
+    const railExpanded = await readRail();
+    check('painéis: barra de ícones recolhe (52 px, só ícones, nome acessível mantido), fica salva e expande (76 px)',
+      railBefore.width === 76 && railBefore.expanded === 'true' && railCollapsed.width === 52 && railCollapsed.expanded === 'false'
+        && railCollapsed.itemName === 'Escuta' && !!railCollapsed.itemTitle && railCollapsed.itemHeight < railBefore.itemHeight
+        && railReloaded.width === 52 && railExpanded.width === 76 && railExpanded.expanded === 'true'
+        && railCollapsed.toggleLabel?.startsWith('Expandir') && railBefore.toggleLabel?.startsWith('Recolher'),
+      JSON.stringify({ railBefore, railCollapsed, railReloaded, railExpanded }));
+    check('painéis: sem erros de JavaScript', paneErrors.length === 0, paneErrors.join(' | '));
+    await worker.evaluate(() => chrome.storage.local.remove(['webhutt.paneWidths', 'webhutt.railCollapsed']));
+    await panePanel.close();
     await setRules([]);
   }
 
@@ -5536,12 +5795,12 @@ try {
     && automaticLanguage.selected === 'auto', JSON.stringify(automaticLanguage));
   await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.language': 'pt-BR' }));
 
-  // ── 17. Lista de regras com largura arrastável (mínimo = a largura original) ──
+  // ── 17. Lista de regras com largura arrastável (padrão 300 px, mínimo 240 px) ──
   await ui.goto(`chrome-extension://${extensionId}/panel.html`);
   await delay(400);
   const readSidebarWidth = () => ui.$eval('#rules-view aside', (el) => Math.round(el.getBoundingClientRect().width));
   const dragSidebarBy = async (dx) => {
-    const box = await (await ui.$('.sidebar-resizer')).boundingBox();
+    const box = await (await ui.$('#rules-view .pane-resizer')).boundingBox();
     const x = box.x + box.width / 2;
     const y = box.y + 200;
     await ui.mouse.move(x, y);
@@ -5553,16 +5812,17 @@ try {
   const initialWidth = await readSidebarWidth();
   await dragSidebarBy(160);
   const widenedWidth = await readSidebarWidth();
-  const savedLayout = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.panelLayout'))['webhutt.panelLayout']);
-  check('lista: arrastar a borda alarga e salva a largura', widenedWidth >= initialWidth + 150 && savedLayout?.sidebarWidth === widenedWidth,
+  const savedLayout = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.paneWidths'))['webhutt.paneWidths']);
+  check('lista: arrastar a borda alarga e salva a largura', widenedWidth >= initialWidth + 150 && savedLayout?.rules === widenedWidth,
     JSON.stringify({ initialWidth, widenedWidth, savedLayout }));
   await ui.reload();
   await delay(400);
   check('lista: largura continua depois de recarregar', (await readSidebarWidth()) === widenedWidth);
   await dragSidebarBy(-600);
   const narrowestWidth = await readSidebarWidth();
-  check('lista: não fica menor que a largura original', narrowestWidth === initialWidth && initialWidth === 300,
+  check('lista: padrão de 300 px e não fica menor que o mínimo (240 px)', narrowestWidth === 240 && initialWidth === 300,
     JSON.stringify({ initialWidth, narrowestWidth }));
+  await worker.evaluate(() => chrome.storage.local.remove('webhutt.paneWidths'));
 
   check('config: sem erros de JavaScript', uiErrors.length === 0, uiErrors.join('; '));
 } finally {

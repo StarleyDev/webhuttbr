@@ -186,7 +186,7 @@ async function captureLanguage(language) {
     const { groups, rules, outOfStockId } = buildDemoData(language);
     await worker.evaluate((data) => chrome.storage.local.set(data), {
       'webhutt.language': language, 'webhutt.groups': groups, 'webhutt.rules': rules,
-      'webhutt.panelLayout': { sidebarWidth: 420 }, // lista um pouco mais larga: nomes dos grupos inteiros
+      'webhutt.paneWidths': { rules: 420 }, // lista um pouco mais larga: nomes dos grupos inteiros
     });
 
     // Loja aberta e escutada: a escuta grava as chamadas, e as regras ativas geram o log.

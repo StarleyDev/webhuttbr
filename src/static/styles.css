@@ -1959,25 +1959,7 @@ input[type='checkbox']:focus-visible, input[type='radio']:focus-visible {
   background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; text-align: left; border-radius: 4px;
 }
 
-/* ───── Acessibilidade: Modo (cartões 2×2) e Body (chips) no editor ───── */
-/* Modo: 4 cartões compactos, título + 1 linha de descrição (data-description); 4 lado a lado se couber. */
-.editor .segmented.mode-cards {
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 4px;
-}
-@container editor-column (min-width: 760px) {
-  .editor .segmented.mode-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-}
-.editor .segmented.mode-cards button.mode-card {
-  display: block; min-width: 0; padding: 6px 10px; text-align: left; white-space: normal;
-  color: var(--text); font-weight: 600;
-}
-.editor .segmented.mode-cards button.mode-card::after {
-  content: attr(data-description); display: block; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  font-size: 11px; font-weight: 400; color: var(--text-muted);
-}
-.editor .segmented.mode-cards button.mode-card:hover { background: var(--control-hover); }
-.editor .segmented.mode-cards button.mode-card.active { background: var(--primary-button-bg); color: var(--accent-contrast); }
-.editor .segmented.mode-cards button.mode-card.active::after { color: var(--accent-contrast); }
+/* ───── Acessibilidade: Body (chips) no editor ───── */
 /* Body: chips que quebram linha com folga, no lugar do trilho que quebrava no meio. */
 .editor .segmented.body-type-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; background: none; border: 0; }
 .editor .segmented.body-type-chips button {
@@ -2456,21 +2438,6 @@ dialog.ai-mock-dialog::backdrop { background: rgb(0 0 0 / 55%); }
 .rule-editor .card > h3, .rule-editor .editor-card-head h3 { letter-spacing: .06em; }
 .rule-editor .card.help { font-size: 12px; line-height: 1.5; }
 
-/* Modo: cartões 2×2 com título e descrição; o escolhido tem borda e título laranja (sem trilho). */
-.rule-editor .segmented.mode-cards {
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 0; background: none; border: 0;
-}
-.rule-editor .segmented.mode-cards button.mode-card {
-  padding: 10px 12px; border: 1px solid var(--control-border); border-radius: 10px; background: var(--group-bg);
-  color: var(--text); font-size: 13px; line-height: 18px; font-weight: 600; box-shadow: none;
-}
-.rule-editor .segmented.mode-cards button.mode-card::after { margin-top: 2px; font-size: 11px; line-height: 15px; color: var(--text-muted); }
-.rule-editor .segmented.mode-cards button.mode-card:hover { background: var(--bg-hover); border-color: color-mix(in srgb, var(--accent) 40%, var(--control-border)); }
-.rule-editor .segmented.mode-cards button.mode-card.active {
-  background: var(--bg-selected); border-color: var(--accent); color: var(--link); box-shadow: none;
-}
-.rule-editor .segmented.mode-cards button.mode-card.active::after { color: var(--text-muted); }
-
 /* Status | Atraso | Banda: três colunas de mesma largura. */
 .rule-editor .response-basics .grid-3 { gap: 12px; }
 .rule-editor .response-basics input, .rule-editor .response-basics select { padding: 7px 10px; }
@@ -2623,3 +2590,89 @@ pre.code.json-types-output:focus-visible { outline: 2px solid var(--accent); out
 /* Rodapé do painel: viagem no tempo ativa (só aparece com alguma aba ligada). */
 .status-bar .status-bar-time-travel { color: #22d3ee; }
 :root[data-palette='light'] .status-bar .status-bar-time-travel { color: #0e7490; }
+
+/* ───── Painéis ajustáveis: divisores arrastáveis (src/panel/pane-resizer.ts) e barra de ícones recolhível ───── */
+.pane-resizer {
+  position: absolute; top: 0; bottom: 0; width: 8px; cursor: col-resize; z-index: 5; touch-action: none;
+}
+.pane-resizer::after {
+  content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; border-radius: 1px;
+  background: transparent; transition: background-color .15s;
+}
+.pane-resizer:hover::after, .pane-resizer:focus-visible::after, .is-resizing-pane .pane-resizer:focus::after { background: var(--accent); }
+.pane-resizer:focus-visible { outline: none; }
+.pane-resizer:focus-visible::after { width: 3px; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); }
+.is-resizing-pane { cursor: col-resize; user-select: none; }
+.is-resizing-pane iframe { pointer-events: none; }
+/* Lista de regras e de Coleções: divisor na borda direita do <aside>. */
+.layout > aside > .pane-resizer { right: -4px; }
+/* Escuta: coluna própria de 0 px entre a lista e o inspetor (a lista rola sem levar o divisor). */
+#listen-view .listen-split { grid-template-columns: var(--listen-list-width, minmax(0, 5fr)) 0 minmax(0, 7fr); }
+#listen-view .listen-split > .pane-resizer { position: relative; justify-self: start; margin-left: -4px; }
+/* Sessões: lista à esquerda, player à direita. */
+.sessions-layout { grid-template-columns: var(--sessions-list-width, 340px) minmax(0, 1fr); }
+.sessions-sidebar { position: relative; min-width: 0; }
+.sessions-sidebar > .pane-resizer { right: -4px; }
+@media (max-width: 860px) {
+  .sessions-layout { grid-template-columns: 1fr; }
+  .sessions-sidebar > .pane-resizer { display: none; }
+}
+/* Pausas: o divisor fica no meio do vão de 16 px depois da lista. */
+.breakpoint-layout { position: relative; grid-template-columns: var(--pauses-list-width, 340px) minmax(0, 1fr); }
+.breakpoint-layout > .pane-resizer { left: calc(var(--pauses-list-width, 340px) + 4px); }
+@media (max-width: 900px) {
+  .breakpoint-layout { grid-template-columns: minmax(0, 1fr); }
+  .breakpoint-layout > .pane-resizer { display: none; }
+}
+/* Índice da Ajuda: divisor no meio do vão de 24 px. */
+.help-index > .pane-resizer { right: -16px; }
+/* Editor: formulário | divisor (16 px, o vão) | prévia ao vivo com largura ajustável. Abaixo de
+   form mínimo + divisor + prévia mínima, a prévia desce para baixo do formulário e o divisor some. */
+.rule-editor .editor-body { container: editor-body / inline-size; column-gap: 0; }
+.rule-editor .editor-form { flex: 1 1 380px; }
+.rule-editor .live-preview { flex: 0 0 var(--live-preview-width, 360px); }
+.rule-editor .editor-body > .pane-resizer { position: relative; flex: 0 0 16px; align-self: stretch; min-height: 120px; }
+.rule-editor .editor-body > .pane-resizer::after { left: 7px; }
+@container editor-body (max-width: 655px) {
+  .rule-editor .editor-body > .pane-resizer { display: none; }
+  .rule-editor .editor-form, .rule-editor .live-preview { flex: 1 1 100%; }
+}
+
+/* Barra de ícones: botão no pé alterna "ícones + nome" (76 px) e "só ícones" (52 px; o nome fica no
+   tooltip e no nome acessível, o texto só não é desenhado). */
+.rail-toggle {
+  display: flex; align-items: center; justify-content: center; width: 36px; height: 28px; margin-top: 4px; padding: 0;
+  border: 1px solid transparent; border-radius: 8px; background: none; color: var(--text-muted); cursor: pointer;
+}
+.rail-toggle:hover { color: var(--text); background: var(--bg-hover); }
+.rail-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.rail-toggle svg.icon { color: currentColor; }
+.app-rail.is-collapsed { flex-basis: 52px; }
+.app-rail.is-collapsed .rail-item { width: 40px; gap: 0; padding: 10px 0; font-size: 0; line-height: 0; }
+.app-rail.is-collapsed .rail-item[data-count]::after { top: 1px; right: 0; }
+
+/* Modo da regra: uma linha de opções (ícone + título). O escolhido com fundo selecionado e borda/título
+   laranja; em coluna estreita o título quebra dentro da opção e, se nem assim couber, a linha rola. */
+.rule-editor .segmented.mode-options {
+  display: flex; flex-wrap: nowrap; gap: 6px; padding: 0 0 2px; background: none; border: 0; overflow-x: auto; scrollbar-width: thin;
+}
+.rule-editor .segmented.mode-options button.mode-option {
+  flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 6px 10px;
+  border: 1px solid var(--control-border); border-radius: 8px; background: var(--group-bg); box-shadow: none;
+  color: var(--text-muted); font: 500 12px/15px var(--sans); text-align: center; white-space: normal;
+}
+.rule-editor .segmented.mode-options button.mode-option svg.icon { flex-shrink: 0; color: currentColor; }
+.rule-editor .segmented.mode-options button.mode-option:hover {
+  background: var(--bg-hover); color: var(--text); border-color: color-mix(in srgb, var(--accent) 40%, var(--control-border));
+}
+.rule-editor .segmented.mode-options button.mode-option.active {
+  background: var(--bg-selected); border-color: var(--accent); color: var(--link); font-weight: 600; box-shadow: none;
+}
+.rule-editor .segmented.mode-options button.mode-option:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* Ícone só quando sobra espaço: o título inteiro numa linha vem primeiro. */
+@container editor-column (max-width: 660px) {
+  .rule-editor .segmented.mode-options button.mode-option svg.icon { display: none; }
+}
+@container editor-column (max-width: 480px) {
+  .rule-editor .segmented.mode-options button.mode-option { padding: 5px 8px; }
+}

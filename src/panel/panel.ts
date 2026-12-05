@@ -70,7 +70,7 @@ import {
 } from './privacy-mask';
 import { renderHelpView } from './help-view';
 import { initTimeTravelView, redrawTimeTravelView } from './time-travel-view';
-import { initSidebarResizer } from './sidebar-resizer';
+import { initPaneResizers, initRailToggle } from './panel-layout';
 import { initSettingsView, renderSettingsView } from './settings-view';
 import { initEnvironmentSelector, renderEnvironmentSelector } from './environment-selector';
 import { ENVIRONMENTS_SECTION_ID } from './environments-settings';
@@ -1879,7 +1879,8 @@ async function initPanel(): Promise<void> {
     if (info.title || info.url) void refreshOpenTabs();
   });
 
-  void initSidebarResizer();
+  void initPaneResizers();
+  void initRailToggle();
   await initInjectionsView({
     getGroups: () => groups, getEditorContainer: editorContainer, closeRuleEditor, onCreateGroup: createGroupWithName,
   });

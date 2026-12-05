@@ -361,11 +361,6 @@ export interface Appearance {
   palette: PaletteId;
 }
 
-/** Disposição do painel (largura da lista de regras). */
-export interface PanelLayout {
-  sidebarWidth: number;
-}
-
 export interface Settings {
   /** Liga/desliga geral da extensão. */
   enabled: boolean;

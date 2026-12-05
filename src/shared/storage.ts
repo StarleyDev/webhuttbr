@@ -1,9 +1,10 @@
 import type { SessionRecordingState } from './session-recording';
+import { sanitizePaneWidths, type PaneWidths } from './pane-widths';
 import {
   addRuleVersion, insertRuleAtPosition, isTrashedRuleExpired, removeRulesFromHistory, type RuleHistory, type TrashedRule,
 } from './rule-history';
 import { removeRulesFromUsage, type RuleUsage } from './rule-usage';
-import type { ApiCollection, Appearance, CdpStatus, EditorDraft, Environment, GraphqlSchema, PrivacySettings, Language, PanelLayout, HitLogEntry, ListenState, PageInjection, ProtoFile, ProtoTypeBinding, Rule, RuleGroup, Settings, TrafficAssertion } from './types';
+import type { ApiCollection, Appearance, CdpStatus, EditorDraft, Environment, GraphqlSchema, PrivacySettings, Language, HitLogEntry, ListenState, PageInjection, ProtoFile, ProtoTypeBinding, Rule, RuleGroup, Settings, TrafficAssertion } from './types';
 
 /**
  * Chaves de storage — cada uma guarda um único tipo de dado.
@@ -14,7 +15,7 @@ export const STORAGE_KEYS = {
   groups: 'webhutt.groups', // local — RuleGroup[]
   settings: 'webhutt.settings', // local — Settings
   appearance: 'webhutt.appearance', // local — Appearance (paleta de cores)
-  panelLayout: 'webhutt.panelLayout', // local — PanelLayout (largura da lista de regras)
+  panelLayout: 'webhutt.panelLayout', // local — legado { sidebarWidth: number } (até a v0.3.2): só lido para migrar para paneWidths e removido em seguida
   language: 'webhutt.language', // local — Language (idioma da interface; ausente = idioma do navegador)
   hitLog: 'webhutt.hitLog', // session — HitLogEntry[]
   cdpStatus: 'webhutt.cdpStatus', // session — CdpStatus
@@ -44,6 +45,8 @@ export const STORAGE_KEYS = {
   timeTravelByTab: 'webhutt.timeTravelByTab', // session — TimeTravelByTab (viagem no tempo ligada, por id da aba; sai quando a aba fecha)
   timeTravelPresets: 'webhutt.timeTravelPresets', // local — TimeTravelPreset[] (configurações salvas da viagem no tempo, na ordem da lista)
   timeTravelCdpScripts: 'webhutt.timeTravelCdpScripts', // session — Record<string, string> (id do script do Page.addScriptToEvaluateOnNewDocument, por id da aba)
+  paneWidths: 'webhutt.paneWidths', // local — PaneWidths (largura de cada painel lateral arrastável, por id do painel; ver pane-widths.ts)
+  railCollapsed: 'webhutt.railCollapsed', // local — true (barra lateral de ícones recolhida, só ícones; ausente = expandida)
 } as const;
 
 export const DEFAULT_LISTEN_STATE: ListenState = { active: false, scope: { type: 'global' }, engine: 'page' };
@@ -155,18 +158,33 @@ export async function saveAppearance(appearance: Appearance): Promise<void> {
   await chrome.storage.local.set({ [STORAGE_KEYS.appearance]: appearance });
 }
 
-export const DEFAULT_PANEL_LAYOUT: PanelLayout = { sidebarWidth: 300 };
-
-export async function getPanelLayout(): Promise<PanelLayout> {
-  const data = await chrome.storage.local.get(STORAGE_KEYS.panelLayout);
-  const saved = data[STORAGE_KEYS.panelLayout] as Partial<PanelLayout> | undefined;
-  return {
-    sidebarWidth: typeof saved?.sidebarWidth === 'number' ? saved.sidebarWidth : DEFAULT_PANEL_LAYOUT.sidebarWidth,
-  };
+/**
+ * Larguras salvas dos painéis laterais. Na primeira leitura migra a largura da lista de regras da
+ * chave antiga (`webhutt.panelLayout`, { sidebarWidth }) para `webhutt.paneWidths.rules` e apaga a antiga.
+ */
+export async function getPaneWidths(): Promise<PaneWidths> {
+  const data = await chrome.storage.local.get([STORAGE_KEYS.paneWidths, STORAGE_KEYS.panelLayout]);
+  if (data[STORAGE_KEYS.paneWidths] !== undefined) return sanitizePaneWidths(data[STORAGE_KEYS.paneWidths]);
+  const legacy = data[STORAGE_KEYS.panelLayout] as { sidebarWidth?: unknown } | undefined;
+  if (legacy === undefined) return {};
+  const migrated = sanitizePaneWidths({ rules: legacy?.sidebarWidth });
+  await chrome.storage.local.set({ [STORAGE_KEYS.paneWidths]: migrated });
+  await chrome.storage.local.remove(STORAGE_KEYS.panelLayout);
+  return migrated;
 }
 
-export async function savePanelLayout(layout: PanelLayout): Promise<void> {
-  await chrome.storage.local.set({ [STORAGE_KEYS.panelLayout]: layout });
+export async function savePaneWidths(widths: PaneWidths): Promise<void> {
+  await chrome.storage.local.set({ [STORAGE_KEYS.paneWidths]: widths });
+}
+
+export async function isRailCollapsed(): Promise<boolean> {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.railCollapsed);
+  return data[STORAGE_KEYS.railCollapsed] === true;
+}
+
+export async function saveRailCollapsed(isCollapsed: boolean): Promise<void> {
+  if (isCollapsed) await chrome.storage.local.set({ [STORAGE_KEYS.railCollapsed]: true });
+  else await chrome.storage.local.remove(STORAGE_KEYS.railCollapsed);
 }
 
 /** Idioma escolhido nas Configurações; undefined = ainda não escolheu (vale o do navegador). */

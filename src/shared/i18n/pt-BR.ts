@@ -284,7 +284,6 @@ export const ptBR = {
   'panel.ruleSaved': 'Regra salva.',
   'panel.ruleSavedGroupOff': 'Regra salva, mas o grupo "{group}" está desligado.',
   'panel.searchRules': 'Buscar (Ctrl+K)',
-  'panel.sidebarResizeTitle': 'Arraste para alargar a lista (duplo clique volta ao tamanho mínimo)',
 
   'popup.cdpActive': 'Debugger completo (CDP) ativo nesta aba',
   'popup.cdpPaused': 'Modo CDP pausado (barra de depuração fechada).',
@@ -1983,6 +1982,17 @@ export const ptBR = {
   'rail.timeTravel': 'Tempo',
   'timeTravel.statusActive': '⏱ viagem ativa em {count} aba(s)',
   'commandPalette.enterPersona': 'Entrar na persona: {name}',
+  'paneResizer.title': 'Arraste para ajustar a largura; ←/→ também ajustam e o duplo clique volta ao tamanho padrão',
+  'paneResizer.rules': 'Largura da lista de regras',
+  'paneResizer.livePreview': 'Largura da prévia ao vivo',
+  'paneResizer.listen': 'Largura da lista de requisições da Escuta',
+  'paneResizer.collections': 'Largura da lista de coleções',
+  'paneResizer.sessions': 'Largura da lista de sessões',
+  'paneResizer.pauses': 'Largura da lista de pausas',
+  'paneResizer.helpIndex': 'Largura do índice da Ajuda',
+  'rail.collapse': 'Recolher a barra lateral (só ícones)',
+  'rail.expand': 'Expandir a barra lateral (ícones e nomes)',
+  'help.editorPanes': 'Larguras: todo painel lateral (lista de regras, prévia ao vivo, Escuta, Coleções, Sessões, Pausas e o índice da Ajuda) tem um divisor. Arraste, use ←/→ com o divisor focado (Shift dá passos maiores; Home/End vão ao mínimo/máximo) ou dê duplo clique para voltar ao padrão. Cada largura fica salva. A barra de ícones não é arrastável: o botão no pé dela recolhe para só ícones.',
 } as const;
 
 export type TranslationKey = keyof typeof ptBR;

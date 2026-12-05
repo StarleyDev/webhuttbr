@@ -1,6 +1,6 @@
 import { getDomainPatternFromUrl, getWildcardDomainPattern } from '../shared/domain-scope';
 import { createElement } from '../shared/dom';
-import { createIcon } from '../shared/icons';
+import { createIcon, type IconName } from '../shared/icons';
 import { showPromptDialog } from '../shared/app-dialog';
 import { t, type TranslationKey } from '../shared/i18n';
 import { NETWORK_FAILURE_REASONS } from '../shared/rule-validation';
@@ -21,6 +21,7 @@ import { renderSequenceCard } from './sequence-editor';
 import { renderStreamEditor } from './stream-editor';
 import { renderCrudCard } from './crud-editor';
 import { renderRateLimitCard } from './rate-limit-editor';
+import { createPaneResizer } from './pane-resizer';
 
 export interface OpenTabOption {
   id: number;
@@ -71,26 +72,44 @@ function renderSegmented<T extends string>(
 }
 
 /**
- * Modo da regra: grade 2×2 de cartões (título + 1 linha de descrição), que cabe na coluna estreita
- * do editor sem quebrar os rótulos. A descrição vai em `data-description` (desenhada pelo CSS): o
- * texto do botão continua só o título. Mantém `.segmented` e `button.active`.
+ * Modo da regra: uma linha de opções compactas (ícone + título) em radiogroup: setas ←/→ (e ↑/↓)
+ * escolhem o vizinho, Home/End o primeiro/último; só o escolhido entra no Tab. A descrição curta vai
+ * no `title` (tooltip) e a frase do modo escolhido aparece uma vez abaixo da linha. Em coluna
+ * estreita os títulos quebram dentro da própria opção (nunca cortados) e a linha rola se preciso.
  */
-function renderModeCards(
-  options: Array<{ value: RuleMode; label: string; description: string; title: string }>,
+function renderModeOptions(
+  options: Array<{ value: RuleMode; label: string; description: string; icon: IconName }>,
   current: RuleMode,
   onSelect: (value: RuleMode) => void,
 ): HTMLElement {
-  return createElement('div', { class: 'segmented mode-cards', role: 'group', 'aria-label': t('editor.mode') },
+  const selectMode = (value: RuleMode) => {
+    if (value !== current) onSelect(value);
+    // O editor é redesenhado ao trocar o modo: o foco vai para a opção nova.
+    document.querySelector<HTMLElement>(`.editor-mode .mode-option[data-mode="${value}"]`)?.focus();
+  };
+  const group = createElement('div', { class: 'segmented mode-options', role: 'radiogroup', 'aria-label': t('editor.mode') },
     ...options.map((option) => createElement('button', {
       type: 'button',
-      class: `mode-card ${option.value === current ? 'active' : ''}`,
-      'aria-pressed': String(option.value === current),
+      role: 'radio',
+      class: `mode-option ${option.value === current ? 'active' : ''}`,
+      'aria-checked': String(option.value === current),
+      tabindex: option.value === current ? 0 : -1,
       'data-mode': option.value,
-      'data-description': option.description,
-      title: option.title,
-      onclick: () => onSelect(option.value),
-    }, option.label)),
+      title: option.description,
+      onclick: () => selectMode(option.value),
+    }, createIcon(option.icon, { size: 14 }), createElement('span', { class: 'mode-option-label' }, option.label))),
   );
+  group.addEventListener('keydown', (e) => {
+    const index = options.findIndex((option) => option.value === current);
+    const lastIndex = options.length - 1;
+    const nextIndex = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? (index + 1) % options.length
+      : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? (index - 1 + options.length) % options.length
+        : e.key === 'Home' ? 0 : e.key === 'End' ? lastIndex : -1;
+    if (nextIndex < 0) return;
+    e.preventDefault();
+    selectMode(options[nextIndex].value);
+  });
+  return group;
 }
 
 function renderField(label: string, input: HTMLElement, help?: string): HTMLElement {
@@ -524,15 +543,15 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
     ),
   );
 
-  // ── Resposta: Modo em cartões 2×2 e o editor do modo ──
+  // ── Resposta: Modo em uma linha e o editor do modo ──
   const modeCard = createElement('div', { class: 'card stack editor-mode' },
     createElement('h3', {}, t('editor.mode')),
-    renderModeCards(
+    renderModeOptions(
       [
-        { value: 'modify', label: t('editor.modeModify'), description: t('editor.modeModifyShort'), title: modeHelp.modify },
-        { value: 'mock', label: t('editor.modeMock'), description: t('editor.modeMockShort'), title: modeHelp.mock },
-        { value: 'fail', label: t('editor.modeFail'), description: t('editor.modeFailShort'), title: modeHelp.fail },
-        { value: 'stream', label: t('editor.modeStream'), description: t('editor.modeStreamShort'), title: t('editor.modeStreamTitle') },
+        { value: 'modify', label: t('editor.modeModify'), description: t('editor.modeModifyShort'), icon: 'pencil' },
+        { value: 'mock', label: t('editor.modeMock'), description: t('editor.modeMockShort'), icon: 'braces' },
+        { value: 'fail', label: t('editor.modeFail'), description: t('editor.modeFailShort'), icon: 'cloud-off' },
+        { value: 'stream', label: t('editor.modeStream'), description: `${t('editor.modeStreamShort')} — ${t('editor.modeStreamTitle')}`, icon: 'radio' },
       ],
       draft.mode,
       (mode) => {
@@ -601,14 +620,20 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
   stepTabs = renderStepTabs(getEditorStep(draft, options.isNew), getConfiguredSteps(draft), selectStep);
 
   livePreview = renderLivePreview(draft, requestCallbacks);
+  // O formulário da etapa à esquerda e a prévia ao vivo fixa à direita (desce para baixo em tela estreita);
+  // o divisor entre os dois ajusta a largura da prévia.
+  const editorBody = createElement('div', { class: 'editor-body' }, createElement('div', { class: 'editor-form' }, ...panels));
+  editorBody.append(
+    createPaneResizer({
+      paneId: 'livePreview', container: editorBody, getPane: () => editorBody.querySelector('.live-preview'), cssVariable: '--live-preview-width',
+      edge: 'start', labelKey: 'paneResizer.livePreview',
+    }),
+    livePreview,
+  );
   container.replaceChildren(
     createElement('div', { class: 'editor rule-editor' },
       createElement('div', { class: 'editor-top' }, header, stepTabs),
-      // O formulário da etapa à esquerda e a prévia ao vivo fixa à direita (desce para baixo em tela estreita).
-      createElement('div', { class: 'editor-body' },
-        createElement('div', { class: 'editor-form' }, ...panels),
-        livePreview,
-      ),
+      editorBody,
     ),
   );
   // Listas longas (headers, operações) mostram 6 linhas e rolam o resto: mede antes da pintura.

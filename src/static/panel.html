@@ -10,7 +10,7 @@
     #settings-view { flex: 1; overflow: auto; padding: 20px; }
     #help-view { flex: 1; overflow: auto; padding: 20px; }
     .help-layout { display: flex; gap: 24px; align-items: flex-start; max-width: 1100px; }
-    .help-index { position: sticky; top: 0; width: 210px; flex-shrink: 0; gap: 6px; font-size: 12px; }
+    .help-index { position: sticky; top: 0; width: var(--help-index-width, 210px); flex-shrink: 0; gap: 6px; font-size: 12px; }
     .help-index a { color: var(--text-muted); text-decoration: none; }
     .help-index a:hover { color: var(--link); }
     .help-content { flex: 1; min-width: 0; gap: 12px; }
@@ -33,12 +33,6 @@
     .palette-preview-button { margin-top: auto; height: 12px; width: 42px; border-radius: 3px; }
     .layout { flex: 1; display: grid; grid-template-columns: var(--sidebar-width, 300px) minmax(0, 1fr); min-height: 0; }
     aside { position: relative; border-right: 1px solid var(--sidebar-border); background: var(--sidebar-bg); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-    /* Borda arrastável da lista (src/panel/sidebar-resizer.ts). */
-    .sidebar-resizer { position: absolute; top: 0; right: -4px; width: 8px; height: 100%; cursor: col-resize; z-index: 5; }
-    .sidebar-resizer::after { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background 0.15s; }
-    .sidebar-resizer:hover::after, .sidebar-resizer:focus-visible::after, .is-resizing-sidebar .sidebar-resizer::after { background: var(--accent); }
-    .sidebar-resizer:focus-visible { outline: none; }
-    .is-resizing-sidebar { cursor: col-resize; user-select: none; }
     main { overflow: auto; padding: 16px 20px 40px; }
     .editor { max-width: 980px; display: flex; flex-direction: column; gap: 14px; }
     /* Cada etapa do editor mede a própria largura: em coluna estreita a barra da URL perde rótulos. */
@@ -101,7 +95,7 @@
 
   <div class="app-shell">
   <!-- Barra lateral de ícones (as áreas do painel): setas ↑/↓ andam, Enter abre; a ativa tem aria-current. -->
-  <nav class="app-rail" aria-label="Áreas do painel" data-i18n-aria-label="rail.label">
+  <nav class="app-rail" id="app-rail" aria-label="Áreas do painel" data-i18n-aria-label="rail.label">
     <button type="button" class="rail-item active" data-view="rules" aria-current="page" data-icon="clipboard" data-i18n="tab.rules" data-i18n-title="tab.rules">Regras</button>
     <button type="button" class="rail-item" data-view="listen" tabindex="-1" data-icon="radio" data-i18n="tab.listen" data-i18n-title="tab.listen">Escuta</button>
     <button type="button" class="rail-item" data-view="collections" tabindex="-1" data-icon="folder" data-i18n="tab.collections" data-i18n-title="tab.collections">Coleções</button>

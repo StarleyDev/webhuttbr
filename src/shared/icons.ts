@@ -25,6 +25,8 @@ import {
   Users, Flag,
   // Divulgação do GitHuttBr na Ajuda
   ExternalLink,
+  // Barra de ícones recolhível (panel-layout.ts)
+  PanelLeftClose, PanelLeftOpen,
 } from 'lucide';
 
 const ICONS = {
@@ -95,6 +97,8 @@ const ICONS = {
   'text-search': TextSearch,
   users: Users,
   flag: Flag,
+  'panel-left-close': PanelLeftClose,
+  'panel-left-open': PanelLeftOpen,
 } satisfies Record<string, IconNode>;
 
 export type IconName = keyof typeof ICONS;

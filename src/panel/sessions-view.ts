@@ -20,6 +20,7 @@ import { getLoadedSessionPlayer, type SessionPlayerGlobal } from '../session-pla
 import type { SessionViewer, SessionViewerLabels } from '../session-player/session-viewer';
 import { isSensitiveDataMaskEnabled } from './privacy-mask';
 import { createSessionBugReportButton } from './bug-report-button';
+import { createPaneResizer } from './pane-resizer';
 
 let metas: SessionMeta[] = [];
 let selectedSessionId: string | undefined;
@@ -367,15 +368,19 @@ function renderSessionsHeader(): void {
 }
 
 export async function initSessionsView(): Promise<void> {
-  getElementById('sessions-view').replaceChildren(
-    createElement('div', { class: 'sessions-layout' },
-      createElement('aside', { class: 'sessions-sidebar' },
-        createElement('div', { class: 'log-head sessions-head', id: 'sessions-head' }),
-        createElement('div', { id: 'sessions-list', class: 'sessions-list' }),
-      ),
-      createElement('section', { id: 'sessions-detail', class: 'sessions-detail' }),
-    ),
+  const sidebar = createElement('aside', { class: 'sessions-sidebar' },
+    createElement('div', { class: 'log-head sessions-head', id: 'sessions-head' }),
+    createElement('div', { id: 'sessions-list', class: 'sessions-list' }),
   );
+  const layout = createElement('div', { class: 'sessions-layout' },
+    sidebar,
+    createElement('section', { id: 'sessions-detail', class: 'sessions-detail' }),
+  );
+  sidebar.append(createPaneResizer({
+    paneId: 'sessionsList', container: layout, getPane: () => sidebar, cssVariable: '--sessions-list-width', edge: 'end',
+    labelKey: 'paneResizer.sessions',
+  }));
+  getElementById('sessions-view').replaceChildren(layout);
   renderSessionsHeader();
   recordingState = await getSessionRecordingState();
   setSessionsTabRecording(!!recordingState);

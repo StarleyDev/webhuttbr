@@ -7,6 +7,7 @@ import { t } from '../shared/i18n';
 import { createIcon } from '../shared/icons';
 import { HELP_SECTIONS, type HelpSection } from '../shared/help-sections';
 import { createGitHuttBrPromoCard } from './githuttbr-promo';
+import { createPaneResizer } from './pane-resizer';
 
 /** Seção cuja lista é montada na hora com os atalhos atuais (chrome.commands). */
 const SHORTCUTS_SECTION_ID = 'shortcuts';
@@ -68,15 +69,19 @@ function renderHelpIndex(): HTMLElement {
 }
 
 export function renderHelpView(): void {
-  getElementById('help-view').replaceChildren(
-    createElement('div', { class: 'help-layout' },
-      renderHelpIndex(),
-      createElement('div', { class: 'help-content stack' },
-        createElement('h2', { class: 'row', style: 'gap: 8px' }, createIcon('help', { size: 16, tone: 'ref' }), t('help.title')),
-        createElement('p', { class: 'muted' }, t('help.subtitle')),
-        createGitHuttBrPromoCard(),
-        ...HELP_SECTIONS.map(renderHelpSection),
-      ),
+  const index = renderHelpIndex();
+  const layout = createElement('div', { class: 'help-layout' },
+    index,
+    createElement('div', { class: 'help-content stack' },
+      createElement('h2', { class: 'row', style: 'gap: 8px' }, createIcon('help', { size: 16, tone: 'ref' }), t('help.title')),
+      createElement('p', { class: 'muted' }, t('help.subtitle')),
+      createGitHuttBrPromoCard(),
+      ...HELP_SECTIONS.map(renderHelpSection),
     ),
   );
+  index.append(createPaneResizer({
+    paneId: 'helpIndex', container: layout, getPane: () => index, cssVariable: '--help-index-width', edge: 'end',
+    labelKey: 'paneResizer.helpIndex',
+  }));
+  getElementById('help-view').replaceChildren(layout);
 }

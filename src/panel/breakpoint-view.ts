@@ -15,6 +15,7 @@ import { createIcon } from '../shared/icons';
 import type { BreakpointDecision, BreakpointPause, RuntimeMessage } from '../shared/types';
 import { renderNameValueListEditor } from './list-editors';
 import { HTTP_METHODS } from './http-request-editor';
+import { createPaneResizer } from './pane-resizer';
 
 type BreakpointEditDraft = ReturnType<typeof createBreakpointEditDraft>;
 
@@ -263,12 +264,19 @@ function renderPausesView(isEditorKept: boolean): void {
   if (!list || !editor) {
     list = createElement('div', { class: 'breakpoint-list-column' });
     editor = createElement('div', { class: 'breakpoint-editor-column' });
+    const listColumn = list;
+    // O divisor fica no layout (não na coluna, que é redesenhada) e o CSS o põe na borda da lista.
+    const layout = createElement('div', { class: 'breakpoint-layout' }, list, editor);
+    layout.append(createPaneResizer({
+      paneId: 'pausesList', container: layout, getPane: () => listColumn, cssVariable: '--pauses-list-width', edge: 'end',
+      labelKey: 'paneResizer.pauses',
+    }));
     view.replaceChildren(
       createElement('div', { class: 'breakpoint-head' },
         createElement('h2', {}, t('breakpoint.viewTitle')),
         createElement('p', { class: 'log-subtitle' }, t('breakpoint.viewSubtitle')),
       ),
-      createElement('div', { class: 'breakpoint-layout' }, list, editor),
+      layout,
     );
     renderedEditorPauseId = undefined;
   }

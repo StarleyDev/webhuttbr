@@ -286,7 +286,6 @@ export const en: Record<TranslationKey, string> = {
   'panel.ruleSaved': 'Rule saved.',
   'panel.ruleSavedGroupOff': 'Rule saved, but the group "{group}" is off.',
   'panel.searchRules': 'Search (Ctrl+K)',
-  'panel.sidebarResizeTitle': 'Drag to widen the list (double-click goes back to the minimum size)',
 
   'popup.cdpActive': 'Full debugger (CDP) active on this tab',
   'popup.cdpPaused': 'CDP mode paused (debugging bar closed).',
@@ -1985,4 +1984,15 @@ export const en: Record<TranslationKey, string> = {
   'rail.timeTravel': 'Time',
   'timeTravel.statusActive': '⏱ time travel on {count} tab(s)',
   'commandPalette.enterPersona': 'Enter persona: {name}',
+  'paneResizer.title': 'Drag to adjust the width; ←/→ also adjust it and a double-click restores the default size',
+  'paneResizer.rules': 'Rule list width',
+  'paneResizer.livePreview': 'Live preview width',
+  'paneResizer.listen': 'Width of the Listen request list',
+  'paneResizer.collections': 'Collection list width',
+  'paneResizer.sessions': 'Session list width',
+  'paneResizer.pauses': 'Paused request list width',
+  'paneResizer.helpIndex': 'Help index width',
+  'rail.collapse': 'Collapse the sidebar (icons only)',
+  'rail.expand': 'Expand the sidebar (icons and names)',
+  'help.editorPanes': 'Widths: every side panel (rule list, live preview, Listen, Collections, Sessions, Pauses and the Help index) has a divider. Drag it, use ←/→ with the divider focused (Shift takes bigger steps; Home/End go to the minimum/maximum) or double-click it to restore the default. Each width is saved. The icon bar is not draggable: the button at its bottom collapses it to icons only.',
 };
