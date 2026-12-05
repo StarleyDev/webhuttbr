@@ -18,6 +18,7 @@ import { isRuleApplicableToTab } from '../shared/match';
 import { applyGroupStateToRules } from '../shared/page-rules';
 import { maskRuleCurl } from '../shared/sensitive-data';
 import { getSessionUserActions } from '../shared/session-actions';
+import { getSessionAiSummary } from '../shared/local-ai';
 import { getSessionData, getSessionMetas } from '../shared/session-db';
 import type { SessionData } from '../shared/session-recording';
 import {
@@ -140,7 +141,10 @@ async function collectReport(tabId: number | undefined, sessionId: string | unde
     urlPattern: rule.match.url,
     matchType: rule.match.matchType,
   }));
-  const steps = session ? getSessionUserActions(session.dom).map((action) => action.text).join('\n') : '';
+  // Resumo da IA local ("Resumir sessão" → "Usar no relatório"): passos e resumo dela no lugar dos automáticos.
+  const aiSummary = session ? await getSessionAiSummary(session.meta.id).catch(() => undefined) : undefined;
+  const steps = aiSummary?.steps.length ? aiSummary.steps.join('\n')
+    : session ? getSessionUserActions(session.dom).map((action) => action.text).join('\n') : '';
 
   return {
     tab,
@@ -148,7 +152,7 @@ async function collectReport(tabId: number | undefined, sessionId: string | unde
     trafficSource,
     rulesForExport: tabRules.filter((rule) => activeRules.some((active) => active.id === rule.id)),
     data: {
-      summary: '', expected: '', obtained: '', steps,
+      summary: aiSummary?.summary ?? '', expected: '', obtained: '', steps,
       environment: {
         pageUrl,
         pageTitle: tab?.title ?? session?.meta.title ?? '',
@@ -495,6 +499,7 @@ async function reloadBugReport(): Promise<void> {
   collected = await collectReport(target.tabId, target.sessionId);
   // Passos ainda não editados: começam com os da sessão gravada (da aba escolhida).
   if (!typed.steps.trim() || typed.steps === previousSteps) typed.steps = collected.data.steps;
+  if (!typed.summary.trim() && collected.data.summary) typed.summary = collected.data.summary;
   renderBugReport();
   await refreshScreenshot();
 }

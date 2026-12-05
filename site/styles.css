@@ -1286,3 +1286,9 @@ code {
 /* Captura do popup dentro do texto da ajuda: sem esticar até a largura do artigo. */
 .prose img.img-narrow { max-width: 320px; }
 .prose img { border-radius: 10px; border: 1px solid var(--line); }
+
+/* ── Página /importar (link de cenário compartilhado) ───────────────────── */
+
+.import-page { max-width: 760px; padding-block: 48px 72px; }
+.import-page [hidden] { display: none !important; }
+.import-page .btn.large { margin-block: 8px; }

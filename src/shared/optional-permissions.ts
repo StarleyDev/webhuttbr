@@ -2,7 +2,11 @@
  * Permissões opcionais (`optional_permissions` do manifest), pedidas só quando a pessoa usa o recurso:
  * - `offscreen`: documento offscreen que embute a sandbox do "Código JS" das regras;
  * - `userScripts`: injeções JS (chrome.userScripts);
- * - `cookies`: personas (ler e gravar os cookies do site, inclusive HttpOnly, com chrome.cookies).
+ * - `cookies`: personas (ler e gravar os cookies do site, inclusive HttpOnly, com chrome.cookies);
+ * - `webRequestAuthProvider` (junto com `webRequest`): responder ao pedido de senha dos perfis de
+ *   proxy HTTP/HTTPS com as credenciais salvas (chrome.webRequest.onAuthRequired).
+ * - `alarms`: "ligar por X minutos" desliga no prazo mesmo com o service worker dormindo (sem pergunta);
+ * - `notifications`: notificação do sistema quando uma asserção falha ou um tempo acaba.
  * Assim uma atualização pela loja não desativa a extensão esperando a pessoa aceitar permissão nova.
  *
  * Cada contexto (service worker, painel) guarda o estado em cache e o atualiza com
@@ -11,10 +15,15 @@
  */
 import type { Rule } from './types';
 
-export type OptionalPermission = 'offscreen' | 'userScripts' | 'cookies';
+export type OptionalPermission = 'offscreen' | 'userScripts' | 'cookies' | 'webRequestAuthProvider' | 'alarms' | 'notifications';
 
 /** Na ordem em que aparecem nas Configurações. */
-export const OPTIONAL_PERMISSIONS: readonly OptionalPermission[] = ['offscreen', 'userScripts', 'cookies'];
+export const OPTIONAL_PERMISSIONS: readonly OptionalPermission[] = ['offscreen', 'userScripts', 'cookies', 'webRequestAuthProvider', 'alarms', 'notifications'];
+
+/** Permissões do navegador pedidas juntas (o onAuthRequired bloqueante precisa das duas). */
+function getBrowserPermissions(permission: OptionalPermission): string[] {
+  return permission === 'webRequestAuthProvider' ? ['webRequest', 'webRequestAuthProvider'] : [permission];
+}
 
 export interface OptionalPermissionChange {
   permission: OptionalPermission;
@@ -65,7 +74,7 @@ export async function hasOptionalPermission(permission: OptionalPermission): Pro
   const cached = grantedCache.get(permission);
   if (cached !== undefined) return cached;
   try {
-    const isGranted = await chrome.permissions.contains({ permissions: [permission] });
+    const isGranted = await chrome.permissions.contains({ permissions: getBrowserPermissions(permission) });
     // Um evento pode ter chegado durante a leitura: ele vale mais.
     if (!grantedCache.has(permission)) setCachedPermission(permission, isGranted, true);
     return grantedCache.get(permission) ?? isGranted;
@@ -96,7 +105,7 @@ export function requestOptionalPermission(permission: OptionalPermission): Promi
   watchPermissionEvents();
   let request: Promise<boolean>;
   try {
-    request = chrome.permissions.request({ permissions: [permission] });
+    request = chrome.permissions.request({ permissions: getBrowserPermissions(permission) });
   } catch {
     return Promise.resolve(false);
   }
@@ -110,7 +119,7 @@ export function requestOptionalPermission(permission: OptionalPermission): Promi
 export async function removeOptionalPermission(permission: OptionalPermission): Promise<boolean> {
   watchPermissionEvents();
   try {
-    const isRemoved = await chrome.permissions.remove({ permissions: [permission] });
+    const isRemoved = await chrome.permissions.remove({ permissions: getBrowserPermissions(permission) });
     if (isRemoved) setCachedPermission(permission, false);
     return isRemoved;
   } catch {

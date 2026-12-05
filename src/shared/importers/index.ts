@@ -7,6 +7,7 @@ import type { ExternalImportResult } from './import-result';
 import { convertModHeaderExport, isModHeaderExport } from './modheader';
 import { convertPostmanCollection, isPostmanCollection } from './postman';
 import { convertRequestlyExport, isRequestlyExport } from './requestly';
+import { importInsomniaExport, isInsomniaExport } from '../collection-formats/insomnia';
 
 export type { ExternalImportFormat, ExternalImportResult, ImportSkipReason, ImportSkippedItem } from './import-result';
 export { convertPostmanCollection, isPostmanCollection } from './postman';
@@ -39,5 +40,7 @@ export function convertExternalImport(text: string, data: unknown, options: Exte
   if (isPostmanCollection(data)) return convertPostmanCollection(data, { examplesAsRules: true, groupName: options.getGroupName('Postman') });
   if (isRequestlyExport(data)) return convertRequestlyExport(data, options.getGroupName('Requestly'));
   if (isModHeaderExport(data)) return convertModHeaderExport(data);
+  // Insomnia: as requisições entram como coleção (aba Coleções), com pastas e variáveis.
+  if (isInsomniaExport(data)) return { format: 'insomnia', groups: [], rules: [], ...importInsomniaExport(data) };
   return undefined;
 }

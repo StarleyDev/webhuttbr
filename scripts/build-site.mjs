@@ -5,6 +5,8 @@
 //   index.html    página inicial
 //   help.html     ajuda — o MESMO texto da aba Ajuda da extensão (src/shared/help-sections.ts + help.*)
 //   privacy.html  política de privacidade (a Chrome Web Store pede o endereço dela)
+//   importar.html recebe o link de cenário compartilhado (#1.…): com a extensão instalada, o content
+//                 script dela (src/content/share-import.ts) mostra o botão de importar; sem ela, instruções
 import { build } from 'esbuild';
 import { copyFile, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -21,7 +23,7 @@ const SPONSOR_URL = 'https://github.com/sponsors/StarleyDev';
 const AUTHOR_URL = 'https://github.com/StarleyDev';
 const AUTHOR_NAME = 'Starley - Mestre Jedi';
 /** Data da política de privacidade: mude quando o texto dela mudar. */
-const PRIVACY_UPDATED = '2026-12-04';
+const PRIVACY_UPDATED = '2026-12-05';
 
 const OUT = path.resolve('dist-site');
 const { version } = JSON.parse(await readFile('package.json', 'utf8'));
@@ -438,6 +440,56 @@ ${block.items ? `<ul>\n${block.items.map((item) => `<li>${item}</li>`).join('\n'
   });
 }
 
+/**
+ * Página do link de cenário compartilhado (`/importar#1.…`). O cenário fica no fragmento (não vem ao
+ * servidor) e esta página não o lê: o content script da extensão mostra o botão `[data-webhuttbr-import]`
+ * e esconde `[data-webhuttbr-missing]`. Sem a extensão, ficam as instruções de instalação.
+ */
+function renderImport(lang) {
+  const s = lang.site;
+  const installHref = STORE_URL ?? `${lang.base}${lang.dir}index.html#install`;
+  return `${renderHead(lang, 'importar', { title: s.importMetaTitle, description: s.importMetaDescription })}
+<body>
+${renderNav(lang, 'importar')}
+<main class="wrap import-page">
+  <article class="prose">
+    <h1>${s.importTitle}</h1>
+    <p>${s.importLede}</p>
+    <p data-import-empty hidden><strong>${s.importNoPayload}</strong></p>
+    <div data-import-ready>
+      <p><button type="button" class="btn primary large" data-webhuttbr-import hidden>${s.importButton}</button></p>
+      <p data-webhuttbr-import hidden>${s.importButtonHint}</p>
+      <div data-webhuttbr-missing>
+        <h2>${s.importMissingTitle}</h2>
+        <p>${s.importMissingText}</p>
+        <p><a class="btn primary" href="${installHref}">${s.importMissingInstall}</a></p>
+      </div>
+    </div>
+    <p class="version">${s.importPrivacy}</p>
+  </article>
+</main>
+${renderFooter(lang, 'importar')}
+<script>
+  (function () {
+    var hash = location.hash
+    var isScenario = /^#1\.[A-Za-z0-9_-]+$/.test(hash)
+    // Link aberto na página em inglês por quem usa o navegador em português: mesma página em pt-BR (o fragmento vai junto).
+    if (isScenario && ${lang.dir ? 'false' : 'true'} && /^pt\b/i.test(navigator.language || '')) {
+      location.replace('/pt-BR/importar' + hash)
+      return
+    }
+    document.querySelector('[data-import-empty]').hidden = isScenario
+    document.querySelector('[data-import-ready]').hidden = !isScenario
+    // Trocar de idioma mantém o cenário no endereço.
+    document.querySelectorAll('.nav-lang-list a, .lang-bar a').forEach(function (a) { if (isScenario) a.href = a.href.split('#')[0] + hash })
+  })()
+</script>
+${PAGE_SCRIPT}
+</body>
+</html>
+`;
+}
+
 // ── Montagem ───────────────────────────────────────────────────────────────
 await rm(OUT, { recursive: true, force: true });
 await mkdir(path.join(OUT, 'assets'), { recursive: true });
@@ -463,8 +515,9 @@ for (const lang of LANGUAGES) {
   await writeFile(path.join(dir, 'index.html'), renderHome(lang));
   await writeFile(path.join(dir, 'help.html'), renderHelp(lang));
   await writeFile(path.join(dir, 'privacy.html'), renderPrivacy(lang));
+  await writeFile(path.join(dir, 'importar.html'), renderImport(lang));
 }
 // Sem isso, o GitHub Pages passa os arquivos pelo Jekyll.
 await writeFile(path.join(OUT, '.nojekyll'), '');
 
-console.log(`🌐 dist-site/ — ${LANGUAGES.length} idiomas × 3 páginas, v${version}${STORE_URL ? '' : ' (sem link da loja ainda)'}`);
+console.log(`🌐 dist-site/ — ${LANGUAGES.length} idiomas × 4 páginas, v${version}${STORE_URL ? '' : ' (sem link da loja ainda)'}`);

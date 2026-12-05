@@ -27,6 +27,20 @@ import {
   ExternalLink,
   // Barra de ícones recolhível (panel-layout.ts)
   PanelLeftClose, PanelLeftOpen,
+  // Inspetor de analytics da Escuta (analytics-panel.ts)
+  Activity,
+  // Proxy e Map Remote (proxy-view.ts)
+  Network,
+  // Gravações: replay offline e comparar capturas/ambientes (recordings-view.ts, environment-compare-dialog.ts)
+  Archive, GitCompare, Columns2, Play,
+  // Biblioteca de respostas e arquivo local sempre atualizado
+  LibraryBig, Unlink, RefreshCw, FileSymlink,
+  // Roteiros de teste e IA local (routines-view.ts, local-ai-dialog.ts)
+  ListChecks, GripVertical, ArrowUp, ArrowDown, Sparkles,
+  // Testes da página (page-tests-view.ts)
+  ScanEye, Languages,
+  // Modo caos, "ligar por X min" e notificação de asserção
+  Zap, Timer, Bell,
 } from 'lucide';
 
 const ICONS = {
@@ -99,6 +113,26 @@ const ICONS = {
   flag: Flag,
   'panel-left-close': PanelLeftClose,
   'panel-left-open': PanelLeftOpen,
+  activity: Activity,
+  network: Network,
+  archive: Archive,
+  'git-compare': GitCompare,
+  columns: Columns2,
+  play: Play,
+  'library-big': LibraryBig,
+  unlink: Unlink,
+  'refresh-cw': RefreshCw,
+  'file-symlink': FileSymlink,
+  'list-checks': ListChecks,
+  'grip-vertical': GripVertical,
+  'arrow-up': ArrowUp,
+  'arrow-down': ArrowDown,
+  sparkles: Sparkles,
+  'scan-eye': ScanEye,
+  languages: Languages,
+  zap: Zap,
+  timer: Timer,
+  bell: Bell,
 } satisfies Record<string, IconNode>;
 
 export type IconName = keyof typeof ICONS;

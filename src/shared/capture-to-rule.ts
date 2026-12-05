@@ -97,6 +97,11 @@ export function buildRulePartialFromExchange(
   };
 }
 
+/** Headers da resposta gravada que um mock pode devolver (sem pseudo-headers e sem os de transporte). */
+export function getMockableResponseHeaders(headers: HeaderEntry[]): HeaderEntry[] {
+  return headers.filter((h) => !h.name.startsWith(':') && !RESPONSE_HEADERS_SKIPPED_IN_MOCK.has(h.name.toLowerCase()));
+}
+
 /** CDP manda headers como objeto; o resto do código usa lista. */
 export function convertHeaderObjectToEntries(headers: Record<string, string> | undefined): HeaderEntry[] {
   if (!headers) return [];
