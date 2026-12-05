@@ -56,6 +56,11 @@ export function isListeningOnTab(state: ListenState, tabId: number, engine: List
   return state.active && state.engine === engine && (state.scope.type === 'global' || state.scope.tabId === tabId);
 }
 
+/** Escuta ativa na aba em qualquer motor (WebSocket/SSE são sempre gravados pelo motor página). */
+export function isListeningOnTabInAnyEngine(state: ListenState, tabId: number): boolean {
+  return isListeningOnTab(state, tabId, state.engine);
+}
+
 /**
  * O que o content script MAIN recebe: regras do motor página da aba e se deve gravar o tráfego.
  * `rules` precisa já vir com o estado dos grupos e o ambiente ativo aplicados (applyGroupStateToRules).
@@ -76,5 +81,6 @@ export function buildPageRulesPayload(
       .map(convertRuleToPageEngineRule),
     ...(pageUrl ? { pageUrl } : {}),
     capture: isListeningOnTab(listenState, tabId, 'page'),
+    captureStreams: isListeningOnTabInAnyEngine(listenState, tabId),
   };
 }

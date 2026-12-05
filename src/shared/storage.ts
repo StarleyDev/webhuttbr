@@ -1,5 +1,5 @@
 import type { SessionRecordingState } from './session-recording';
-import type { ApiCollection, Appearance, CdpStatus, EditorDraft, Environment, GraphqlSchema, PrivacySettings, Language, PanelLayout, HitLogEntry, ListenState, PageInjection, Rule, RuleGroup, Settings } from './types';
+import type { ApiCollection, Appearance, CdpStatus, EditorDraft, Environment, GraphqlSchema, PrivacySettings, Language, PanelLayout, HitLogEntry, ListenState, PageInjection, Rule, RuleGroup, Settings, TrafficAssertion } from './types';
 
 /**
  * Chaves de storage — cada uma guarda um único tipo de dado.
@@ -25,6 +25,7 @@ export const STORAGE_KEYS = {
   graphqlSchemas: 'webhutt.graphqlSchemas', // local — GraphqlSchema[] (schemas do mock de GraphQL, em SDL)
   welcomeDismissed: 'webhutt.welcomeDismissed', // local — true (a boas-vindas da instalação já foi fechada; ausente = ainda não)
   releaseNotesVersion: 'webhutt.releaseNotesVersion', // local — string (versão com a faixa "Novidades" pendente; ausente = nenhuma)
+  trafficAssertions: 'webhutt.trafficAssertions', // local — TrafficAssertion[] (asserções da escuta, na ordem da lista)
 } as const;
 
 export const DEFAULT_LISTEN_STATE: ListenState = { active: false, scope: { type: 'global' }, engine: 'page' };
@@ -429,4 +430,40 @@ export async function savePendingReleaseNotesVersion(version: string): Promise<v
 
 export async function removePendingReleaseNotesVersion(): Promise<void> {
   await chrome.storage.local.remove(STORAGE_KEYS.releaseNotesVersion);
+}
+
+// ───────────────────────────── asserções da escuta ─────────────────────────────
+
+export async function getTrafficAssertions(): Promise<TrafficAssertion[]> {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.trafficAssertions);
+  return (data[STORAGE_KEYS.trafficAssertions] as TrafficAssertion[] | undefined) ?? [];
+}
+
+/** Trava das asserções: o salvamento automático do editor e a importação podem gravar juntos. */
+const TRAFFIC_ASSERTIONS_LOCK = 'webhutt.trafficAssertions';
+
+/** Lê as asserções atuais, aplica a alteração e grava, sob a trava. Devolve a lista gravada. */
+export async function updateTrafficAssertions(
+  changeAssertions: (assertions: TrafficAssertion[]) => TrafficAssertion[],
+): Promise<TrafficAssertion[]> {
+  let next: TrafficAssertion[] = [];
+  await navigator.locks.request(TRAFFIC_ASSERTIONS_LOCK, async () => {
+    const current = await getTrafficAssertions();
+    next = changeAssertions(current);
+    if (next !== current) await chrome.storage.local.set({ [STORAGE_KEYS.trafficAssertions]: next });
+  });
+  return next;
+}
+
+/** Insere ou atualiza uma asserção pelo id, mantendo a posição. */
+export async function saveTrafficAssertion(assertion: TrafficAssertion): Promise<void> {
+  const updated = { ...assertion, updatedAt: Date.now() };
+  await updateTrafficAssertions((assertions) => {
+    const index = assertions.findIndex((a) => a.id === assertion.id);
+    return index >= 0 ? assertions.map((a, position) => (position === index ? updated : a)) : [...assertions, updated];
+  });
+}
+
+export async function removeTrafficAssertion(assertionId: string): Promise<void> {
+  await updateTrafficAssertions((assertions) => assertions.filter((a) => a.id !== assertionId));
 }

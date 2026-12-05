@@ -13,6 +13,8 @@ export const BRIDGE_EVENTS = {
   ruleHit: `${prefix}:rule-hit`,
   /** MAIN → ISOLATED: troca de fetch/XHR gravada pelo modo escuta. */
   exchangeCaptured: `${prefix}:exchange-captured`,
+  /** MAIN → ISOLATED: conexão WebSocket/SSE (com as mensagens) gravada pelo modo escuta. */
+  streamCaptured: `${prefix}:stream-captured`,
   /** MAIN → ISOLATED: mensagem do console ou erro não tratado, durante a gravação de sessão. */
   consoleCaptured: `${prefix}:console-captured`,
   /** MAIN → ISOLATED: rodar o código JS de uma regra (vai id da regra e dados, nunca o código). */
