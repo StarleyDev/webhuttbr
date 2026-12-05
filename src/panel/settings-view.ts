@@ -123,6 +123,7 @@ function createRuleUsageSection(): HTMLElement {
 const PERMISSION_TEXT_KEYS: Record<OptionalPermission, { name: TranslationKey; description: TranslationKey }> = {
   offscreen: { name: 'permissions.offscreenName', description: 'permissions.offscreenDescription' },
   userScripts: { name: 'permissions.userScriptsName', description: 'permissions.userScriptsDescription' },
+  cookies: { name: 'permissions.cookiesName', description: 'permissions.cookiesDescription' },
 };
 
 /**

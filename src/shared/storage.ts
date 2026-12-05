@@ -38,6 +38,8 @@ export const STORAGE_KEYS = {
   protoTypeBindings: 'webhutt.protoTypeBindings', // local — Record<string, ProtoTypeBinding> (tipos escolhidos por caminho de URL)
   crudResources: 'webhutt.crudResources', // local — Record<id da regra, CrudResourceState> (dados atuais dos mocks com memória; só o service worker grava)
   rateLimitWindows: 'webhutt.rateLimitWindows', // session — RateLimitWindows (chamadas recentes de cada regra com limite 429; só o service worker grava)
+  personas: 'webhutt.personas', // local — SitePersona[] (estado salvo de um site: cookies, localStorage e sessionStorage; ver personas.ts)
+  featureFlagSources: 'webhutt.featureFlagSources', // local — CustomFeatureFlagSource[] ("JSON próprio" das feature flags: URL e caminho; ver feature-flags.ts)
 } as const;
 
 export const DEFAULT_LISTEN_STATE: ListenState = { active: false, scope: { type: 'global' }, engine: 'page' };

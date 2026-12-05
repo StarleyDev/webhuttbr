@@ -1,0 +1,6 @@
+{
+  "new-checkout": { "value": false, "variation": 1, "version": 42, "flagVersion": 7, "trackEvents": false, "reason": { "kind": "FALLTHROUGH" } },
+  "banner.text": { "value": "Bem-vindo", "variation": 0, "version": 42, "flagVersion": 3 },
+  "max-items": { "value": 10, "variation": 2, "version": 42, "flagVersion": 12, "trackEvents": true, "debugEventsUntilDate": 1733270000000 },
+  "theme-config": { "value": { "color": "orange", "dense": false }, "variation": 0, "version": 42, "flagVersion": 1 }
+}

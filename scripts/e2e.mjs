@@ -68,6 +68,41 @@ const server = http.createServer((req, res) => {
       + '<script>document.getElementById("acao").onclick = async () => { const r = await fetch("/api/data?origem=sessao");'
       + ' document.getElementById("saida").textContent = (await r.json()).user.name; console.error("erro de teste da sessão", { codigo: 42 }); };'
       + ' document.getElementById("quebra").onclick = () => setTimeout(() => { throw new Error("erro nao tratado de teste"); });</script>');
+  } else if (url.pathname === '/persona-page') {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end('<!doctype html><title>persona</title><h1>Loja</h1>');
+  } else if (url.pathname === '/persona/login') {
+    // Login de teste: cookie de sessão HttpOnly (o JS da página não vê) e um cookie comum.
+    const user = url.searchParams.get('user') ?? 'anonimo';
+    res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': [`sid=${user}; Path=/; HttpOnly`, 'theme=dark; Path=/'] });
+    res.end(JSON.stringify({ user }));
+  } else if (url.pathname === '/ff-page') {
+    // Página com "SDKs" de flags: busca do LaunchDarkly (evalx), streaming SSE (put) e Unleash Frontend API.
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end('<!doctype html><title>carregando</title><pre id="ld"></pre><pre id="un"></pre><pre id="ld-stream"></pre><script>'
+      + 'Promise.all([fetch("/sdk/evalx/env-e2e/contexts/eyJrZXkiOiJhbmEifQ").then((r) => r.json()), fetch("/api/frontend?appName=e2e").then((r) => r.json())])'
+      + '.then(([ld, un]) => { const find = (name) => un.toggles.find((t) => t.name === name);'
+      + ' document.getElementById("ld").textContent = JSON.stringify({ checkout: ld["new-checkout"].value, banner: ld["banner.text"].value });'
+      + ' document.getElementById("un").textContent = JSON.stringify({ newUi: find("new-ui") ? find("new-ui").enabled : false, dark: find("dark-mode") ? find("dark-mode").enabled : false });'
+      + ' document.title = "pronto"; });'
+      + 'const es = new EventSource("/eval/env-e2e/eyJrZXkiOiJhbmEifQ"); es.addEventListener("put", (e) => { document.getElementById("ld-stream").textContent = String(JSON.parse(e.data)["new-checkout"].value); es.close(); });'
+      + '</script>');
+  } else if (url.pathname.startsWith('/sdk/evalx/env-e2e/')) {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({
+      'new-checkout': { value: false, variation: 1, version: 42, flagVersion: 7, trackEvents: false, reason: { kind: 'FALLTHROUGH' } },
+      'banner.text': { value: 'Bem-vindo', variation: 0, version: 42, flagVersion: 3 },
+    }));
+  } else if (url.pathname.startsWith('/eval/env-e2e/')) {
+    // Streaming do LaunchDarkly: o `put` traz o mapa inteiro de flags.
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+    res.write(`event: put\ndata: ${JSON.stringify({ 'new-checkout': { value: false, variation: 1, version: 42 } })}\n\n`);
+    setTimeout(() => res.end(), 3000);
+  } else if (url.pathname === '/api/frontend') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ toggles: [
+      { name: 'new-ui', enabled: true, impressionData: false, impression_data: false, variant: { name: 'blue', enabled: true, feature_enabled: true } },
+    ] }));
   } else if (url.pathname === '/page') {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
     res.end('<!doctype html><title>teste</title><h1 id="t">ORIGINAL</h1>');
@@ -2084,8 +2119,8 @@ try {
       permission: row.dataset.permission, status: row.querySelector('.permission-status')?.textContent, button: row.querySelector('.permission-toggle')?.textContent,
     })));
     const grantedRows = await readPermissionRows();
-    check('permissões/Configurações: lista offscreen e userScripts como concedidas',
-      grantedRows.map((row) => `${row.permission}:${row.status}:${row.button}`).join() === 'offscreen:Concedida:Revogar,userScripts:Concedida:Revogar',
+    check('permissões/Configurações: lista offscreen e userScripts como concedidas (cookies ainda não)',
+      grantedRows.map((row) => `${row.permission}:${row.status}:${row.button}`).join() === 'offscreen:Concedida:Revogar,userScripts:Concedida:Revogar,cookies:Não concedida:Conceder',
       JSON.stringify(grantedRows));
     await (await settingsPanel.$('#permissions-settings')).screenshot({ path: path.join(screenshotDir, 'configuracoes-permissoes.png') });
     // Uma injeção JS registrada, para ver o service worker desfazer e refazer o registro com a permissão.
@@ -4253,6 +4288,224 @@ try {
     await contractPanel.close();
   }
 
+  // ── Personas: salvar cookie HttpOnly + localStorage + sessionStorage, mudar tudo e entrar de novo pelo popup ──
+  {
+    const personaPage = await browser.newPage();
+    const personaPageErrors = [];
+    personaPage.on('pageerror', (e) => personaPageErrors.push(e.message));
+    await personaPage.goto(`${origin}/persona-page`);
+    const personaTabId = await getTabId('/persona-page');
+    await personaPage.evaluate(async () => {
+      await fetch('/persona/login?user=admin');
+      localStorage.setItem('cart', 'cheio');
+      sessionStorage.setItem('step', '3');
+    });
+    const personaPanel = await browser.newPage();
+    await personaPanel.setViewport({ width: 1400, height: 900 });
+    const personaPanelErrors = [];
+    personaPanel.on('pageerror', (e) => personaPanelErrors.push(e.message));
+    await personaPanel.goto(`chrome-extension://${extensionId}/panel.html?view=personas`);
+    await personaPanel.waitForSelector('#personas-view:not(.hidden)', { timeout: 3000 });
+    const hasCookiesBefore = await hasOptionalPermission('cookies');
+    const isPersonaNoticeShown = await personaPanel.$('.permission-notice[data-permission="cookies"]') !== null;
+    check('personas: "cookies" é opcional e a aba Personas mostra o aviso com "Permitir"', !hasCookiesBefore && isPersonaNoticeShown,
+      JSON.stringify({ hasCookiesBefore, isPersonaNoticeShown }));
+    await personaPanel.click('.permission-notice[data-permission="cookies"] .permission-notice-allow');
+    await personaPanel.waitForSelector('#persona-save:not([disabled])', { timeout: 3000 }).catch(() => undefined);
+    check('personas: "Permitir" concede a permissão cookies', await hasOptionalPermission('cookies'));
+    await personaPanel.select('#persona-tab-select', String(personaTabId));
+    await personaPanel.click('#persona-save');
+    await personaPanel.waitForSelector('dialog.app-dialog [data-dialog-field="value"]', { timeout: 3000 });
+    await personaPanel.type('dialog.app-dialog [data-dialog-field="value"]', 'admin');
+    await personaPanel.click('dialog.app-dialog [data-dialog-action="confirm"]');
+    await delay(600);
+    const readPersonas = () => worker.evaluate(async () => (await chrome.storage.local.get('webhutt.personas'))['webhutt.personas'] ?? []);
+    const [savedPersona] = await readPersonas();
+    const sidCookie = savedPersona?.cookies.find((cookie) => cookie.name === 'sid');
+    check('personas: salvou o cookie HttpOnly, o localStorage e o sessionStorage da aba',
+      savedPersona?.name === 'admin' && savedPersona.origin === origin && sidCookie?.value === 'admin' && sidCookie.httpOnly === true
+      && savedPersona.cookies.some((cookie) => cookie.name === 'theme' && cookie.value === 'dark')
+      && savedPersona.localStorage.some((entry) => entry.key === 'cart' && entry.value === 'cheio')
+      && savedPersona.sessionStorage.some((entry) => entry.key === 'step' && entry.value === '3'),
+      JSON.stringify(savedPersona));
+    const personaListed = await personaPanel.$eval(`[data-persona-id="${savedPersona?.id}"] .persona-item-name`, (el) => el.textContent).catch(() => '');
+    check('personas: a persona aparece na lista do painel com "Entrar" ligado', personaListed === 'admin'
+      && await personaPanel.$(`[data-persona-id="${savedPersona?.id}"] [data-action="enter"]:not([disabled])`) !== null, personaListed);
+    await personaPanel.screenshot({ path: path.join(screenshotDir, 'personas-painel.png') });
+
+    // Exportar pede confirmação (leva sessões e tokens); cancelar não baixa nada.
+    await personaPanel.click('#persona-export');
+    await personaPanel.waitForSelector('dialog.app-dialog[open]', { timeout: 3000 });
+    const exportWarning = await personaPanel.$eval('.app-dialog-message', (el) => el.textContent);
+    await personaPanel.click('dialog.app-dialog [data-dialog-action="cancel"]');
+    check('personas: exportar avisa que o arquivo leva sessões e tokens', /tokens/.test(exportWarning) && /LGPD/.test(exportWarning), exportWarning);
+
+    // Muda tudo: outro usuário, carrinho vazio, sem passo e um cookie a mais.
+    await personaPage.evaluate(async () => {
+      await fetch('/persona/login?user=cliente');
+      localStorage.setItem('cart', 'vazio');
+      localStorage.setItem('extra', 'sobrou');
+      sessionStorage.removeItem('step');
+      document.cookie = 'extra=1; path=/';
+    });
+    const changed = await personaPage.evaluate(async () => (await (await fetch('/api/echo')).json()).cookie);
+    check('personas: estado mudou antes de restaurar', /sid=cliente/.test(changed) && /extra=1/.test(changed), changed);
+
+    // Popup: lista as personas do site da aba atual; um clique (com confirmação) entra.
+    const personaPopup = await browser.newPage();
+    const personaPopupErrors = [];
+    personaPopup.on('pageerror', (e) => personaPopupErrors.push(e.message));
+    await personaPopup.setViewport({ width: 376, height: 900 });
+    await personaPopup.goto(`chrome-extension://${extensionId}/popup.html`);
+    await personaPage.bringToFront();
+    await personaPopup.reload();
+    await personaPopup.waitForSelector('.popup-persona-item', { timeout: 3000 }).catch(() => undefined);
+    const popupPersonas = await personaPopup.$$eval('.popup-persona-item .popup-persona-name', (els) => els.map((el) => el.textContent));
+    check('personas/popup: lista a persona do site da aba atual', popupPersonas.length === 1 && popupPersonas[0] === 'admin', JSON.stringify(popupPersonas));
+    await personaPopup.screenshot({ path: path.join(screenshotDir, 'personas-popup.png'), fullPage: true });
+    await personaPopup.bringToFront();
+    await personaPopup.click('.popup-persona-item');
+    await personaPopup.waitForSelector('dialog.app-dialog[open]', { timeout: 3000 });
+    const enterDialogTitle = await personaPopup.$eval('.app-dialog-title', (el) => el.textContent);
+    const reloaded = personaPage.waitForNavigation({ timeout: 5000 }).then(() => true).catch(() => false);
+    await personaPopup.click('dialog.app-dialog [data-dialog-action="confirm"]');
+    const didReload = await reloaded;
+    await delay(300);
+    const restored = await personaPage.evaluate(async () => ({
+      cart: localStorage.getItem('cart'), extra: localStorage.getItem('extra'), step: sessionStorage.getItem('step'),
+      cookie: (await (await fetch('/api/echo')).json()).cookie,
+    }));
+    check('personas: entrar pede confirmação, limpa o estado atual, aplica o salvo (HttpOnly incluso) e recarrega a aba',
+      /admin/.test(enterDialogTitle) && didReload && restored.cart === 'cheio' && restored.extra === null && restored.step === '3'
+      && /sid=admin/.test(restored.cookie) && /theme=dark/.test(restored.cookie) && !/extra=1/.test(restored.cookie) && !/sid=cliente/.test(restored.cookie),
+      JSON.stringify({ enterDialogTitle, didReload, restored }));
+    check('personas: sem erros de JavaScript no painel, no popup e na página',
+      personaPanelErrors.length === 0 && personaPopupErrors.length === 0 && personaPageErrors.length === 0,
+      JSON.stringify({ personaPanelErrors, personaPopupErrors, personaPageErrors }));
+    await personaPopup.close();
+    await personaPanel.close();
+    await personaPage.close();
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.personas'));
+  }
+
+  // ── Feature flags: Escuta lê LaunchDarkly (busca + streaming SSE) e Unleash; forçar chega à página nos dois motores ──
+  {
+    await setRules([]);
+    const ffPanel = await browser.newPage();
+    await ffPanel.setViewport({ width: 1400, height: 1000 });
+    const ffPanelErrors = [];
+    ffPanel.on('pageerror', (e) => ffPanelErrors.push(e.message));
+    await ffPanel.goto(`chrome-extension://${extensionId}/panel.html?view=listen`);
+    await ffPanel.evaluate(() => new Promise((resolve) => {
+      const open = indexedDB.open('webhutt-capture');
+      open.onupgradeneeded = () => open.transaction.abort();
+      open.onerror = () => resolve();
+      open.onsuccess = () => {
+        const tx = open.result.transaction(['exchanges', 'bodies'], 'readwrite');
+        tx.objectStore('exchanges').clear();
+        tx.objectStore('bodies').clear();
+        tx.oncomplete = () => { open.result.close(); resolve(); };
+      };
+    }));
+    const ffPage = await browser.newPage();
+    const ffPageErrors = [];
+    ffPage.on('pageerror', (e) => ffPageErrors.push(e.message));
+    await ffPage.goto(`${origin}/ff-page`);
+    const ffTabId = await getTabId('/ff-page');
+    await worker.evaluate((tabId) => chrome.storage.session.set({
+      'webhutt.listenState': { active: true, engine: 'page', scope: { type: 'tab', tabId }, startedAt: Date.now() },
+    }), ffTabId);
+    await delay(400);
+    const readFlagsOnPage = async () => {
+      await ffPage.waitForFunction(() => document.title === 'pronto', { timeout: 5000 }).catch(() => undefined);
+      return ffPage.evaluate(() => ({
+        ld: JSON.parse(document.getElementById('ld').textContent || '{}'),
+        un: JSON.parse(document.getElementById('un').textContent || '{}'),
+        stream: document.getElementById('ld-stream').textContent,
+      }));
+    };
+    await ffPage.reload();
+    const original = await readFlagsOnPage();
+    check('flags: página de teste lê os SDKs sem regra (valores do servidor)', original.ld.checkout === false && original.ld.banner === 'Bem-vindo'
+      && original.un.newUi === true && original.un.dark === false, JSON.stringify(original));
+    await delay(1500); // o streaming SSE manda o `put` e a escuta grava a conexão
+
+    await ffPanel.bringToFront();
+    await ffPanel.click('#listen-feature-flags-toggle');
+    await ffPanel.waitForSelector('.feature-flag-source[data-source-id^="unleashFrontend:"]', { timeout: 5000 }).catch(() => undefined);
+    const listed = await ffPanel.evaluate(() => [...document.querySelectorAll('.feature-flag-source')].map((card) => ({
+      id: card.dataset.sourceId,
+      flags: Object.fromEntries([...card.querySelectorAll('tr[data-flag-key]')].map((row) => [row.dataset.flagKey, row.querySelector('.feature-flag-seen').textContent])),
+      switches: card.querySelectorAll('input[role="switch"]').length,
+    })));
+    const ldCard = listed.find((card) => card.id?.startsWith('launchDarkly:'));
+    const unleashCard = listed.find((card) => card.id?.startsWith('unleashFrontend:'));
+    const isFlagsToggleExpanded = await ffPanel.$('#listen-feature-flags-toggle[aria-expanded="true"]') !== null;
+    check('flags/UI: lista as flags do LaunchDarkly e do Unleash vistas no tráfego, com o valor atual',
+      ldCard?.flags['new-checkout'] === 'false' && ldCard.flags['banner.text'] === 'Bem-vindo' && unleashCard?.flags['new-ui'] === 'true'
+      && isFlagsToggleExpanded, JSON.stringify(listed));
+
+    const ldSelector = '.feature-flag-source[data-source-id^="launchDarkly:"]';
+    const unleashSelector = '.feature-flag-source[data-source-id^="unleashFrontend:"]';
+    const readRules = () => worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'] ?? []);
+    // Motor página: switch do booleano, flag nova pelo "Forçar flag".
+    await ffPanel.click(`${ldSelector} tr[data-flag-key="new-checkout"] .switch`);
+    await delay(300);
+    await ffPanel.click(`${unleashSelector} tr[data-flag-key="new-ui"] .switch`);
+    await delay(300);
+    await ffPanel.type(`${unleashSelector} .feature-flag-add input:first-child`, 'dark-mode');
+    await ffPanel.click(`${unleashSelector} .feature-flag-add button[type="submit"]`);
+    await delay(400);
+    const pageRules = await readRules();
+    const groups = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.groups'))['webhutt.groups'] ?? []);
+    check('flags: forçar cria regras de JSON Patch no grupo "Feature flags" (busca no motor escolhido, streaming no motor página)',
+      groups.some((group) => group.id === 'webhutt-feature-flags' && group.enabled)
+      && pageRules.length === 3 && pageRules.every((rule) => rule.groupId === 'webhutt-feature-flags' && rule.engine === 'page')
+      && pageRules.some((rule) => rule.mode === 'stream' && rule.stream?.protocol === 'sse' && rule.stream.incoming?.type === 'jsonPatch')
+      && pageRules.filter((rule) => rule.mode === 'modify').every((rule) => rule.response.body.type === 'jsonPatch'),
+      JSON.stringify(pageRules.map((rule) => ({ name: rule.name, engine: rule.engine, mode: rule.mode, url: rule.match.url }))));
+    const forcedBadges = await ffPanel.$$eval('.feature-flag-table tr.is-forced', (rows) => rows.map((row) => row.dataset.flagKey));
+    check('flags/UI: as forçadas ficam marcadas (e a que não veio aparece na lista)',
+      ['new-checkout', 'new-ui', 'dark-mode'].every((key) => forcedBadges.includes(key)), JSON.stringify(forcedBadges));
+    await ffPanel.screenshot({ path: path.join(screenshotDir, 'feature-flags-painel.png') });
+    await ffPage.reload();
+    const forcedPage = await readFlagsOnPage();
+    await ffPage.waitForFunction(() => document.getElementById('ld-stream').textContent !== '', { timeout: 4000 }).catch(() => undefined);
+    const streamValue = await ffPage.$eval('#ld-stream', (el) => el.textContent);
+    check('flags/página: valores forçados chegam ao SDK (LaunchDarkly e Unleash, inclusive a flag que o servidor não mandou)',
+      forcedPage.ld.checkout === true && forcedPage.ld.banner === 'Bem-vindo' && forcedPage.un.newUi === false && forcedPage.un.dark === true,
+      JSON.stringify(forcedPage));
+    check('flags/página: o streaming SSE do LaunchDarkly (`put`) também chega forçado', streamValue === 'true', streamValue);
+
+    // Motor CDP: troca o motor e altera as flags; as regras de busca passam para o CDP.
+    await ffPanel.click('.feature-flag-engine button:last-child');
+    await ffPanel.waitForSelector(`${ldSelector} tr[data-flag-key="banner.text"] input.feature-flag-value-input`, { timeout: 3000 });
+    await ffPanel.click(`${ldSelector} tr[data-flag-key="banner.text"] input.feature-flag-value-input`, { clickCount: 3 });
+    await ffPanel.type(`${ldSelector} tr[data-flag-key="banner.text"] input.feature-flag-value-input`, 'Promo CDP');
+    await ffPanel.keyboard.press('Enter');
+    await delay(400);
+    await ffPanel.click(`${unleashSelector} tr[data-flag-key="new-ui"] [data-focus-key$="|reset"]`);
+    await delay(400);
+    const cdpRules = await readRules();
+    const fetchRules = cdpRules.filter((rule) => rule.mode === 'modify');
+    check('flags: com o motor CDP escolhido, as regras de busca passam para o CDP', fetchRules.length === 2 && fetchRules.every((rule) => rule.engine === 'cdp'),
+      JSON.stringify(fetchRules.map((rule) => ({ engine: rule.engine, ops: rule.response.body.operations?.length }))));
+    await delay(800);
+    await ffPage.reload();
+    const cdpPage = await readFlagsOnPage();
+    check('flags/CDP: valores forçados chegam à página pelo motor CDP (e a flag que voltou ao original segue o servidor)',
+      cdpPage.ld.checkout === true && cdpPage.ld.banner === 'Promo CDP' && cdpPage.un.newUi === true && cdpPage.un.dark === true,
+      JSON.stringify(cdpPage));
+    check('flags: sem erros de JavaScript no painel e na página', ffPanelErrors.length === 0 && ffPageErrors.length === 0,
+      JSON.stringify({ ffPanelErrors, ffPageErrors }));
+    await worker.evaluate(() => chrome.storage.session.set({ 'webhutt.listenState': { active: false, engine: 'page', scope: { type: 'global' } } }));
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.remove(['webhutt.groups', 'webhutt.featureFlagSources']));
+    await ffPage.close();
+    await ffPanel.close();
+    await delay(300);
+  }
+
   // ── Layout novo: barra lateral de ícones, editor em etapas, prévia ao vivo fixa, Modo 2×2 e barra de status ──
   {
     const layoutRule = makeRule({
@@ -4309,7 +4562,7 @@ try {
     const wide = await readLayout();
     await layoutPanel.screenshot({ path: path.join(screenshotDir, 'layout-novo-1400.png') });
     check('layout: barra lateral de ícones (76 px) com as áreas, Regras marcada e sem abas no topo; busca no topo',
-      wide.railWidth === 76 && wide.railLeft === 0 && wide.railViews === 'rules,listen,collections,sessions,log,settings,help'
+      wide.railWidth === 76 && wide.railLeft === 0 && wide.railViews === 'rules,listen,collections,sessions,personas,log,settings,help'
         && wide.railCurrent === 'rules' && wide.topTabs === 0 && wide.searchInTopbar, JSON.stringify(wide));
     check('layout: editor em 5 etapas, só a Resposta aberta, ponto nas etapas configuradas e ações no cabeçalho (sem rodapé fixo)',
       wide.steps === 'Quando|Requisição|Resposta|Sequência|Avançado' && wide.visiblePanels.join() === 'response'
@@ -4771,7 +5024,7 @@ try {
     saved: (await chrome.storage.local.get('webhutt.language'))['webhutt.language'],
   }));
   check('idioma: painel troca para inglês na hora e salva a escolha', panelInEnglish.lang === 'en' && panelInEnglish.saved === 'en'
-    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Collections|Sessions|Log|Settings|Help' && panelInEnglish.search === 'Search rules…'
+    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Collections|Sessions|Personas|Log|Settings|Help' && panelInEnglish.search === 'Search rules…'
     && panelInEnglish.credit?.includes('with ♥ from Starley - Mestre Jedi') && panelInEnglish.settingsTitle === 'Settings',
     JSON.stringify(panelInEnglish));
   const popupInEnglish = await popupForLanguage.evaluate(() => ({

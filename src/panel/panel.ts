@@ -63,6 +63,8 @@ import { initListenView, redrawListenView, refreshListenControls } from './liste
 import { initSessionsView, redrawSessionsView, setSessionsViewVisible } from './sessions-view';
 import { initTrafficSearchView, redrawTrafficSearchView } from './traffic-search-view';
 import { initListenBugReportButton } from './bug-report-button';
+import { initPersonasView, redrawPersonasView, setPersonasViewVisible } from './personas-view';
+import { initFeatureFlagsPanel, redrawFeatureFlagsPanel } from './feature-flags-panel';
 import {
   createMaskedDataNotice, getMaskedToastSuffix, initPrivacyMask, isSensitiveDataMaskEnabled, toggleSensitiveDataMask, watchSensitiveDataMaskChanges,
 } from './privacy-mask';
@@ -101,7 +103,7 @@ const EXPORT_FORMAT = 'webhutt-rules';
 const EXPORT_VERSION = 2;
 const NO_GROUP_KEY = '';
 
-type PanelView = 'rules' | 'listen' | 'log' | 'settings' | 'help' | 'collections' | 'sessions' | 'pauses';
+type PanelView = 'rules' | 'listen' | 'log' | 'settings' | 'help' | 'collections' | 'sessions' | 'pauses' | 'personas';
 
 /** Colunas da tabela do log (guarda a chave, não o texto: o idioma pode mudar com o painel aberto). */
 const LOG_COLUMN_KEYS: TranslationKey[] = [
@@ -807,7 +809,7 @@ function getRailItem(view: PanelView): HTMLButtonElement | null {
 /** Nome da área (tooltip do item da barra lateral sem contador). */
 const VIEW_LABEL_KEYS: Record<PanelView, TranslationKey> = {
   rules: 'tab.rules', listen: 'tab.listen', collections: 'tab.collections', sessions: 'tab.sessions',
-  log: 'tab.log', pauses: 'tab.pauses', settings: 'tab.settings', help: 'tab.help',
+  log: 'tab.log', pauses: 'tab.pauses', settings: 'tab.settings', help: 'tab.help', personas: 'tab.personas',
 };
 
 /** Pílula com o total no item da barra lateral (some com 0). Vai em data-count: o CSS desenha. */
@@ -1259,6 +1261,8 @@ function switchView(view: PanelView): void {
   setBreakpointViewVisible(view === 'pauses');
   getElementById('sessions-view').classList.toggle('hidden', view !== 'sessions');
   setSessionsViewVisible(view === 'sessions');
+  getElementById('personas-view').classList.toggle('hidden', view !== 'personas');
+  setPersonasViewVisible(view === 'personas');
   getElementById('collections-view').classList.toggle('hidden', view !== 'collections');
   if (view !== 'collections') flushCollectionsAutoSave();
   if (view === 'log') void renderLog();
@@ -1551,7 +1555,7 @@ async function showPanelTarget(params: URLSearchParams, options: { isInitialLoad
     return;
   }
   if (view === 'listen' || view === 'log' || view === 'settings' || view === 'help' || view === 'collections' || view === 'sessions'
-    || view === 'pauses') {
+    || view === 'pauses' || view === 'personas') {
     switchView(view);
     if (options.isInitialLoad) renderEmptyEditor();
     return;
@@ -1622,6 +1626,8 @@ function redrawPanelInCurrentLanguage(): void {
   redrawTrafficSearchView();
   redrawSessionsView();
   redrawCollectionsView();
+  redrawPersonasView();
+  redrawFeatureFlagsPanel();
   void renderSettingsView();
   renderHelpView();
   redrawBreakpointView();
@@ -1888,6 +1894,8 @@ async function initPanel(): Promise<void> {
   });
   // Sem await: o layout da aba é montado na hora; só o estado da gravação chega depois.
   void initSessionsView();
+  void initPersonasView(getElementById('personas-view'));
+  void initFeatureFlagsPanel();
   await initCollectionsView({ onCreateRule: (partial) => void openNewRuleFromPartial(partial, 'collections.ruleFromRequest') });
   void refreshLogTabCount();
   void getListenState().then((state) => setListenTabRecording(state.active));

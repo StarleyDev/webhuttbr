@@ -93,6 +93,14 @@ export const HELP_SECTIONS: HelpSection[] = [
     id: 'traffic-search', icon: 'text-search', tone: 'incoming', titleKey: 'help.trafficSearchTitle', paragraphKeys: ['help.trafficSearchText'],
   },
   {
+    id: 'personas', icon: 'users', tone: 'ref', titleKey: 'help.personasTitle', paragraphKeys: ['help.personasText'],
+    itemKeys: ['help.personasSave', 'help.personasEnter', 'help.personasManage', 'help.personasLimits'],
+  },
+  {
+    id: 'feature-flags', icon: 'flag', tone: 'outgoing', titleKey: 'help.featureFlagsTitle', paragraphKeys: ['help.featureFlagsText'],
+    itemKeys: ['help.featureFlagsProviders', 'help.featureFlagsUse', 'help.featureFlagsLimits'],
+  },
+  {
     id: 'request', icon: 'clipboard-paste', tone: 'incoming', titleKey: 'help.requestTitle', paragraphKeys: ['help.requestText'],
     itemKeys: ['help.requestCurl', 'help.requestSend', 'help.requestTest'],
   },
