@@ -26,6 +26,8 @@ const editDrafts = new Map<string, BreakpointEditDraft>();
 let renderedEditorPauseId: string | undefined;
 let isPausesViewVisible = false;
 let showPausesView: () => void = () => undefined;
+/** Avisa o painel quantas requisições estão pausadas (barra de status). */
+let onPauseCountChanged: (count: number) => void = () => undefined;
 
 function getSelectedPause(): BreakpointPause | undefined {
   return pauses.find((pause) => pause.id === selectedPauseId);
@@ -73,7 +75,7 @@ function renderStageBadge(pause: BreakpointPause): HTMLElement {
 // ───────────────────────────── aba, faixa e lista ─────────────────────────────
 
 function renderTabButton(): void {
-  const button = document.querySelector<HTMLButtonElement>('.view-tabs .btn[data-view="pauses"]');
+  const button = document.querySelector<HTMLButtonElement>('.app-rail .rail-item[data-view="pauses"]');
   if (!button) return;
   // Sem pausas a aba some (a não ser que seja a aberta agora).
   button.classList.toggle('hidden', pauses.length === 0 && !isPausesViewVisible);
@@ -82,8 +84,9 @@ function renderTabButton(): void {
     button.title = t('breakpoint.tabCountTitle', { count: pauses.length });
   } else {
     delete button.dataset.count;
-    button.removeAttribute('title');
+    button.title = t('tab.pauses');
   }
+  onPauseCountChanged(pauses.length);
 }
 
 function renderBanner(): void {
@@ -296,8 +299,12 @@ export function setBreakpointViewVisible(isVisible: boolean): void {
   renderBanner();
 }
 
-export async function initBreakpointView(options: { showPausesView: () => void }): Promise<void> {
+export async function initBreakpointView(options: {
+  showPausesView: () => void;
+  onPauseCountChanged?: (count: number) => void;
+}): Promise<void> {
   showPausesView = options.showPausesView;
+  if (options.onPauseCountChanged) onPauseCountChanged = options.onPauseCountChanged;
   chrome.runtime.onMessage.addListener((message: RuntimeMessage) => {
     if (message.type === 'breakpointPausesChanged') setPauses(message.pauses);
   });

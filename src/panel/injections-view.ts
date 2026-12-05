@@ -290,7 +290,8 @@ function renderInjectionRow(injection: PageInjection, groupsById: Map<string, Ru
 export function renderInjectionSection(): HTMLElement {
   if (!options) return section;
   const search = (document.getElementById('rule-search') as HTMLInputElement | null)?.value.trim() ?? '';
-  const filterValue = (document.getElementById('scope-filter') as HTMLSelectElement | null)?.value ?? 'all';
+  // Filtro escolhido nos chips da lista (panel.ts guarda o valor em data-value).
+  const filterValue = document.getElementById('rule-filter-chips')?.dataset.value ?? 'all';
   const listFilter = isRuleListFilter(filterValue) ? filterValue : 'all';
   const groups = options.getGroups();
   const groupsById = new Map(groups.map((g) => [g.id, g]));
