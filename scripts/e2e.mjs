@@ -17,6 +17,9 @@ function check(name, condition, detail = '') {
   console.log(`${condition ? '✅' : '❌'} ${name}${detail ? ` — ${detail}` : ''}`);
 }
 
+// Conexões que chegaram ao servidor de verdade (o mock criado da escuta não pode conectar).
+let wsRealConnections = 0;
+let sseRealConnections = 0;
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/session-page') {
@@ -51,6 +54,7 @@ const server = http.createServer((req, res) => {
     res.end(JSON.stringify({ code }));
   } else if (url.pathname === '/sse-real') {
     // SSE de verdade para o modify de stream: uma mensagem padrão e uma com evento nomeado.
+    sseRealConnections++;
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
     res.write('data: tick 1\n\n');
     res.write('event: preco\ndata: {"price":1}\n\n');
@@ -90,6 +94,7 @@ server.on('upgrade', (req, socket) => {
     socket.destroy();
     return;
   }
+  wsRealConnections++;
   const accept = createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
   socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
   sendWebSocketText(socket, JSON.stringify({ price: 1, item: 'a' }));
@@ -1870,6 +1875,243 @@ try {
     check('editor/breakpoint: sem erros de JavaScript', editorErrors.length === 0, editorErrors.join(' | '));
     await editorPanel.close();
     await slowPage.close();
+    await setRules([]);
+  }
+
+  // ── Escuta: asserções (passa e falha, badge, criar da requisição) e gravação de WebSocket/SSE com "Criar mock" ──
+  {
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.trafficAssertions': [
+      {
+        id: 'assert-ok', name: 'contrato ok', enabled: true, match: { url: 'assercao=ok', matchType: 'contains', methods: ['GET'] },
+        checks: [{ type: 'status', statuses: '2xx' }, { type: 'jsonField', path: 'user.name', condition: 'equals', value: '"Ana"' },
+          { type: 'jsonField', path: 'price', condition: 'type', valueType: 'number' }],
+        createdAt: 1, updatedAt: 1,
+      },
+      {
+        id: 'assert-falha', name: 'contrato falha', enabled: true, match: { url: 'assercao=falha', matchType: 'contains', methods: [] },
+        checks: [{ type: 'status', statuses: '2xx' }, { type: 'jsonField', path: 'code', condition: 'type', valueType: 'string' },
+          { type: 'header', name: 'content-type', value: 'application/json' }],
+        createdAt: 1, updatedAt: 1,
+      },
+    ] }));
+    const assertPanel = await browser.newPage();
+    await assertPanel.setViewport({ width: 1400, height: 1000 });
+    const assertErrors = [];
+    assertPanel.on('pageerror', (e) => assertErrors.push(e.message));
+    await assertPanel.goto(`chrome-extension://${extensionId}/panel.html?view=listen`);
+    // Começa com a escuta vazia (as seções anteriores gravaram outras requisições).
+    await assertPanel.evaluate(() => new Promise((resolve) => {
+      const open = indexedDB.open('webhutt-capture');
+      // Banco ainda não criado: não cria aqui (sem as stores, a extensão não conseguiria gravar).
+      open.onupgradeneeded = () => open.transaction.abort();
+      open.onerror = () => resolve();
+      open.onsuccess = () => {
+        const tx = open.result.transaction(['exchanges', 'bodies'], 'readwrite');
+        tx.objectStore('exchanges').clear();
+        tx.objectStore('bodies').clear();
+        tx.oncomplete = () => { open.result.close(); resolve(); };
+      };
+    }));
+    const assertPage = await browser.newPage();
+    const assertPageErrors = [];
+    assertPage.on('pageerror', (e) => assertPageErrors.push(e.message));
+    await assertPage.goto(`${origin}/page?aba=assercoes`);
+    const assertTabId = await getTabId('aba=assercoes');
+    await worker.evaluate((tabId) => chrome.storage.session.set({
+      'webhutt.listenState': { active: true, engine: 'page', scope: { type: 'tab', tabId }, startedAt: Date.now() },
+    }), assertTabId);
+    await delay(400);
+    const recorded = await assertPage.evaluate(async () => {
+      await fetch('/api/data?assercao=ok').then((r) => r.text());
+      await fetch('/api/status?code=500&assercao=falha').then((r) => r.text());
+      const ws = await new Promise((resolve) => {
+        const received = [];
+        const socket = new WebSocket('/ws-real');
+        socket.onmessage = (e) => {
+          received.push(e.data);
+          if (received.length === 2) {
+            socket.send('ola servidor');
+            setTimeout(() => socket.close(), 150);
+          }
+        };
+        socket.onclose = () => resolve(received);
+        setTimeout(() => resolve([...received, 'timeout']), 3000);
+      });
+      const sse = await new Promise((resolve) => {
+        const received = [];
+        const source = new EventSource('/sse-real');
+        const collect = (e) => {
+          received.push(`${e.type}:${e.data}`);
+          if (received.length === 2) { source.close(); resolve(received); }
+        };
+        source.onmessage = collect;
+        source.addEventListener('preco', collect);
+        setTimeout(() => resolve([...received, 'timeout']), 3000);
+      });
+      return { ws, sse };
+    });
+    check('escuta/stream: a página recebe WebSocket e SSE normalmente com a escuta ligada',
+      recorded.ws.join('|') === '{"price":1,"item":"a"}|tick 2' && recorded.sse.join('|') === 'message:tick 1|preco:{"price":1}', JSON.stringify(recorded));
+    await delay(900);
+    const badgeText = await worker.evaluate((tabId) => chrome.action.getBadgeText({ tabId }), assertTabId);
+    check('asserções: badge do ícone mostra ✕ na aba com falha', badgeText === '✕1', badgeText);
+
+    const captures = await assertPanel.evaluate(() => new Promise((resolve) => {
+      const open = indexedDB.open('webhutt-capture');
+      open.onsuccess = () => {
+        const tx = open.result.transaction(['exchanges', 'bodies']);
+        const all = tx.objectStore('exchanges').getAll();
+        const bodies = tx.objectStore('bodies').getAll();
+        tx.oncomplete = () => { open.result.close(); resolve({ exchanges: all.result, bodies: bodies.result }); };
+      };
+    }));
+    const wsCapture = captures.exchanges.find((e) => e.resourceType === 'websocket');
+    const sseCapture = captures.exchanges.find((e) => e.resourceType === 'eventsource');
+    const wsMessages = captures.bodies.find((b) => b.id === wsCapture?.id)?.streamMessages ?? [];
+    const sseMessages = captures.bodies.find((b) => b.id === sseCapture?.id)?.streamMessages ?? [];
+    check('escuta/WebSocket: conexão gravada com mensagens recebidas e enviadas, fechada',
+      wsCapture?.stream?.protocol === 'websocket' && wsCapture.stream.isOpen === false && wsCapture.stream.closeCode === 1005
+        && wsMessages.map((m) => `${m.direction}:${m.data}`).join('|') === 'in:{"price":1,"item":"a"}|in:tick 2|out:ola servidor',
+      JSON.stringify({ stream: wsCapture?.stream, wsMessages }));
+    check('escuta/SSE: conexão gravada com o evento nomeado',
+      sseCapture?.stream?.protocol === 'sse' && sseMessages.map((m) => `${m.event ?? 'message'}:${m.data}`).join('|') === 'message:tick 1|preco:{"price":1}',
+      JSON.stringify({ stream: sseCapture?.stream, sseMessages }));
+
+    // O painel ficou atrás da página de teste: sem foco, o clique do puppeteer espera um quadro que não vem.
+    await assertPanel.bringToFront();
+    await assertPanel.reload();
+    await delay(800);
+    const listState = await assertPanel.evaluate(() => {
+      const items = [...document.querySelectorAll('#listen-list .listen-item')];
+      const find = (part) => items.find((item) => item.querySelector('.listen-item-url')?.textContent.includes(part));
+      return {
+        okBadge: find('assercao=ok')?.querySelector('.listen-assertion-badge')?.textContent ?? null,
+        failBadge: find('assercao=falha')?.querySelector('.listen-assertion-badge')?.textContent ?? null,
+        streamMethods: items.map((item) => item.querySelector('.listen-method')?.textContent).filter((m) => m === 'WS' || m === 'SSE').sort().join(),
+        tabFailures: document.querySelector('.view-tabs .btn[data-view="listen"]')?.dataset.failures,
+        chip: [...document.querySelectorAll('#listen-quick-filters .listen-chip')].map((chip) => chip.textContent).find((text) => text.includes('Asserções')),
+      };
+    });
+    check('asserções: selo ✕ na requisição que falha, nada na que passa, e contador na aba Escuta',
+      listState.failBadge === '✕ 2' && listState.okBadge === null && listState.tabFailures === '1' && listState.chip === '✕ Asserções (1)',
+      JSON.stringify(listState));
+    check('escuta/stream: conexões aparecem na lista como WS e SSE', listState.streamMethods === 'SSE,WS', listState.streamMethods);
+
+    const clickListItem = (part) => assertPanel.evaluate((p) => {
+      [...document.querySelectorAll('#listen-list .listen-item')].find((item) => item.querySelector('.listen-item-url')?.textContent.includes(p))?.click();
+    }, part);
+    await clickListItem('assercao=falha');
+    await delay(400);
+    const failCard = await assertPanel.evaluate(() => ({
+      fails: [...document.querySelectorAll('.listen-assertions-card .listen-assertion-check-result.is-fail')].map((row) => row.textContent),
+      passes: document.querySelectorAll('.listen-assertions-card .listen-assertion-check-result.is-pass').length,
+    }));
+    check('asserções/inspetor: cartão mostra cada check ✓/✕ com o motivo',
+      failCard.fails.length === 2 && failCard.passes === 1 && failCard.fails[0].includes('veio 500') && failCard.fails[1].includes('veio number'),
+      JSON.stringify(failCard));
+    await assertPanel.screenshot({ path: path.join(screenshotDir, 'escuta-assercoes.png') });
+
+    await clickListItem('assercao=ok');
+    await delay(400);
+    const okCard = await assertPanel.evaluate(() => ({
+      fails: document.querySelectorAll('.listen-assertions-card .listen-assertion-check-result.is-fail').length,
+      passes: document.querySelectorAll('.listen-assertions-card .listen-assertion-check-result.is-pass').length,
+    }));
+    check('asserções/inspetor: asserção que passa mostra só ✓', okCard.fails === 0 && okCard.passes === 3, JSON.stringify(okCard));
+    await assertPanel.click('[data-action="create-assertion"]');
+    await delay(700);
+    const storedAssertions = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.trafficAssertions'))['webhutt.trafficAssertions']);
+    const created = storedAssertions?.[2];
+    const createdEditor = await assertPanel.evaluate(() => ({
+      isOpen: !document.querySelector('#listen-assertions')?.classList.contains('hidden'),
+      name: document.querySelector('#listen-assertions .assertion-name')?.value,
+      checks: document.querySelectorAll('#listen-assertions .listen-assertion-check').length,
+    }));
+    check('asserções: "Criar asserção desta requisição" sugere status, tempo < 2× e os campos JSON',
+      storedAssertions?.length === 3 && created.match.url === `${origin}/api/data` && created.match.methods.join() === 'GET'
+        && created.checks.map((c) => c.type === 'jsonField' ? `json:${c.path}` : c.type).join() === 'status,duration,json:user,json:price'
+        && created.checks[0].statuses === '200' && created.checks[1].maxMs >= 1
+        && createdEditor.isOpen && createdEditor.name === created.name && createdEditor.checks === 4,
+      JSON.stringify({ created, createdEditor }));
+    // Editar no painel salva sozinho.
+    await assertPanel.click('#listen-assertions .assertion-name', { clickCount: 3 });
+    await assertPanel.type('#listen-assertions .assertion-name', 'dados do usuário');
+    await delay(900);
+    const renamed = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.trafficAssertions'))['webhutt.trafficAssertions'][2].name);
+    check('asserções: editor salva sozinho', renamed === 'dados do usuário', renamed);
+    await assertPanel.screenshot({ path: path.join(screenshotDir, 'escuta-assercoes-editor.png') });
+
+    // Conexão WebSocket no inspetor e "Criar mock desta conexão".
+    await assertPanel.evaluate(() => document.querySelector('#listen-assertions-toggle')?.click());
+    await clickListItem('/ws-real');
+    await delay(400);
+    const wsDetail = await assertPanel.evaluate(() => ({
+      messages: [...document.querySelectorAll('.listen-stream-message')].map((row) => `${row.classList.contains('is-in') ? 'in' : 'out'}`).join(),
+      hasMockButton: !!document.querySelector('[data-action="create-stream-mock"]:not([disabled])'),
+    }));
+    check('escuta/WebSocket: inspetor mostra a linha do tempo das mensagens', wsDetail.messages === 'in,in,out' && wsDetail.hasMockButton, JSON.stringify(wsDetail));
+    await assertPanel.screenshot({ path: path.join(screenshotDir, 'escuta-websocket.png') });
+    const saveRuleFromEditor = async () => {
+      const [saveButton] = await assertPanel.$$('xpath/.//div[contains(@class,"sticky-actions")]//button[contains(., "Criar regra")]');
+      await saveButton.click();
+      await delay(500);
+    };
+    await assertPanel.click('[data-action="create-stream-mock"]');
+    await delay(500);
+    const wsEditor = await assertPanel.evaluate(() => [...document.querySelectorAll('.stream-message-data')].map((input) => input.value));
+    check('escuta/WebSocket: "Criar mock desta conexão" abre o editor com as mensagens recebidas',
+      wsEditor.join('|') === '{"price":1,"item":"a"}|tick 2', JSON.stringify(wsEditor));
+    await saveRuleFromEditor();
+    await assertPanel.goto(`chrome-extension://${extensionId}/panel.html?view=listen`);
+    await delay(700);
+    await clickListItem('/sse-real');
+    await delay(400);
+    await assertPanel.click('[data-action="create-stream-mock"]');
+    await delay(500);
+    await saveRuleFromEditor();
+    const streamRules = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules']);
+    const wsMockFromCapture = streamRules.find((rule) => rule.stream?.protocol === 'websocket');
+    const sseMockFromCapture = streamRules.find((rule) => rule.stream?.protocol === 'sse');
+    check('escuta/stream: mocks criados das conexões (mensagens recebidas, evento SSE e fechar no fim)',
+      wsMockFromCapture?.mode === 'stream' && wsMockFromCapture.stream.behavior === 'mock' && wsMockFromCapture.stream.closeAfter === true
+        && wsMockFromCapture.stream.messages.length === 2 && wsMockFromCapture.stream.messages.every((m) => m.delayMs >= 0 && m.delayMs < 5000)
+        && sseMockFromCapture?.stream.messages.map((m) => `${m.event ?? 'message'}:${m.data}`).join('|') === 'message:tick 1|preco:{"price":1}',
+      JSON.stringify(streamRules.map((rule) => rule.stream)));
+    check('asserções e stream/painel: sem erros de JavaScript', assertErrors.length === 0, assertErrors.join(' | '));
+
+    // O mock repete as mensagens sem conectar ao servidor.
+    await worker.evaluate(() => chrome.storage.session.set({ 'webhutt.listenState': { active: false, engine: 'page', scope: { type: 'global' } } }));
+    const connectionsBefore = { ws: wsRealConnections, sse: sseRealConnections };
+    await assertPage.reload();
+    await delay(500);
+    const replayed = await assertPage.evaluate(async () => {
+      const ws = await new Promise((resolve) => {
+        const received = [];
+        const socket = new WebSocket('/ws-real');
+        socket.onmessage = (e) => received.push(e.data);
+        socket.onclose = (e) => resolve([...received, `close:${e.code}`]);
+        setTimeout(() => resolve([...received, 'timeout']), 3000);
+      });
+      const sse = await new Promise((resolve) => {
+        const received = [];
+        const source = new EventSource('/sse-real');
+        source.onmessage = (e) => received.push(`message:${e.data}`);
+        source.addEventListener('preco', (e) => received.push(`preco:${e.data}`));
+        source.onerror = () => resolve(received);
+        setTimeout(() => resolve([...received, 'timeout']), 3000);
+      });
+      return { ws, sse };
+    });
+    check('escuta/stream: o mock criado reproduz as mensagens sem conectar ao servidor',
+      replayed.ws.join('|') === '{"price":1,"item":"a"}|tick 2|close:1000' && replayed.sse.join('|') === 'message:tick 1|preco:{"price":1}'
+        && wsRealConnections === connectionsBefore.ws && sseRealConnections === connectionsBefore.sse,
+      JSON.stringify({ replayed, connectionsBefore, after: { ws: wsRealConnections, sse: sseRealConnections } }));
+    check('asserções e stream/página: sem erros de JavaScript', assertPageErrors.length === 0, assertPageErrors.join(' | '));
+    await assertPage.close();
+    await assertPanel.close();
+    await worker.evaluate(() => chrome.storage.session.remove('webhutt.editorDraft'));
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.trafficAssertions'));
     await setRules([]);
   }
 

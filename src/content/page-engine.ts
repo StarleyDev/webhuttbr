@@ -41,6 +41,7 @@ import {
 } from './page-capture';
 import { installConsoleCapture } from './page-console-capture';
 import { installStreamInterception } from './page-stream-engine';
+import { createStreamConnectionRecorder } from './page-stream-capture';
 
 interface OriginalNetworkApis {
   fetch: typeof window.fetch;
@@ -888,5 +889,7 @@ export function installPageEngine(): void {
     },
     reportStreamRuleHit: (rule, url, status) => reportRuleHit(rule, 'GET', url, status),
     warnStreamRuleFailure: warnRuleFailure,
+    isStreamCaptureActive: () => rulesPayload?.captureStreams === true,
+    createStreamRecorder: createStreamConnectionRecorder,
   });
 }

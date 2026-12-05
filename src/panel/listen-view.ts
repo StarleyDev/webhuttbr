@@ -19,8 +19,19 @@ import { t, type TranslationKey } from '../shared/i18n';
 import { isGraphqlUrl } from '../shared/panel-lists';
 import { getGraphqlOperationNames } from '../shared/request-transform';
 import { STORAGE_KEYS, getListenState, saveListenState } from '../shared/storage';
+import { buildStreamMockRulePartial } from '../shared/stream-capture';
+import {
+  buildTrafficAssertionFromExchange, evaluateTrafficAssertions, getFailedCheckCount, hasBodyCheck, isAssertionMatchingExchange,
+} from '../shared/traffic-assertions';
 import { NETWORK_FAILURE_ERROR } from '../shared/types';
-import type { CapturedExchange, CapturedExchangeBodies, ListenState, Rule, RuleGroup, RuleMode, RuleScope } from '../shared/types';
+import type {
+  AssertionResult, CapturedExchange, CapturedExchangeBodies, CapturedStreamMessage, ListenState, Rule, RuleGroup, RuleMode, RuleScope,
+  TrafficAssertion,
+} from '../shared/types';
+import {
+  createAssertion, describeAssertionCheck, describeAssertionFailure, initAssertionsPanel, redrawAssertionsPanel,
+  refreshAssertionFailureCounts,
+} from './assertions-panel';
 import { createMaskedDataNotice, getMaskedToastSuffix, isSensitiveDataMaskEnabled } from './privacy-mask';
 import type { OpenTabOption } from './rule-editor';
 import { openSaveToCollectionDialog } from './save-to-collection-dialog';
@@ -33,6 +44,8 @@ export interface ListenViewOptions {
   onCreateRule: (partial: Partial<Rule>) => void;
   /** Total de requisições gravadas mudou (contador da aba Escuta). */
   onExchangeCountChanged: (count: number) => void;
+  /** Total de requisições com asserção falhando mudou (✕ no contador da aba Escuta). */
+  onAssertionFailureCountChanged: (count: number) => void;
 }
 
 /**
@@ -47,6 +60,7 @@ const TYPE_FILTERS: Record<string, { labelKey: TranslationKey; types: string[] |
   script: { labelKey: 'listen.typeScript', types: ['script'] },
   stylesheet: { labelKey: 'listen.typeStylesheet', types: ['stylesheet'] },
   image: { labelKey: 'listen.typeImage', types: ['image'] },
+  stream: { labelKey: 'listen.typeStream', types: ['websocket', 'eventsource'] },
   other: { labelKey: 'listen.typeOther', types: [] },
 };
 /** Faixas de status; `failed` = sem resposta (erro de rede, bloqueada, cancelada). */
@@ -67,12 +81,14 @@ function isStatusInFamily(exchange: CapturedExchange, family: number): boolean {
  * Atalhos da barra de filtros (os chips com contagem). Combinam com a busca, o tipo e a faixa de
  * status; `errors` inclui as requisições sem resposta (falha de rede).
  */
-type QuickFilterId = 'all' | 'applied' | 'errors' | 'graphql';
+type QuickFilterId = 'all' | 'applied' | 'errors' | 'graphql' | 'assertions';
 const QUICK_FILTERS: Record<QuickFilterId, { getLabel: (count: number) => string; matches: (exchange: CapturedExchange) => boolean }> = {
   all: { getLabel: (count) => t('listen.filterAll', { count }), matches: () => true },
   applied: { getLabel: (count) => t('listen.filterApplied', { count }), matches: (e) => !!e.appliedRuleId },
   errors: { getLabel: (count) => `4xx / 5xx (${count})`, matches: (e) => !!e.error || (e.response?.status ?? 0) >= 400 },
   graphql: { getLabel: (count) => `GraphQL (${count})`, matches: (e) => isGraphqlUrl(e.request.url) },
+  // Só aparece com alguma asserção cadastrada.
+  assertions: { getLabel: (count) => t('assertions.filterFailed', { count }), matches: (e) => getExchangeFailedCheckCount(e.id) > 0 },
 };
 
 /** Erro gravado, com o código de falha de rede (vindo do mundo da página) traduzido. */
@@ -80,7 +96,7 @@ function getExchangeErrorText(error: string): string {
   return error === NETWORK_FAILURE_ERROR ? t('listen.networkFailure') : error;
 }
 
-const KNOWN_TYPES = new Set(['fetch', 'xhr', 'document', 'script', 'stylesheet', 'image']);
+const KNOWN_TYPES = new Set(['fetch', 'xhr', 'document', 'script', 'stylesheet', 'image', 'websocket', 'eventsource']);
 const MAX_VISIBLE_ROWS = 600;
 const NO_GROUP_VALUE = '';
 const NEW_GROUP_VALUE = '__new__';
@@ -95,6 +111,69 @@ let quickFilter: QuickFilterId = 'all';
 /** Nome da operação GraphQL por requisição (do body, lido uma vez); '' = sem nome. */
 const graphqlOperationNames = new Map<string, string>();
 const graphqlOperationNamesLoading = new Set<string>();
+/** Asserções cadastradas (assertions-panel.ts) e o resultado delas em cada requisição gravada que casam. */
+let trafficAssertions: TrafficAssertion[] = [];
+let assertionResultsByExchangeId = new Map<string, AssertionResult[]>();
+/** Reavaliação completa em andamento: uma mais nova cancela a anterior. */
+let assertionEvaluationGeneration = 0;
+
+// ───────────────────────────── asserções ─────────────────────────────
+
+function getExchangeFailedCheckCount(exchangeId: string): number {
+  return getFailedCheckCount(assertionResultsByExchangeId.get(exchangeId) ?? []);
+}
+
+/** Requisições gravadas em que a asserção falhou (contagem na lista de asserções). */
+function getFailedExchangeCountForAssertion(assertionId: string): number {
+  let count = 0;
+  for (const results of assertionResultsByExchangeId.values()) {
+    if (results.some((result) => result.assertionId === assertionId && result.failedCount > 0)) count++;
+  }
+  return count;
+}
+
+/** Roda as asserções que casam com a requisição; o body só é lido quando algum check precisa. */
+async function getExchangeAssertionResults(exchange: CapturedExchange): Promise<AssertionResult[]> {
+  const matching = trafficAssertions.filter((assertion) => isAssertionMatchingExchange(assertion, exchange));
+  if (matching.length === 0) return [];
+  const bodies = matching.some(hasBodyCheck) ? await getCapturedExchangeBodies(exchange.id).catch(() => undefined) : undefined;
+  return evaluateTrafficAssertions(matching, exchange, bodies);
+}
+
+/** Resultados mudaram: contador da aba, selos da lista, contagens da seção e o inspetor. */
+function showAssertionResultsChanged(changedExchangeId?: string): void {
+  let failedExchangeCount = 0;
+  for (const results of assertionResultsByExchangeId.values()) if (getFailedCheckCount(results) > 0) failedExchangeCount++;
+  options.onAssertionFailureCountChanged(failedExchangeCount);
+  scheduleExchangeListRender();
+  refreshAssertionFailureCounts();
+  if (selectedExchangeId && (changedExchangeId === undefined || changedExchangeId === selectedExchangeId)) void renderExchangeDetail();
+}
+
+async function evaluateExchangeAssertions(exchange: CapturedExchange): Promise<void> {
+  if (trafficAssertions.length === 0) return;
+  const generation = assertionEvaluationGeneration;
+  const results = await getExchangeAssertionResults(exchange);
+  if (generation !== assertionEvaluationGeneration) return;
+  if (results.length) assertionResultsByExchangeId.set(exchange.id, results);
+  else assertionResultsByExchangeId.delete(exchange.id);
+  if (results.length) showAssertionResultsChanged(exchange.id);
+}
+
+/** Asserções mudaram (ou a lista foi relida): reavalia todo o tráfego gravado. */
+async function reevaluateAllExchangeAssertions(): Promise<void> {
+  const generation = ++assertionEvaluationGeneration;
+  const next = new Map<string, AssertionResult[]>();
+  if (trafficAssertions.some((assertion) => assertion.enabled)) {
+    for (const exchange of [...exchanges]) {
+      const results = await getExchangeAssertionResults(exchange);
+      if (generation !== assertionEvaluationGeneration) return;
+      if (results.length) next.set(exchange.id, results);
+    }
+  }
+  assertionResultsByExchangeId = next;
+  showAssertionResultsChanged();
+}
 
 function formatSize(size: number | undefined): string {
   if (size === undefined) return '';
@@ -214,8 +293,13 @@ function renderListenControls(): void {
       onclick: async () => {
         if (!confirm(t('listen.confirmClear'))) return;
         await clearCapturedExchanges();
+        // Avisa o popup e o service worker (badge de asserções) que a escuta foi limpa.
+        const message: CaptureChannelMessage = { type: 'exchangesCleared' };
+        new BroadcastChannel(CAPTURE_CHANNEL_NAME).postMessage(message);
         exchanges = [];
         graphqlOperationNames.clear();
+        assertionResultsByExchangeId.clear();
+        showAssertionResultsChanged();
         options.onExchangeCountChanged(0);
         selectedExchangeId = undefined;
         renderExchangeList();
@@ -228,7 +312,7 @@ function renderListenControls(): void {
 /** Chips "Todos / Alteradas por regra / 4xx-5xx / GraphQL", com a contagem do que a busca e os seletores deixam. */
 function renderQuickFilters(matching: CapturedExchange[]): void {
   getElementById('listen-quick-filters').replaceChildren(
-    ...(Object.keys(QUICK_FILTERS) as QuickFilterId[]).map((id) => {
+    ...(Object.keys(QUICK_FILTERS) as QuickFilterId[]).filter((id) => id !== 'assertions' || trafficAssertions.length > 0).map((id) => {
       const filter = QUICK_FILTERS[id];
       const isActive = id === quickFilter;
       return createElement('button', {
@@ -267,7 +351,23 @@ function getStatusTone(exchange: CapturedExchange): 'ok' | 'warn' | 'error' {
 }
 
 function getStatusLabel(exchange: CapturedExchange): string {
+  if (exchange.stream) return getStreamStatusLabel(exchange);
   return exchange.error ? t('listen.error') : String(exchange.response?.status ?? '…');
+}
+
+/** Conexão WebSocket/SSE: aberta, fechada (com o código no WebSocket) ou falhou. */
+function getStreamStatusLabel(exchange: CapturedExchange): string {
+  const stream = exchange.stream!;
+  if (exchange.error) return t('listen.error');
+  if (stream.isOpen) return t('listen.streamOpen');
+  if (stream.openedAt === undefined) return '…';
+  return stream.closeCode === undefined ? t('listen.streamClosed') : t('listen.streamClosedCode', { code: stream.closeCode });
+}
+
+/** WS/SSE no lugar do método nas conexões. */
+function getExchangeMethodLabel(exchange: CapturedExchange): string {
+  if (!exchange.stream) return exchange.request.method;
+  return exchange.stream.protocol === 'websocket' ? 'WS' : 'SSE';
 }
 
 function getMethodClass(method: string): string {
@@ -308,8 +408,11 @@ function renderExchangeItem(exchange: CapturedExchange): HTMLElement {
   const url = getDisplayedUrl(exchange.request.url);
   const isGraphql = isGraphqlUrl(exchange.request.url);
   const operationName = isGraphql ? getGraphqlOperationName(exchange) : '';
-  const duration = exchange.durationMs === undefined ? '' : ` • ${exchange.durationMs} ms`;
+  const duration = exchange.stream
+    ? ` • ${t('listen.streamMessageCount', { count: exchange.stream.messageCount })}`
+    : exchange.durationMs === undefined ? '' : ` • ${exchange.durationMs} ms`;
   const size = formatSize(exchange.response?.size);
+  const failedChecks = getExchangeFailedCheckCount(exchange.id);
   return createElement('div', {
     class: `listen-item ${exchange.id === selectedExchangeId ? 'is-selected' : ''}`,
     role: 'button',
@@ -326,8 +429,13 @@ function renderExchangeItem(exchange: CapturedExchange): HTMLElement {
   },
     createElement('div', { class: 'listen-item-top' },
       createElement('div', { class: 'listen-item-badges' },
-        createElement('span', { class: `listen-method ${getMethodClass(exchange.request.method)}` }, exchange.request.method),
+        createElement('span', {
+          class: `listen-method ${exchange.stream ? 'listen-method-stream' : getMethodClass(exchange.request.method)}`,
+        }, getExchangeMethodLabel(exchange)),
         createElement('span', { class: `listen-status-pill is-${getStatusTone(exchange)}` }, getStatusLabel(exchange)),
+        failedChecks > 0 && createElement('span', {
+          class: 'listen-assertion-badge', title: t('assertions.failedChecksTitle', { count: failedChecks }),
+        }, `✕ ${failedChecks}`),
         exchange.appliedRuleName && createElement('span', {
           class: 'listen-intercepted-badge', title: t('listen.appliedRuleLabel') + ' ' + exchange.appliedRuleName,
         }, t('listen.interceptedBadge')),
@@ -364,6 +472,18 @@ function renderExchangeList(): void {
       ? [createElement('div', { class: 'muted small', style: 'padding: 8px 12px' }, t('listen.showingRecent', { count: MAX_VISIBLE_ROWS }))]
       : []),
   );
+}
+
+let detailRenderScheduled = false;
+
+/** Conexão selecionada recebendo mensagens: o inspetor acompanha, sem redesenhar a cada uma. */
+function scheduleExchangeDetailRender(): void {
+  if (detailRenderScheduled) return;
+  detailRenderScheduled = true;
+  setTimeout(() => {
+    detailRenderScheduled = false;
+    void renderExchangeDetail();
+  }, 400);
 }
 
 function scheduleExchangeListRender(): void {
@@ -435,6 +555,10 @@ async function renderExchangeDetail(): Promise<void> {
   }
   const bodies = await getCapturedExchangeBodies(exchange.id);
   if (exchange.id !== selectedExchangeId) return; // trocou de seleção enquanto carregava
+  if (exchange.stream) {
+    container.replaceChildren(...renderStreamExchangeCards(exchange, bodies?.streamMessages ?? []));
+    return;
+  }
   const displayed = getDisplayedExchange(exchange, bodies);
 
   const createRule = (mode: RuleMode) => {
@@ -495,6 +619,10 @@ async function renderExchangeDetail(): Promise<void> {
           showToast(t('listen.responseCopied') + (isMaskEnabled ? getMaskedToastSuffix() : ''));
         },
       }, createIcon('copy'), ` ${t('listen.copyResponse')}`),
+      createElement('button', {
+        class: 'listen-action-button', title: t('assertions.createFromRequestTitle'), 'data-action': 'create-assertion',
+        onclick: () => void createAssertion(buildTrafficAssertionFromExchange(exchange, bodies)), disabled: !response,
+      }, createIcon('shield-check', { tone: 'guard' }), ` ${t('assertions.createFromRequest')}`),
     ),
     engineHint,
   );
@@ -521,7 +649,101 @@ async function renderExchangeDetail(): Promise<void> {
     bodies?.requestBody !== undefined && createElement('pre', { class: 'code listen-code' }, formatBodyForDisplay(bodies.requestBody)),
   );
 
-  container.replaceChildren(summaryCard, responseCard, requestCard);
+  container.replaceChildren(summaryCard, ...renderAssertionResultsCard(exchange), responseCard, requestCard);
+}
+
+/** Cartão "Asserções" do inspetor: cada check com ✓/✕ e o motivo da falha. */
+function renderAssertionResultsCard(exchange: CapturedExchange): HTMLElement[] {
+  const results = assertionResultsByExchangeId.get(exchange.id);
+  if (!results?.length) return [];
+  const failedChecks = getFailedCheckCount(results);
+  return [createElement('section', { class: `listen-card listen-assertions-card ${failedChecks ? 'has-failures' : ''}` },
+    createElement('div', { class: 'listen-card-title-row' },
+      createElement('h3', { class: 'listen-card-title' }, t('assertions.title')),
+      createElement('span', { class: `listen-card-aside ${failedChecks ? 'status-error' : 'status-ok'}` },
+        failedChecks ? t('assertions.failedSummary', { count: failedChecks }) : t('assertions.passedSummary')),
+    ),
+    ...results.map((result) => {
+      const assertion = trafficAssertions.find((item) => item.id === result.assertionId);
+      return createElement('div', { class: 'stack listen-assertion-result' },
+        createElement('strong', { class: 'small' }, result.assertionName || t('assertions.unnamed')),
+        ...result.checks.map((checkResult, index) => {
+          const check = assertion?.checks[index];
+          const reason = check ? describeAssertionFailure(check, checkResult) : '';
+          return createElement('div', { class: `listen-assertion-check-result ${checkResult.passed ? 'is-pass' : 'is-fail'}` },
+            createIcon(checkResult.passed ? 'circle-check' : 'circle-x'),
+            createElement('span', {}, check ? describeAssertionCheck(check) : '?'),
+            reason ? createElement('span', { class: 'listen-assertion-reason' }, `— ${reason}`) : null,
+          );
+        }),
+      );
+    }),
+  )];
+}
+
+// ───────────────────────────── conexões WebSocket/SSE ─────────────────────────────
+
+/** Texto da mensagem como o inspetor mostra: JSON formatado e Máscara LGPD. */
+function formatStreamMessageForDisplay(message: CapturedStreamMessage): string {
+  return message.isBinary ? t('listen.streamBinaryMessage', { size: message.data }) : formatBodyForDisplay(message.data);
+}
+
+function renderStreamMessage(message: CapturedStreamMessage, startedAt: number): HTMLElement {
+  const isIncoming = message.direction === 'in';
+  return createElement('div', { class: `listen-stream-message ${isIncoming ? 'is-in' : 'is-out'}` },
+    createElement('div', { class: 'listen-stream-message-head' },
+      createIcon(isIncoming ? 'chevron-down' : 'chevron-up', { tone: isIncoming ? 'incoming' : 'outgoing' }),
+      createElement('span', {}, t(isIncoming ? 'listen.streamIncoming' : 'listen.streamOutgoing')),
+      message.event ? createElement('span', { class: 'listen-graphql-badge' }, message.event) : null,
+      createElement('span', { class: 'grow' }),
+      createElement('span', { class: 'listen-item-meta', title: formatTime(message.at) }, `+${Math.max(0, message.at - startedAt)} ms`),
+    ),
+    createElement('pre', { class: 'code listen-code listen-stream-data' }, formatStreamMessageForDisplay(message)),
+  );
+}
+
+/** Inspetor de uma conexão: resumo, "Criar mock desta conexão" e a linha do tempo das mensagens. */
+function renderStreamExchangeCards(exchange: CapturedExchange, messages: CapturedStreamMessage[]): HTMLElement[] {
+  const stream = exchange.stream!;
+  const url = getDisplayedUrl(exchange.request.url);
+  const incomingCount = messages.filter((message) => message.direction === 'in' && !message.isBinary).length;
+  const summaryCard = createElement('section', { class: 'listen-card' },
+    createElement('div', { class: 'listen-card-head' },
+      createElement('div', { class: 'listen-request-line' },
+        createElement('span', { class: 'listen-detail-method' }, getExchangeMethodLabel(exchange)),
+        createElement('span', { class: 'listen-detail-url' }, url),
+      ),
+      exchange.appliedRuleName
+        ? createElement('p', { class: 'listen-rule-line' }, `${t('listen.appliedRuleLabel')} `, createElement('strong', {}, exchange.appliedRuleName))
+        : createElement('p', { class: 'listen-rule-line' }, t('listen.passThrough')),
+      createElement('div', { class: 'listen-detail-meta' },
+        createElement('span', { class: `listen-status-pill is-${getStatusTone(exchange)}` },
+          exchange.error ? getExchangeErrorText(exchange.error) : getStreamStatusLabel(exchange)),
+        createElement('span', {}, t('listen.streamMeta', { count: stream.messageCount, tabId: exchange.tabId })),
+      ),
+    ),
+    createElement('div', { class: 'listen-actions' },
+      createElement('button', {
+        class: 'listen-action-button listen-action-button-primary', 'data-action': 'create-stream-mock',
+        title: t('listen.createStreamMockTitle'), disabled: incomingCount === 0,
+        onclick: () => {
+          const partial = buildStreamMockRulePartial(exchange, messages, getScopeForNewRule(exchange));
+          if (partial) options.onCreateRule({ ...partial, groupId: targetGroupId || undefined });
+        },
+      }, createIcon('file-json'), ` ${t('listen.createStreamMock')}`),
+    ),
+  );
+  const messagesCard = createElement('section', { class: 'listen-card' },
+    createElement('div', { class: 'listen-card-title-row' },
+      createElement('h3', { class: 'listen-card-title' }, t('listen.streamMessagesTitle')),
+      createElement('span', { class: 'listen-card-aside' }, String(stream.messageCount)),
+    ),
+    stream.isTruncated ? createElement('div', { class: 'status-warn small' }, t('listen.streamTruncated', { count: messages.length })) : null,
+    messages.length
+      ? createElement('div', { class: 'listen-stream-messages' }, ...messages.map((message) => renderStreamMessage(message, stream.openedAt ?? exchange.startedAt)))
+      : createElement('div', { class: 'muted small' }, t('listen.streamNoMessages')),
+  );
+  return [summaryCard, messagesCard];
 }
 
 // ───────────────────────────── inicialização ─────────────────────────────
@@ -536,6 +758,7 @@ export async function refreshListenView(): Promise<void> {
   renderListenControls();
   renderExchangeList();
   await renderExchangeDetail();
+  await reevaluateAllExchangeAssertions();
 }
 
 /** Opções dos filtros de tipo e status, mantendo as escolhidas (redesenhadas quando o idioma muda). */
@@ -552,7 +775,8 @@ function renderTypeFilterOptions(): void {
 
 /** Baixa as requisições que o filtro mostra como HAR (com os bodies gravados). */
 async function exportVisibleExchangesAsHar(): Promise<void> {
-  const visible = getFilteredExchanges();
+  // Conexões WebSocket/SSE ficam de fora: o HAR importado viraria mock HTTP.
+  const visible = getFilteredExchanges().filter((exchange) => !exchange.stream);
   if (visible.length === 0) {
     showToast(t('listen.exportHarEmpty'), 'error');
     return;
@@ -569,6 +793,7 @@ async function exportVisibleExchangesAsHar(): Promise<void> {
 
 /** Redesenha a escuta inteira no idioma atual (e com o estado atual da Máscara LGPD). */
 export function redrawListenView(): void {
+  redrawAssertionsPanel();
   renderTypeFilterOptions();
   renderExportHarButton();
   renderListenControls();
@@ -584,6 +809,13 @@ export async function initListenView(viewOptions: ListenViewOptions): Promise<vo
   getElementById('listen-type-filter').addEventListener('change', renderExchangeList);
   getElementById('listen-status-filter').addEventListener('change', renderExchangeList);
   getElementById('listen-export-har').addEventListener('click', () => void exportVisibleExchangesAsHar());
+  await initAssertionsPanel({
+    onAssertionsChanged: (assertions) => {
+      trafficAssertions = assertions;
+      void reevaluateAllExchangeAssertions();
+    },
+    getFailedExchangeCount: getFailedExchangeCountForAssertion,
+  });
   renderTypeFilterOptions();
   renderExportHarButton();
 
@@ -592,11 +824,22 @@ export async function initListenView(viewOptions: ListenViewOptions): Promise<vo
       exchanges.push(event.data.exchange);
       options.onExchangeCountChanged(exchanges.length);
       scheduleExchangeListRender();
+      void evaluateExchangeAssertions(event.data.exchange);
+    } else if (event.data.type === 'exchangeUpdated') {
+      // Conexão WebSocket/SSE: o mesmo registro chega de novo a cada mensagem.
+      const updated = event.data.exchange;
+      const index = exchanges.findIndex((exchange) => exchange.id === updated.id);
+      if (index >= 0) exchanges[index] = updated;
+      else exchanges.push(updated);
+      options.onExchangeCountChanged(exchanges.length);
+      scheduleExchangeListRender();
+      if (updated.id === selectedExchangeId) scheduleExchangeDetailRender();
     } else if (event.data.type === 'exchangesCleared') {
       exchanges = [];
       graphqlOperationNames.clear();
       options.onExchangeCountChanged(0);
-      scheduleExchangeListRender();
+      assertionResultsByExchangeId.clear();
+      showAssertionResultsChanged();
     }
   });
 

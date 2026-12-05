@@ -14,6 +14,7 @@ import {
   getEnvironments,
   getGroups,
   getInjections,
+  getTrafficAssertions,
   getHitLog,
   getListenState,
   getEditorDraft,
@@ -27,11 +28,13 @@ import {
   updateGroups,
   updateEnvironments,
   updateInjections,
+  updateTrafficAssertions,
   updateRules,
   saveSettings,
   updateApiCollections,
 } from '../shared/storage';
 import { convertImportedDataToRule } from '../shared/rule-validation';
+import { convertImportedDataToTrafficAssertion } from '../shared/traffic-assertions';
 import { convertHarToRules, isHarFile } from '../shared/har-import';
 import { createRuleBehaviorBadges } from '../shared/rule-badges';
 import type { BodyAction, Environment, HitChange, HitLogEntry, ListenState, Rule, RuleGroup, RuntimeMessage } from '../shared/types';
@@ -650,10 +653,25 @@ function setViewTabCount(view: PanelView, count: number, titleKey: TranslationKe
 }
 
 let listenExchangeCount = 0;
+let listenAssertionFailureCount = 0;
 
 function setListenTabCount(count: number): void {
   listenExchangeCount = count;
   setViewTabCount('listen', count, 'panel.tabCountListen');
+  setListenTabAssertionFailures(listenAssertionFailureCount);
+}
+
+/** ✕N vermelho junto do contador da aba Escuta: requisições com asserção falhando (o CSS desenha). */
+function setListenTabAssertionFailures(count: number): void {
+  listenAssertionFailureCount = count;
+  const button = document.querySelector<HTMLButtonElement>('.view-tabs .btn[data-view="listen"]');
+  if (!button) return;
+  if (count > 0 && listenExchangeCount > 0) {
+    button.dataset.failures = count > 999 ? '999+' : String(count);
+    button.title = t('panel.tabCountListenFailures', { count: listenExchangeCount, failures: count });
+  } else {
+    delete button.dataset.failures;
+  }
 }
 
 /** Ponto verde pulsando na aba Escuta enquanto a gravação está ligada (o CSS troca o ícone). */
@@ -1031,10 +1049,13 @@ async function exportRules(groupId?: string): Promise<void> {
   const environments = group ? undefined : await getEnvironments();
   const allInjections = await getInjections();
   const injections = group ? allInjections.filter((injection) => injection.groupId === group.id) : allInjections;
+  // Asserções da escuta não têm grupo: vão só na exportação geral (como os ambientes).
+  const assertions = group ? undefined : await getTrafficAssertions();
   const data = {
     format: EXPORT_FORMAT, version: EXPORT_VERSION, exportedAt: new Date().toISOString(), groups: exportedGroups, rules: exportedRules,
     ...(environments?.length ? { environments } : {}),
     ...(injections.length ? { injections } : {}),
+    ...(assertions?.length ? { assertions } : {}),
   };
   downloadJsonFile(data, group ? `webhuttbr-grupo-${toFileNamePart(group.name)}-${date}.json` : `webhuttbr-regras-${date}.json`);
   const maskedSuffix = isMaskEnabled && exportedRules.some((rule) => rule.curl) ? getMaskedToastSuffix() : '';
@@ -1056,7 +1077,9 @@ async function importRulesFromFile(file: File): Promise<void> {
       await importExternalResult(result);
       return;
     }
-    const data = JSON.parse(text) as { format?: string; rules?: unknown; groups?: RuleGroup[]; environments?: unknown; injections?: unknown };
+    const data = JSON.parse(text) as {
+      format?: string; rules?: unknown; groups?: RuleGroup[]; environments?: unknown; injections?: unknown; assertions?: unknown;
+    };
     if (isHarFile(data)) {
       await importHarFile(data, file.name);
       return;
@@ -1106,17 +1129,23 @@ async function importRulesFromFile(file: File): Promise<void> {
       const { groupId: _originalGroupId, ...rest } = injection;
       return [groupId ? { ...rest, groupId } : rest];
     });
-    const skippedCount = dataRules.length - importedRules.length + dataInjections.length - importedInjections.length;
+    // Asserções da escuta: conferidas campo a campo, entram no fim com ids novos.
+    const dataAssertions: unknown[] = Array.isArray(data.assertions) ? data.assertions : [];
+    const importedAssertions = dataAssertions.flatMap((item) => convertImportedDataToTrafficAssertion(item) ?? []);
+    const skippedCount = dataRules.length - importedRules.length + dataInjections.length - importedInjections.length
+      + dataAssertions.length - importedAssertions.length;
     // Ambientes são ADICIONADOS (ids novos); o ativo de quem importa não muda.
     const importedEnvironments = convertImportedDataToEnvironments(data.environments);
     await updateGroups((current) => [...current, ...importedGroups]);
     await updateRules((current) => [...current, ...importedRules]);
     if (importedEnvironments.length) await updateEnvironments((current) => [...current, ...importedEnvironments]);
     if (importedInjections.length) await updateInjections((current) => [...current, ...importedInjections]);
+    if (importedAssertions.length) await updateTrafficAssertions((current) => [...current, ...importedAssertions]);
     showToast(
       t('panel.importDone', { rules: importedRules.length, groups: importedGroups.length })
         + (importedEnvironments.length ? ` ${t('panel.importEnvironments', { count: importedEnvironments.length })}` : '')
         + (importedInjections.length ? ` ${t('injection.importDone', { count: importedInjections.length })}` : '')
+        + (importedAssertions.length ? ` ${t('assertions.importDone', { count: importedAssertions.length })}` : '')
         + (skippedCount > 0 ? ` ${t('panel.importSkipped', { count: skippedCount })}` : ''),
       skippedCount > 0 ? 'error' : 'ok',
     );
@@ -1381,6 +1410,7 @@ async function initPanel(): Promise<void> {
     onCreateGroup: createGroupWithName,
     onCreateRule: (partial) => openNewRuleFromPartial(partial, 'panel.ruleFromCapture'),
     onExchangeCountChanged: setListenTabCount,
+    onAssertionFailureCountChanged: setListenTabAssertionFailures,
   });
   // Sem await: a lista de pausas chega depois, sem atrasar a abertura do editor.
   void initBreakpointView({ showPausesView: () => switchView('pauses') });

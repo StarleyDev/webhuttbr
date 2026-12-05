@@ -391,6 +391,8 @@ export type RuntimeMessage =
   | { type: 'getCdpStatus' }
   | { type: 'resumeCdpEngine' }
   | { type: 'saveCapturedExchange'; capture: PageCapturePayload }
+  /** Content script → service worker: conexão WebSocket/SSE gravada pela escuta (retrato atualizado). */
+  | { type: 'saveCapturedStream'; capture: PageStreamCapturePayload }
   | { type: 'pingContentScript' }
   /** Service worker → content scripts: a escuta mudou (eles não leem o storage.session). */
   | { type: 'listenStateChanged'; state: ListenState }
@@ -496,6 +498,8 @@ export interface PageRulesPayload {
   capture: boolean;
   /** Gravação de sessão nesta aba (só o frame principal): o MAIN grava fetch/XHR e o console. */
   recordSession?: boolean;
+  /** Escuta ativa nesta aba (qualquer motor): o MAIN grava as conexões WebSocket/SSE e as mensagens. */
+  captureStreams?: boolean;
 }
 
 export interface CdpStatus {
@@ -550,6 +554,8 @@ export interface CapturedExchange {
   /** Regra do WebHuttBr que alterou esta resposta (o que foi gravado já é a resposta alterada). */
   appliedRuleId?: string;
   appliedRuleName?: string;
+  /** Conexão WebSocket/SSE (resourceType `websocket`/`eventsource`); as mensagens ficam nos bodies. */
+  stream?: CapturedStreamInfo;
 }
 
 /**
@@ -563,6 +569,8 @@ export interface CapturedExchangeBodies {
   id: string;
   requestBody?: string;
   responseBody?: string;
+  /** Só em conexão WebSocket/SSE: mensagens recebidas e enviadas, na ordem. */
+  streamMessages?: CapturedStreamMessage[];
 }
 
 /** Troca capturada pelo motor página, enviada pelo content script. */
@@ -648,4 +656,97 @@ export interface PageInjection {
 export interface InsertedInjectionStyle {
   injectionId: string;
   css: string;
+}
+
+// ───────────────────────────── escuta de WebSocket/SSE ─────────────────────────────
+
+/** Resumo de uma conexão WebSocket/SSE gravada pela escuta. */
+export interface CapturedStreamInfo {
+  protocol: StreamMock['protocol'];
+  /** Total de mensagens da conexão (inclui as que passaram do limite e não foram guardadas). */
+  messageCount: number;
+  /** A conexão ainda está aberta (até a página fechar ou o servidor encerrar). */
+  isOpen: boolean;
+  /** Quando abriu (base dos atrasos do mock criado a partir da gravação). Ausente = nunca abriu. */
+  openedAt?: number;
+  /** Só WebSocket: código do fechamento. */
+  closeCode?: number;
+  /** Passou do limite de mensagens ou de tamanho: o resto não foi guardado. */
+  isTruncated: boolean;
+}
+
+/** Mensagem de uma conexão WebSocket/SSE gravada. */
+export interface CapturedStreamMessage {
+  at: number;
+  /** in = o servidor mandou (o que a página recebeu); out = a página mandou. */
+  direction: 'in' | 'out';
+  /** Texto da mensagem; binário vira `[N B]`. */
+  data: string;
+  /** Só SSE: nome do evento (ausente = `message`). */
+  event?: string;
+  isBinary?: boolean;
+  /** Texto cortado no limite por mensagem. */
+  isTruncated?: boolean;
+}
+
+/** Conexão WebSocket/SSE gravada pelo motor página (mandada de novo a cada mudança, com a mesma chave). */
+export interface PageStreamCapturePayload {
+  /** Chave da conexão no frame (o service worker monta o id da gravação com ela e a aba). */
+  connectionKey: string;
+  exchange: Omit<CapturedExchange, 'id' | 'tabId'>;
+  messages: CapturedStreamMessage[];
+}
+
+// ───────────────────────────── asserções da escuta ─────────────────────────────
+
+/** Tipos de valor JSON que uma asserção confere. */
+export type JsonValueType = 'string' | 'number' | 'boolean' | 'object' | 'array' | 'null';
+
+/**
+ * Verificação sobre uma troca gravada:
+ * - `status`: status na lista/faixa (`200, 201-204, 2xx`, como no "só alterar quando").
+ * - `duration`: tempo total menor que `maxMs`.
+ * - `header`: header da resposta presente (`value` vazio) ou igual ao valor (aceita `*` como curinga).
+ * - `jsonField`: campo do JSON da resposta (caminho como no JSON patch) presente, de um tipo ou igual a um valor.
+ * - `bodyContains`: o body da resposta contém o texto.
+ */
+export type AssertionCheck =
+  | { type: 'status'; statuses: string }
+  | { type: 'duration'; maxMs: number }
+  | { type: 'header'; name: string; value: string }
+  | { type: 'jsonField'; path: string; condition: 'exists' | 'type' | 'equals'; valueType?: JsonValueType; value?: string }
+  | { type: 'bodyContains'; text: string };
+
+/** Asserção da escuta: um mini monitor de contrato sobre o tráfego gravado. */
+export interface TrafficAssertion {
+  id: string;
+  name: string;
+  enabled: boolean;
+  match: {
+    url: string;
+    matchType: UrlMatchType;
+    /** Vazio = qualquer método. */
+    methods: string[];
+  };
+  checks: AssertionCheck[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+/**
+ * Resultado de um check. `actual` é o dado que falhou (status, tempo, valor, tipo); o painel monta
+ * a frase no idioma escolhido. `reason` = por que não deu para conferir (sem resposta, sem body…).
+ */
+export interface AssertionCheckResult {
+  passed: boolean;
+  actual?: string;
+  reason?: 'noResponse' | 'noBody' | 'notJson' | 'missing' | 'truncated';
+}
+
+/** Resultado de uma asserção numa troca (só das asserções ligadas que casam a URL e o método). */
+export interface AssertionResult {
+  assertionId: string;
+  assertionName: string;
+  checks: AssertionCheckResult[];
+  failedCount: number;
 }

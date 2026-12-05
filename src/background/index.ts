@@ -1,13 +1,13 @@
 import { buildPageRulesPayload } from '../shared/page-rules';
 import { DEFAULT_LISTEN_STATE, STORAGE_KEYS, getRules, saveListenState, updateRules } from '../shared/storage';
 import type { ListenState, PageRulesPayload, Rule, RuntimeMessage } from '../shared/types';
-import { addStoredExchangeListener, getCachedListenState, savePageCapture, setCachedListenState } from './capture-recorder';
+import { addStoredExchangeListener, getCachedListenState, savePageCapture, savePageStreamCapture, setCachedListenState } from './capture-recorder';
 import { getBreakpointPauses } from './breakpoint-pauses';
 import { getCurrentCdpStatus, reconcileCdpAttachments, resolveBreakpointPause, resumeCdpEngine } from './cdp-engine';
 import { executeCurlRequest } from './curl-executor';
 import { runRuleScriptForTab } from './script-runner';
 import { openPanelWithTarget } from './panel-opener';
-import { resetHitCountForTab, saveRuleHit, setGlobalBadgeForSettings } from './hit-log';
+import { clearAssertionFailuresForTab, resetHitCountForTab, saveRuleHit, setGlobalBadgeForSettings } from './hit-log';
 import { addRulesChangeListener, getCachedRules, getCachedSettings } from './rules-cache';
 import {
   getSessionRecordingTargetForFrame, injectSessionRecorderIntoFrame, saveCdpExchangeToSession, saveSessionBatchFromTab,
@@ -90,6 +90,11 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       if (tabId !== undefined) void savePageCapture(tabId, message.capture);
       return false;
     }
+    case 'saveCapturedStream': {
+      const tabId = sender.tab?.id;
+      if (tabId !== undefined) void savePageStreamCapture(tabId, message.capture);
+      return false;
+    }
     case 'getBreakpointPauses':
       sendResponse(getBreakpointPauses());
       return false;
@@ -126,7 +131,10 @@ addRulesChangeListener(() => {
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (changeInfo.status === 'loading' && changeInfo.url) resetHitCountForTab(tabId);
+  if (changeInfo.status === 'loading' && changeInfo.url) {
+    resetHitCountForTab(tabId);
+    clearAssertionFailuresForTab(tabId);
+  }
   // Aba nova ou que saiu de chrome:// para um site: pode precisar do debugger agora.
   if (changeInfo.url || changeInfo.status === 'loading') void reconcileCdpAttachments();
 });
@@ -151,6 +159,7 @@ async function stopListeningOnClosedTab(tabId: number): Promise<void> {
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   resetHitCountForTab(tabId);
+  clearAssertionFailuresForTab(tabId);
   void detachRulesFromClosedTabs(tabId);
   void stopListeningOnClosedTab(tabId);
   void stopSessionRecordingOnClosedTab(tabId);

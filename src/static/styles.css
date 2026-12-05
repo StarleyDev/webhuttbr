@@ -1669,3 +1669,65 @@ details.script-help[open] > summary::before { transform: rotate(90deg); }
 .injection-blocked p { margin: 0; line-height: 1.5; }
 .injection-blocked-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; line-height: 1.5; }
 .popup-injections-count { margin-left: 6px; color: var(--tone-incoming); }
+/* ───── Asserções da escuta e gravação de WebSocket/SSE (assertions-panel.ts, listen-view.ts) ───── */
+.view-tabs .btn[data-view='listen'][data-failures]::after {
+  content: attr(data-count) " · ✕" attr(data-failures);
+  background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger);
+}
+#listen-view .listen-action-button.is-active { border-color: color-mix(in srgb, var(--accent) 55%, transparent); color: var(--accent-text); }
+.listen-assertion-badge {
+  padding: 0 6px; border-radius: 4px; font: 700 10px/15px var(--mono); white-space: nowrap; flex-shrink: 0;
+  color: var(--danger); background: color-mix(in srgb, var(--danger) 15%, transparent);
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+}
+#listen-view .listen-assertions {
+  display: flex; flex-direction: column; gap: 12px; padding: 12px 16px; max-height: 48vh; overflow-y: auto;
+  background: var(--bg-sunken); border-bottom: 1px solid var(--design-line);
+}
+#listen-view .listen-assertions.hidden { display: none; }
+.listen-assertions-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.listen-assertions-heading { gap: 2px; min-width: 0; }
+.listen-assertions-heading .help { margin: 0; }
+.listen-assertions-body { display: grid; grid-template-columns: minmax(200px, 280px) minmax(0, 1fr); gap: 12px; min-height: 0; }
+.listen-assertions-list { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.listen-assertions-empty { padding: 8px 4px; }
+.listen-assertion-item {
+  padding: 8px 10px; border-radius: 8px; cursor: pointer; min-width: 0;
+  background: var(--bg-elevated); border: 1px solid var(--border); border-left: 2px solid transparent; transition: background .15s;
+}
+.listen-assertion-item:hover { background: var(--design-hover); }
+.listen-assertion-item:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.listen-assertion-item.is-selected { background: var(--design-selected); border-left-color: var(--accent); }
+.listen-assertion-item.is-disabled { opacity: .6; }
+.listen-assertion-item-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.listen-assertion-item-name { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.listen-assertion-item-url { font: 11px/1.5 var(--mono); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.listen-assertion-editor {
+  background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 12px; padding: 12px; gap: 10px; min-width: 0;
+}
+.listen-assertion-editor .row { flex-wrap: wrap; }
+#listen-view .listen-assertion-editor select { width: auto; }
+#listen-view .listen-assertion-editor input[type='text'], #listen-view .listen-assertion-editor input[type='number'] {
+  font-size: 12px; padding: 5px 8px; border-radius: 8px; min-width: 0;
+}
+.listen-assertion-editor .assertion-url { flex: 1; min-width: 180px; }
+.listen-assertion-editor .assertion-methods { width: 170px; }
+.listen-assertion-check {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px; border-radius: 8px;
+  background: var(--design-row); border: 1px solid var(--design-row-border);
+}
+.listen-assertion-check.is-invalid { border-color: color-mix(in srgb, var(--warn) 50%, transparent); }
+.listen-assertion-check input[type='text'] { flex: 1; min-width: 120px; }
+.listen-assertion-check input.assertion-check-duration { width: 100px; }
+.listen-assertions-card.has-failures { border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
+.listen-assertion-result { gap: 4px; }
+.listen-assertion-check-result { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12px; }
+.listen-assertion-check-result.is-pass svg.icon { color: var(--ok); }
+.listen-assertion-check-result.is-fail svg.icon { color: var(--danger); }
+.listen-assertion-reason { color: var(--danger); font-family: var(--mono); font-size: 11px; }
+.listen-method.listen-method-stream { color: var(--tone-ref); }
+.listen-stream-messages { display: flex; flex-direction: column; gap: 8px; }
+.listen-stream-message { display: flex; flex-direction: column; gap: 4px; padding-left: 8px; border-left: 2px solid var(--tone-incoming); }
+.listen-stream-message.is-out { border-left-color: var(--tone-outgoing); }
+.listen-stream-message-head { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-muted); }
+#listen-view pre.listen-code.listen-stream-data { max-height: 180px; padding: 8px 10px; }

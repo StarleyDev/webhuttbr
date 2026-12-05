@@ -4,9 +4,14 @@
  */
 import { CAPTURE_CHANNEL_NAME, type CaptureChannelMessage, saveCapturedExchange } from '../shared/capture-db';
 import { CAPTURE_BODY_LIMIT, convertHeaderObjectToEntries, isTextMimeType } from '../shared/capture-to-rule';
-import { isListeningOnTab } from '../shared/page-rules';
-import { getListenState } from '../shared/storage';
-import type { CapturedExchange, CapturedExchangeBodies, ListenState, PageCapturePayload } from '../shared/types';
+import { isListeningOnTab, isListeningOnTabInAnyEngine } from '../shared/page-rules';
+import { STORAGE_KEYS, getListenState, getTrafficAssertions } from '../shared/storage';
+import { getStreamExchangeId, isPageStreamCapturePayloadValid } from '../shared/stream-capture';
+import { evaluateTrafficAssertions, getFailedCheckCount, hasBodyCheck } from '../shared/traffic-assertions';
+import type {
+  CapturedExchange, CapturedExchangeBodies, ListenState, PageCapturePayload, PageStreamCapturePayload, TrafficAssertion,
+} from '../shared/types';
+import { addAssertionFailureForTab, clearAssertionFailuresForAllTabs } from './hit-log';
 
 const captureChannel = new BroadcastChannel(CAPTURE_CHANNEL_NAME);
 let cachedListenState: ListenState | undefined;
@@ -28,6 +33,36 @@ export function addStoredExchangeListener(listener: StoredExchangeListener): voi
   storedExchangeListeners.push(listener);
 }
 
+// ───────────────────────────── asserções (badge) ─────────────────────────────
+
+let cachedTrafficAssertions: TrafficAssertion[] | undefined;
+
+async function getCachedTrafficAssertions(): Promise<TrafficAssertion[]> {
+  cachedTrafficAssertions ??= await getTrafficAssertions();
+  return cachedTrafficAssertions;
+}
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && STORAGE_KEYS.trafficAssertions in changes) cachedTrafficAssertions = undefined;
+});
+
+// O painel limpou a escuta: some o ✕ do badge.
+captureChannel.addEventListener('message', (event: MessageEvent<CaptureChannelMessage>) => {
+  if (event.data.type === 'exchangesCleared') clearAssertionFailuresForAllTabs();
+});
+
+/** Roda as asserções na troca gravada; com falha, conta no badge da aba (o painel recalcula por conta própria). */
+async function countAssertionFailures(exchange: CapturedExchange, bodies: CapturedExchangeBodies): Promise<void> {
+  try {
+    const assertions = (await getCachedTrafficAssertions()).filter((assertion) => assertion.enabled);
+    if (assertions.length === 0) return;
+    const results = evaluateTrafficAssertions(assertions, exchange, assertions.some(hasBodyCheck) ? bodies : undefined);
+    if (getFailedCheckCount(results) > 0) addAssertionFailureForTab(exchange.tabId);
+  } catch {
+    // Asserção é só aviso: nunca impede a gravação.
+  }
+}
+
 async function storeExchange(exchange: CapturedExchange, bodies: CapturedExchangeBodies): Promise<void> {
   for (const listener of storedExchangeListeners) listener(exchange, bodies);
   try {
@@ -37,6 +72,7 @@ async function storeExchange(exchange: CapturedExchange, bodies: CapturedExchang
   } catch (error) {
     console.warn('[WebHuttBr] Falha ao gravar requisição da escuta:', error);
   }
+  await countAssertionFailures(exchange, bodies);
 }
 
 /** Troca vinda do content script (motor página). Confere de novo se a escuta vale para a aba. */
@@ -44,6 +80,24 @@ export async function savePageCapture(tabId: number, capture: PageCapturePayload
   if (!isListeningOnTab(await getCachedListenState(), tabId, 'page')) return;
   const id = crypto.randomUUID();
   await storeExchange({ ...capture.exchange, id, tabId }, { id, ...capture.bodies });
+}
+
+/**
+ * Conexão WebSocket/SSE vinda do content script: cada retrato substitui o anterior (mesmo id).
+ * Vale com a escuta ativa na aba em qualquer motor (o motor página grava as conexões).
+ */
+export async function savePageStreamCapture(tabId: number, capture: PageStreamCapturePayload): Promise<void> {
+  if (!isPageStreamCapturePayloadValid(capture)) return;
+  if (!isListeningOnTabInAnyEngine(await getCachedListenState(), tabId)) return;
+  const id = getStreamExchangeId(tabId, capture.connectionKey);
+  const exchange: CapturedExchange = { ...capture.exchange, source: 'page', id, tabId };
+  try {
+    await saveCapturedExchange(exchange, { id, streamMessages: capture.messages });
+    const message: CaptureChannelMessage = { type: 'exchangeUpdated', exchange };
+    captureChannel.postMessage(message);
+  } catch (error) {
+    console.warn('[WebHuttBr] Falha ao gravar conexão da escuta:', error);
+  }
 }
 
 // ───────────────────────────── CDP / Network ─────────────────────────────
