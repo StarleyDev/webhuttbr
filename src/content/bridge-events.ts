@@ -13,6 +13,10 @@ export const BRIDGE_EVENTS = {
   ruleHit: `${prefix}:rule-hit`,
   /** MAIN → ISOLATED: troca de fetch/XHR gravada pelo modo escuta. */
   exchangeCaptured: `${prefix}:exchange-captured`,
+  /** MAIN → ISOLATED: rodar o código JS de uma regra (vai id da regra e dados, nunca o código). */
+  scriptRunRequested: `${prefix}:script-run-requested`,
+  /** ISOLATED → MAIN: resultado do código JS (body/status/headers ou o erro). */
+  scriptRunCompleted: `${prefix}:script-run-completed`,
 } as const;
 
 interface OriginalBridgeApis {

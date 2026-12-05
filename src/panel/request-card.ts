@@ -6,6 +6,7 @@
  */
 import { applyBodyAction, buildMockBody } from '../shared/body-transform';
 import { getUrlWithoutQuery } from '../shared/capture-to-rule';
+import { describeFileBody } from '../shared/file-body';
 import { CurlParseError, buildCurlCommand, parseCurlCommand } from '../shared/curl-parser';
 import { createElement, showToast } from '../shared/dom';
 import { maskCurlRequest } from '../shared/sensitive-data';
@@ -14,6 +15,7 @@ import { isDefaultRuleName, t, type TranslationKey } from '../shared/i18n';
 import { getQueryEntries, isNameValueConditionMatching, isUrlMatching } from '../shared/match';
 import { isRequestBodyConditionMatching, isRuleNeedingRequestBody } from '../shared/request-transform';
 import { HIT_LIMIT_MAX } from '../shared/rule-validation';
+import type { ScriptArgumentsInput } from '../shared/script-action';
 import { renderRuleTemplates } from '../shared/template';
 import { isResponseStatusAccepted, resolveRuleForHit } from '../shared/response-sequence';
 import { type DiffLine, diffLines } from '../shared/hit-change';
@@ -25,6 +27,7 @@ import {
 import { getMaskedToastSuffix, isSensitiveDataMaskEnabled } from './privacy-mask';
 import { renderNameValueListEditor } from './list-editors';
 import { openSaveToCollectionDialog } from './save-to-collection-dialog';
+import { getScriptPreviewState } from './script-sandbox';
 
 /** Guarda a chave, não o texto: o idioma pode mudar com o painel aberto. */
 const MATCH_TYPE_LABEL_KEYS: Record<UrlMatchType, TranslationKey> = {
@@ -59,6 +62,21 @@ const uiStateByRule = new Map<string, RequestCardUiState>();
 export function getTestResponseBody(ruleId: string): string | undefined {
   const result = uiStateByRule.get(ruleId)?.result;
   return result?.ok && !result.isBinary && !result.isTruncated ? result.body : undefined;
+}
+
+/**
+ * Dados para testar o código JS na chamada N (1 = a própria regra; 2+ = passos da sequência):
+ * a requisição de teste e, fora do mock, a resposta do Enviar. undefined = ainda sem resposta.
+ */
+export function getScriptTestInput(draft: Rule, hitCount: number, attachRuntimeVariables: (rule: Rule) => Rule): ScriptArgumentsInput | undefined {
+  const rule = resolveRuleForHit(attachRuntimeVariables(draft), hitCount);
+  const curl = draft.curl;
+  const request = { url: curl?.url || draft.match.url, method: curl?.method ?? 'GET', headers: curl?.headers ?? [], bodyText: curl?.body };
+  if (rule.mode === 'mock') return { request, hitCount, rule };
+  const result = uiStateByRule.get(draft.id)?.result;
+  const body = getTestResponseBody(draft.id);
+  if (!result || body === undefined) return undefined;
+  return { request, response: { status: result.status, headers: result.headers, bodyText: body }, hitCount, rule };
 }
 
 function getUiState(draft: Rule): RequestCardUiState {
@@ -438,7 +456,12 @@ function renderDiffBlock(lines: DiffLine[]): HTMLElement {
  * Aba "Com a regra aplicada": compara a resposta real do Enviar com o que a página receberia na
  * 1ª chamada (1ª resposta da sequência), com status original → novo, atraso e o body linha a linha.
  */
-function renderRulePreview(draft: Rule, result: CurlExecutionResult, attachRuntimeVariables: (rule: Rule) => Rule): HTMLElement {
+function renderRulePreview(
+  draft: Rule,
+  result: CurlExecutionResult,
+  attachRuntimeVariables: (rule: Rule) => Rule,
+  redrawEditor: () => void,
+): HTMLElement {
   const parts: HTMLElement[] = [createElement('div', { class: 'help' }, t('request.previewHelp'))];
   try {
     const request = ensureCurlRequest(draft);
@@ -454,13 +477,39 @@ function renderRulePreview(draft: Rule, result: CurlExecutionResult, attachRunti
       parts.push(createElement('div', { class: 'status-warn small' }, t('request.previewFail')));
       return createElement('div', { class: 'stack rule-preview' }, ...parts);
     }
+    if (rule.mode === 'stream') {
+      parts.push(createElement('div', { class: 'status-warn small' }, t('request.previewStream')));
+      return createElement('div', { class: 'stack rule-preview' }, ...parts);
+    }
     if (!isResponseStatusAccepted(rule, result.status)) {
       parts.push(createElement('div', { class: 'status-warn small' },
         t('request.previewStatusNotAccepted', { status: result.status, filter: rule.response.whenStatus ?? '' })));
       return createElement('div', { class: 'stack rule-preview' }, ...parts);
     }
-    const body = rule.mode === 'mock' ? buildMockBody(rule.response.body) : applyBodyAction(result.body, rule.response.body);
-    const status = rule.response.status ?? (rule.mode === 'mock' ? 200 : result.status);
+    let body: string;
+    let status = rule.response.status ?? (rule.mode === 'mock' ? 200 : result.status);
+    if (rule.response.body.type === 'script') {
+      // Código JS roda na sandbox (assíncrono): mostra "rodando" e redesenha quando terminar.
+      const input = getScriptTestInput(draft, 1, attachRuntimeVariables);
+      const state = input ? getScriptPreviewState(rule.response.body.code, input, redrawEditor) : undefined;
+      if (!state || state.status === 'running') {
+        parts.push(createElement('div', { class: 'muted small' }, t('request.previewScriptRunning')));
+        return createElement('div', { class: 'stack rule-preview' }, ...parts);
+      }
+      const originalBody = rule.mode === 'mock' ? '' : result.body;
+      if (state.status === 'failed') {
+        parts.push(createElement('div', { class: 'status-warn small' }, t('request.previewScriptError', { error: state.error })));
+        body = originalBody;
+      } else {
+        body = state.result.body ?? originalBody;
+        status = state.result.status ?? status;
+      }
+    } else if (rule.response.body.type === 'file') {
+      // Arquivo local binário não vira texto: a prévia mostra nome, tamanho e tipo.
+      body = describeFileBody(rule.response.body);
+    } else {
+      body = rule.mode === 'mock' ? buildMockBody(rule.response.body) : applyBodyAction(result.body, rule.response.body);
+    }
     parts.push(createElement('div', { class: 'row wrap small rule-preview-summary' },
       createElement('span', {}, status === result.status
         ? t('request.previewStatusSame', { status })
@@ -498,7 +547,7 @@ function renderResponsePanel(
   }
 
   const content = state.responseTab === 'preview'
-    ? renderRulePreview(draft, result, attachRuntimeVariables)
+    ? renderRulePreview(draft, result, attachRuntimeVariables, redrawEditor)
     : renderResponsePartContent(result, state.responseTab);
   // Resposta cortada não vira body da regra: a regra entregaria só o começo do JSON.
   const canUseAsBody = !result.isBinary && !result.isTruncated;

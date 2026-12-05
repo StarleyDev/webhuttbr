@@ -14,7 +14,6 @@ const SKIP_REASON_KEYS: Record<ImportSkipReason, TranslationKey> = {
   removeAllParams: 'importer.skipRemoveAllParams',
   redirectToFile: 'importer.skipRedirectToFile',
   excludeFilter: 'importer.skipExcludeFilter',
-  cookieHeaders: 'importer.skipCookieHeaders',
   conflict: 'importer.skipConflict',
   regexHeaderName: 'importer.skipRegexHeaderName',
   partialValue: 'importer.skipPartialValue',

@@ -4,6 +4,7 @@ import { createMadeByCredit, redrawMadeByCredit } from '../shared/brand';
 import { CAPTURE_CHANNEL_NAME, getCapturedExchanges, type CaptureChannelMessage } from '../shared/capture-db';
 import { createIcon, insertIconsFromDataAttributes } from '../shared/icons';
 import { getCurrentLanguage, loadSavedLanguage, t, translateStaticElements, watchLanguageChanges } from '../shared/i18n';
+import { getEffectiveInjections, getInjectionsForPageUrl } from '../shared/injections';
 import { isRuleApplicableToTab } from '../shared/match';
 import { applyGroupStateToRules } from '../shared/page-rules';
 import {
@@ -19,6 +20,7 @@ import {
   getEnvironments,
   getGroups,
   getHitLog,
+  getInjections,
   getListenState,
   getPrivacySettings,
   getRules,
@@ -340,6 +342,7 @@ function getRuleBadgeText(rule: Rule): string {
     case 'delay': return `+${badge.delayMs}ms`;
     case 'fail': return t('badge.fail');
     case 'mock': return 'mock';
+    case 'stream': return badge.protocol === 'sse' ? 'sse' : 'ws';
     case 'json': return 'json';
     case 'modify': return t('popup.badgeModify');
   }
@@ -426,7 +429,8 @@ async function renderRulesByGroup(): Promise<void> {
   counter.textContent = '';
   if (tabId === undefined) return;
 
-  const tabRules = rules.filter((r) => isRuleApplicableToTab(r, tabId));
+  // Regras de domínio entram quando a página aberta na aba é do host do padrão.
+  const tabRules = rules.filter((r) => isRuleApplicableToTab(r, tabId, currentTab?.url));
   const activeCount = applyGroupStateToRules(tabRules, groups).filter((r) => r.enabled).length;
   counter.textContent = t('popup.activeRulesCount', { count: activeCount });
   const groupIds = new Set(groups.map((g) => g.id));
@@ -447,6 +451,20 @@ async function renderRulesByGroup(): Promise<void> {
   if (tabRules.length === 0) {
     container.append(createElement('div', { class: 'muted small popup-empty' }, t('popup.noRulesForTab')));
   }
+}
+
+/** "+2 injeção(ões)" ao lado da contagem de regras: injeções de JS/CSS que valem na página atual. */
+async function renderInjectionsCount(): Promise<void> {
+  const counter = getElementById('active-injections-count');
+  const [injections, groups, settings] = await Promise.all([getInjections(), getGroups(), getSettings()]);
+  const pageInjections = isCurrentTabAllowed() && currentTab?.url
+    ? getInjectionsForPageUrl(getEffectiveInjections(injections, groups, settings), currentTab.url)
+    : [];
+  counter.classList.toggle('hidden', pageInjections.length === 0);
+  counter.textContent = pageInjections.length ? t('popup.injectionsCount', { count: pageInjections.length }) : '';
+  counter.title = pageInjections.length
+    ? t('popup.injectionsCountTitle', { names: pageInjections.map((injection) => injection.name).join(', ') })
+    : '';
 }
 
 // ───────────── Aplicadas nesta aba (feed ao vivo) ─────────────
@@ -490,7 +508,7 @@ async function renderHits(): Promise<void> {
 async function renderPopupContent(): Promise<void> {
   renderTabSummary();
   await Promise.all([
-    renderGlobalToggle(), renderEnvironmentPill(), refreshListenState(), renderRulesByGroup(), renderHits(),
+    renderGlobalToggle(), renderEnvironmentPill(), refreshListenState(), renderRulesByGroup(), renderInjectionsCount(), renderHits(),
     renderCdpStatus(), renderPageEngineStatus(), renderHazardBanner(),
   ]);
 }
@@ -538,6 +556,7 @@ function watchStorageChanges(): void {
         void renderHits();
       });
     }
+    if (has(STORAGE_KEYS.injections) || has(STORAGE_KEYS.groups) || has(STORAGE_KEYS.settings)) void renderInjectionsCount();
     if (has(STORAGE_KEYS.listenState)) void refreshListenState();
     if (has(STORAGE_KEYS.hitLog)) void renderHits();
     if (has(STORAGE_KEYS.cdpStatus)) void renderCdpStatus();

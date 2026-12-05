@@ -71,6 +71,10 @@ const REQUESTLY_EXPORT = [
     id: 'Cancel_c1', name: 'Bloquear analytics', objectType: 'rule', ruleType: 'Cancel', status: 'Active',
     pairs: [{ source: { key: 'host', operator: 'Contains', value: 'analytics' } }],
   },
+  {
+    id: 'UserAgent_u1', name: 'Celular', objectType: 'rule', ruleType: 'UserAgent', status: 'Active',
+    pairs: [{ source: { key: 'Url', operator: 'Contains', value: '/m/' }, userAgent: 'Mozilla/5.0 (iPhone)', envType: 'device' }],
+  },
   { id: 'Script_s1', name: 'Injetar JS', objectType: 'rule', ruleType: 'Script', status: 'Active', pairs: [{ source: { key: 'Url', operator: 'Contains', value: 'x' } }] },
   {
     id: 'Headers_old', name: 'Headers v1', objectType: 'rule', ruleType: 'Headers', status: 'Active',
@@ -99,7 +103,8 @@ const MODHEADER_EXPORT = [
   {
     title: 'Sem filtro', shortTitle: '2', version: 2,
     headers: [{ enabled: true, name: 'X-Debug', value: 'true', comment: '' }],
-    respHeaders: [], urlFilters: [], cookieHeaders: [{ enabled: true, name: 'session', value: 'x' }],
+    respHeaders: [], urlFilters: [], cookieHeaders: [{ enabled: true, name: 'session', value: 'x' }, { enabled: true, name: 'old', value: '' }],
+    setCookieHeaders: [{ enabled: true, name: 'flag', value: 'on' }],
   },
 ];
 
@@ -319,6 +324,7 @@ describe('importador do Requestly', () => {
 
     expect(findRule(result.rules, 'Lento').delayMs).toBe(3000);
     expect(findRule(result.rules, 'Bloquear analytics')).toMatchObject({ mode: 'fail', failureReason: 'blocked' });
+    expect(findRule(result.rules, 'Celular').request!.userAgent).toBe('Mozilla/5.0 (iPhone)');
   });
 
   it('pares de Headers v1 com a mesma URL viram uma regra só', () => {
@@ -364,9 +370,12 @@ describe('importador do ModHeader', () => {
     expect(getRedirectedUrl(replacement, 'https://api.loja.com/v1')).toBe('https://localhost:3000/v1');
   });
 
-  it('exclusão de URL e cookies ficam no relatório', () => {
+  it('cookies viram request.cookies e response.setCookies; exclusão de URL fica no relatório', () => {
+    const open = findRule(result.rules, 'Sem filtro');
+    expect(open.request!.cookies).toEqual([{ op: 'set', name: 'session', value: 'x' }, { op: 'remove', name: 'old', value: '' }]);
+    expect(open.response.setCookies).toEqual([{ name: 'flag', value: 'on' }]);
     expect(result.skipped).toContainEqual({ name: 'Homologação', reason: 'excludeFilter' });
-    expect(result.skipped).toContainEqual({ name: 'Sem filtro', reason: 'cookieHeaders' });
+    expect(result.skipped.some((item) => item.name === 'Sem filtro')).toBe(false);
   });
 });
 

@@ -7,7 +7,9 @@
  * Cada perfil vira um grupo (desligado). No WebHuttBr só UMA regra vale por requisição, então os
  * headers do perfil ficam juntos numa regra por filtro de URL (sem filtro = todas as URLs):
  * headers de requisição → `request.headers` (valor vazio = remover, como no ModHeader); headers
- * de resposta → `response.headers`. Cada substituição de URL vira uma regra de redirecionamento.
+ * de resposta → `response.headers`; cookies (`cookieHeaders`) → `request.cookies` (valor vazio =
+ * apagar) e "set-cookie" da resposta (`setCookieHeaders`) → `response.setCookies`. Cada
+ * substituição de URL vira uma regra de redirecionamento.
  */
 import type { NameValueOperation, Rule } from '../types';
 import {
@@ -69,22 +71,26 @@ export function convertModHeaderExport(data: unknown): ExternalImportResult {
     const patterns = urlFilters.length ? urlFilters : ['^https?://'];
 
     if (getUrlFilters(profile.excludeUrlFilters).length) result.skipped.push({ name: profileName, reason: 'excludeFilter' });
-    if (getEnabledEntries(profile.cookieHeaders).length || getEnabledEntries(profile.setCookieHeaders).length) {
-      result.skipped.push({ name: profileName, reason: 'cookieHeaders' });
-    }
+    const requestCookies: NameValueOperation[] = getEnabledEntries(profile.cookieHeaders)
+      .map((c) => (c.value === '' ? { op: 'remove', name: c.name, value: '' } : { op: 'set', name: c.name, value: c.value }));
+    const responseCookies = getEnabledEntries(profile.setCookieHeaders);
     const hasPageFilters = ['tabFilters', 'tabGroupFilters', 'windowFilters', 'resFilters', 'timeFilters']
       .some((key) => Array.isArray(profile[key]) && (profile[key] as unknown[]).some((item) => !isRecord(item) || item.enabled !== false));
     if (hasPageFilters) result.skipped.push({ name: profileName, reason: 'pageFilter' });
 
-    if (requestHeaders.length || responseHeaders.length) {
+    if (requestHeaders.length || responseHeaders.length || requestCookies.length || responseCookies.length) {
       patterns.forEach((pattern, patternIndex) => {
         const rule = createImportedRule({
           name: patterns.length > 1 ? `${profileName} (${patternIndex + 1})` : profileName,
           groupId: group.id,
           match: { url: pattern, matchType: 'regex', methods: [] },
-          response: { headers: responseHeaders.map((h) => ({ ...h })), body: { type: 'none' } },
+          response: {
+            headers: responseHeaders.map((h) => ({ ...h })), body: { type: 'none' },
+            ...(responseCookies.length ? { setCookies: responseCookies.map((c) => ({ name: c.name, value: c.value })) } : {}),
+          },
         });
         rule.request!.headers = requestHeaders.map((op) => ({ ...op }));
+        if (requestCookies.length) rule.request!.cookies = requestCookies.map((op) => ({ ...op }));
         addValidatedRule(rule, result);
       });
     }

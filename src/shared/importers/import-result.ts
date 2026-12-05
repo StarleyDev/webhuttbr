@@ -20,7 +20,6 @@ export type ImportSkipReason =
   | 'removeAllParams' // "remover todos os query params"
   | 'redirectToFile' // redirecionar para arquivo local / mock hospedado
   | 'excludeFilter' // filtro de exclusão de URL
-  | 'cookieHeaders' // cookies do ModHeader
   | 'conflict' // segunda alteração do mesmo tipo na mesma regra (só cabe uma)
   | 'regexHeaderName' // header escolhido por regex
   | 'partialValue' // troca de parte do valor de um header/param

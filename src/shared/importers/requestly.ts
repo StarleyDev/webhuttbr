@@ -10,7 +10,7 @@
  * - Modify Response (estático) → body e status; "serve without request" vira mock;
  * - Modify Request Body (estático) → body da requisição;
  * - Query Param → query da requisição (set/remove);
- * - Delay → atraso; Cancel → falha de rede `blocked`.
+ * - Delay → atraso; Cancel → falha de rede `blocked`; User-Agent → `request.userAgent`.
  * Grupos do Requestly viram grupos (desligados); o resto vai para um grupo novo desligado.
  */
 import type { HeaderEntry, NameValueOperation, Rule } from '../types';
@@ -218,6 +218,12 @@ function applyRequestlyPair(ruleType: string, pair: UnknownRecord, rule: Rule, r
       rule.delayMs = Number(getString(pair.delay, '0')) || 0;
       return rule.delayMs > 0;
     }
+    case 'UserAgent': {
+      const userAgent = getString(pair.userAgent).trim();
+      if (!userAgent) return false;
+      request.userAgent = userAgent;
+      return true;
+    }
     case 'Cancel':
       rule.mode = 'fail';
       rule.failureReason = 'blocked';
@@ -227,7 +233,7 @@ function applyRequestlyPair(ruleType: string, pair: UnknownRecord, rule: Rule, r
   }
 }
 
-const SUPPORTED_RULE_TYPES = new Set(['Redirect', 'Headers', 'Response', 'Request', 'QueryParam', 'Delay', 'Cancel']);
+const SUPPORTED_RULE_TYPES = new Set(['Redirect', 'Headers', 'Response', 'Request', 'QueryParam', 'Delay', 'Cancel', 'UserAgent']);
 
 /** Regras e grupos do arquivo do Requestly; `defaultGroupName` = grupo das regras sem grupo. */
 export function convertRequestlyExport(data: unknown, defaultGroupName: string): ExternalImportResult {

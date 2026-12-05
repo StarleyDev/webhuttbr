@@ -17,6 +17,9 @@ const referencedFiles = [
   manifest.options_ui.page,
   ...Object.values(manifest.icons),
   ...manifest.content_scripts.flatMap((script) => script.js),
+  // Código JS das regras: a sandbox do manifest e o documento offscreen que a embute.
+  ...(manifest.sandbox?.pages ?? []),
+  'offscreen.html',
   `_locales/${manifest.default_locale}/messages.json`,
   'LICENSE',
   'NOTICE',

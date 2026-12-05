@@ -13,19 +13,24 @@ import {
   mergeResponseHeaders,
 } from '../shared/body-transform';
 import { convertHeaderObjectToEntries, isTextMimeType } from '../shared/capture-to-rule';
+import { buildSetCookieHeaders } from '../shared/cookies';
+import { describeFileBody } from '../shared/file-body';
 import { buildHitChange } from '../shared/hit-change';
 import { RuleHitCounter } from '../shared/hit-counter';
 import { convertRuleToCdpUrlPattern, findMatchingRule, isRuleApplicableToTab } from '../shared/match';
-import { applyRequestChanges, hasRequestChanges } from '../shared/request-transform';
+import { applyRequestChanges, hasRequestChanges, isRequestHeaderListChanged } from '../shared/request-transform';
 import { getCdpStatus, saveCdpStatus } from '../shared/storage';
 import { getRuleModes, isResponseStatusAccepted, resolveRuleForHit } from '../shared/response-sequence';
+import { mergeScriptHeaders } from '../shared/script-basics';
 import { renderRuleTemplates } from '../shared/template';
-import type { CdpErrorInfo, CdpStatus, HeaderEntry, HitChange, NetworkFailureReason, Rule } from '../shared/types';
+import type { CdpErrorInfo, CdpStatus, HeaderEntry, HitChange, NetworkFailureReason, Rule, ScriptResult } from '../shared/types';
 import { isListeningOnTab } from '../shared/page-rules';
 import type { ListenState } from '../shared/types';
 import { clearPendingRequestsForTab, getCachedListenState, markNetworkRequestModified, processNetworkEvent } from './capture-recorder';
 import { saveRuleHit } from './hit-log';
+import { runBodyScript } from './script-runner';
 import { getCachedRules, getCachedSettings } from './rules-cache';
+import { getCachedTabPageUrl, getScopePageUrlOfTab, setCachedTabPageUrl } from './tab-page-urls';
 
 const CDP_PROTOCOL_VERSION = '1.3';
 
@@ -76,8 +81,10 @@ function isDebuggableUrl(url: string | undefined): boolean {
   return !!url && /^(https?|file):/i.test(url) && !/^https:\/\/chromewebstore\.google\.com/i.test(url);
 }
 
-function getCdpRulesForTab(rules: Rule[], tabId: number): Rule[] {
-  return rules.filter((r) => r.enabled && r.engine === 'cdp' && isRuleApplicableToTab(r, tabId));
+/** Regras CDP que valem na aba; `pageUrl` (página de topo) decide as de escopo por domínio. */
+function getCdpRulesForTab(rules: Rule[], tabId: number, pageUrl: string | undefined): Rule[] {
+  // WebSocket/SSE (`stream`) só existe no motor página: o editor avisa e o CDP ignora a regra.
+  return rules.filter((r) => r.enabled && r.engine === 'cdp' && r.mode !== 'stream' && isRuleApplicableToTab(r, tabId, pageUrl));
 }
 
 /**
@@ -103,21 +110,25 @@ function buildFetchPatterns(rules: Rule[]): FetchRequestPattern[] {
 }
 
 /**
- * Abas que deveriam estar com o debugger: as das regras CDP (todas, se houver regra global)
- * e as da escuta no modo completo.
+ * Abas que deveriam estar com o debugger: as das regras CDP (todas, se houver regra global; as de
+ * página no domínio, se houver regra de domínio) e as da escuta no modo completo. Atualiza o cache
+ * de URL das abas no caminho.
  */
 async function getDesiredTabIds(rules: Rule[], rulesEnabled: boolean, listenState: ListenState): Promise<Set<number>> {
-  const cdpRules = rulesEnabled ? rules.filter((r) => r.enabled && r.engine === 'cdp') : [];
+  const cdpRules = rulesEnabled ? rules.filter((r) => r.enabled && r.engine === 'cdp' && r.mode !== 'stream') : [];
   const isListeningCdp = listenState.active && listenState.engine === 'cdp';
   const desired = new Set<number>();
   if (cdpRules.length === 0 && !isListeningCdp) return desired;
 
   const tabs = await chrome.tabs.query({});
-  const hasGlobalRule = cdpRules.some((r) => r.scope.type === 'global');
-  const scopedTabIds = new Set(cdpRules.flatMap((r) => (r.scope.type === 'tab' ? [r.scope.tabId] : [])));
   for (const tab of tabs) {
-    if (tab.id === undefined || !isDebuggableUrl(tab.url ?? tab.pendingUrl)) continue;
-    if (hasGlobalRule || scopedTabIds.has(tab.id) || isListeningOnTab(listenState, tab.id, 'cdp')) desired.add(tab.id);
+    if (tab.id === undefined) continue;
+    const pageUrl = getScopePageUrlOfTab(tab);
+    setCachedTabPageUrl(tab.id, pageUrl);
+    if (!isDebuggableUrl(tab.url ?? tab.pendingUrl)) continue;
+    const tabId = tab.id;
+    const hasRuleForTab = cdpRules.some((r) => isRuleApplicableToTab(r, tabId, pageUrl));
+    if (hasRuleForTab || isListeningOnTab(listenState, tabId, 'cdp')) desired.add(tabId);
   }
   return desired;
 }
@@ -151,7 +162,8 @@ async function runCdpReconciliation(): Promise<void> {
   lastError = undefined;
   for (const tabId of desired) {
     try {
-      const patterns = settings.enabled ? buildFetchPatterns(getCdpRulesForTab(rules, tabId)) : [];
+      const pageUrl = await getCachedTabPageUrl(tabId);
+      const patterns = settings.enabled ? buildFetchPatterns(getCdpRulesForTab(rules, tabId, pageUrl)) : [];
       const isListening = isListeningOnTab(listenState, tabId, 'cdp');
       const signature = JSON.stringify({ patterns, isListening });
       if (attachedTabIds.has(tabId) && patternsSignatureByTab.get(tabId) === signature) continue;
@@ -214,23 +226,59 @@ interface FulfillResult {
   change: HitChange;
 }
 
-async function fulfillWithMock(tabId: number, params: FetchRequestPausedParams, rule: Rule): Promise<FulfillResult> {
-  const body = buildMockBody(rule.response.body);
-  const status = rule.response.status ?? 200;
-  const headers = mergeResponseHeaders([], rule, {
-    bodyChanged: true,
-    finalBody: body,
-    requestOrigin: getHeaderValue(params.request.headers, 'Origin'),
-  });
+/** Regra já preparada para a chamada e o número da chamada (o código JS recebe em `context.hit`). */
+interface PreparedRule {
+  rule: Rule;
+  hitCount: number;
+}
+
+/** Código JS da regra; erro ou tempo esgotado vira `error` (a resposta segue como estava). */
+async function runRuleScriptSafely(
+  { rule, hitCount }: PreparedRule,
+  params: FetchRequestPausedParams,
+  response?: { status: number; headers: HeaderEntry[]; bodyText: string },
+): Promise<{ result?: ScriptResult; error?: string }> {
+  if (rule.response.body.type !== 'script') return {};
+  const { url, method, headers, postData } = params.request;
+  try {
+    const result = await runBodyScript(rule.response.body.code, {
+      request: { url, method, headers: convertHeaderObjectToEntries(headers), bodyText: postData },
+      response, hitCount, rule,
+    });
+    return { result };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn(`[WebHuttBr] Código JS da regra "${rule.name}" falhou em ${url}; seguindo com a resposta original:`, message);
+    return { error: message };
+  }
+}
+
+async function fulfillWithMock(tabId: number, params: FetchRequestPausedParams, prepared: PreparedRule): Promise<FulfillResult> {
+  const { rule } = prepared;
+  const fileBody = rule.response.body.type === 'file' ? rule.response.body : undefined;
+  const script = await runRuleScriptSafely(prepared, params);
+  // Arquivo local: os bytes vão direto (vale para binário); o Log mostra o texto ou nome e tamanho.
+  const body = rule.response.body.type === 'script'
+    ? script.result?.body ?? ''
+    : fileBody ? describeFileBody(fileBody) : buildMockBody(rule.response.body);
+  const status = script.result?.status ?? rule.response.status ?? 200;
+  const headers = [
+    ...mergeScriptHeaders(mergeResponseHeaders([], rule, {
+      bodyChanged: true,
+      finalBody: body,
+      requestOrigin: getHeaderValue(params.request.headers, 'Origin'),
+    }), script.result?.headers),
+    ...buildSetCookieHeaders(rule),
+  ];
   await waitForDelay(rule.delayMs);
   await sendCdpCommand(tabId, 'Fetch.fulfillRequest', {
     requestId: params.requestId,
     responseCode: status,
     responsePhrase: getStatusText(status) || undefined,
     responseHeaders: headers,
-    body: NULL_BODY_STATUSES.has(status) ? undefined : encodeTextToBase64(body),
+    body: NULL_BODY_STATUSES.has(status) ? undefined : (fileBody ? fileBody.dataBase64 : encodeTextToBase64(body)),
   });
-  return { status, change: buildHitChange({ finalBody: body }) };
+  return { status, change: { ...buildHitChange({ finalBody: body }), ...(script.error ? { scriptError: script.error } : {}) } };
 }
 
 /**
@@ -240,8 +288,9 @@ async function fulfillWithMock(tabId: number, params: FetchRequestPausedParams, 
 async function fulfillWithModifiedResponse(
   tabId: number,
   params: FetchRequestPausedParams,
-  rule: Rule,
+  prepared: PreparedRule,
 ): Promise<FulfillResult | undefined> {
+  const { rule } = prepared;
   const originalStatus = params.responseStatusCode ?? 200;
   // Redirecionamento: o navegador precisa seguir o Location original.
   if (originalStatus >= 300 && originalStatus < 400) return undefined;
@@ -250,8 +299,26 @@ async function fulfillWithModifiedResponse(
 
   // Ação de texto em resposta binária (imagem, PDF, fonte) corromperia o conteúdo: só aplica em texto.
   const contentType = params.responseHeaders?.find((h) => h.name.toLowerCase() === 'content-type')?.value ?? '';
+  const setCookieHeaders = buildSetCookieHeaders(rule);
+  const changesMeta = rule.response.status !== undefined || rule.response.headers.length > 0 || setCookieHeaders.length > 0;
+  const status = rule.response.status ?? originalStatus;
+  const responsePhrase = rule.response.status !== undefined ? getStatusText(status) || undefined : params.responseStatusText || undefined;
+
+  // Arquivo local: troca o body inteiro, texto ou binário, sem ler o original.
+  if (rule.response.body.type === 'file') {
+    const fileBody = rule.response.body;
+    await waitForDelay(rule.delayMs);
+    await sendCdpCommand(tabId, 'Fetch.fulfillRequest', {
+      requestId: params.requestId,
+      responseCode: status,
+      responsePhrase,
+      responseHeaders: [...mergeResponseHeaders(params.responseHeaders ?? [], rule, { bodyChanged: true }), ...setCookieHeaders],
+      body: NULL_BODY_STATUSES.has(status) ? undefined : fileBody.dataBase64,
+    });
+    return { status, change: buildHitChange({ originalStatus, finalBody: describeFileBody(fileBody) }) };
+  }
+
   const changesBody = isTextBodyAction(rule.response.body) && (contentType === '' || isTextMimeType(contentType));
-  const changesMeta = rule.response.status !== undefined || rule.response.headers.length > 0;
   if (!changesBody && !changesMeta && rule.delayMs === 0) return undefined;
 
   const { body: rawBody, base64Encoded } = await sendCdpCommand<{ body: string; base64Encoded: boolean }>(
@@ -261,10 +328,16 @@ async function fulfillWithModifiedResponse(
   let bodyBase64 = base64Encoded ? rawBody : encodeTextToBase64(rawBody);
   let originalText: string | undefined;
   let finalText: string | undefined;
+  let script: { result?: ScriptResult; error?: string } = {};
   if (changesBody) {
     originalText = base64Encoded ? new TextDecoder().decode(decodeBase64ToBytes(rawBody)) : rawBody;
     try {
-      finalText = applyBodyAction(originalText, rule.response.body);
+      if (rule.response.body.type === 'script') {
+        script = await runRuleScriptSafely(prepared, params, { status: originalStatus, headers: params.responseHeaders ?? [], bodyText: originalText });
+        finalText = script.result?.body ?? originalText;
+      } else {
+        finalText = applyBodyAction(originalText, rule.response.body);
+      }
       bodyBase64 = encodeBytesToBase64(new TextEncoder().encode(finalText));
     } catch (error) {
       finalText = originalText;
@@ -272,17 +345,29 @@ async function fulfillWithModifiedResponse(
     }
   }
 
-  const status = rule.response.status ?? originalStatus;
-  const headers = mergeResponseHeaders(params.responseHeaders ?? [], rule, { bodyChanged: true });
+  // O código JS pode trocar o status (e os headers) da resposta real.
+  const scriptStatus = script.result?.status;
+  const finalStatus = scriptStatus ?? status;
+  const isStatusChanged = scriptStatus !== undefined || rule.response.status !== undefined;
+  const headers = [
+    ...mergeScriptHeaders(mergeResponseHeaders(params.responseHeaders ?? [], rule, { bodyChanged: true }), script.result?.headers),
+    ...setCookieHeaders,
+  ];
   await waitForDelay(rule.delayMs);
   await sendCdpCommand(tabId, 'Fetch.fulfillRequest', {
     requestId: params.requestId,
-    responseCode: status,
-    responsePhrase: rule.response.status !== undefined ? getStatusText(status) || undefined : params.responseStatusText || undefined,
+    responseCode: finalStatus,
+    responsePhrase: isStatusChanged ? getStatusText(finalStatus) || undefined : params.responseStatusText || undefined,
     responseHeaders: headers,
-    body: NULL_BODY_STATUSES.has(status) ? undefined : bodyBase64,
+    body: NULL_BODY_STATUSES.has(finalStatus) ? undefined : bodyBase64,
   });
-  return { status, change: buildHitChange({ originalStatus, originalBody: originalText, finalBody: finalText }) };
+  return {
+    status: finalStatus,
+    change: {
+      ...buildHitChange({ originalStatus, originalBody: originalText, finalBody: finalText }),
+      ...(script.error ? { scriptError: script.error } : {}),
+    },
+  };
 }
 
 /** Erro do Fetch.failRequest para cada motivo do modo falha (`hang` não falha: fica pausada). */
@@ -311,6 +396,7 @@ const hitCounter = new RuleHitCounter();
  */
 interface PendingResponseRule {
   rule: Rule;
+  hitCount: number;
   isRequestChanged: boolean;
   /** URL para onde a regra mandou a requisição (só quando redirecionou). */
   redirectedTo?: string;
@@ -322,19 +408,20 @@ function getPendingKey(tabId: number, requestId: string): string {
 }
 
 /** Procura a regra, conta a aplicação e troca as variáveis {{…}}. */
-async function findAndPrepareRule(tabId: number, params: FetchRequestPausedParams): Promise<Rule | undefined> {
+async function findAndPrepareRule(tabId: number, params: FetchRequestPausedParams): Promise<PreparedRule | undefined> {
   const [rules, settings] = await Promise.all([getCachedRules(), getCachedSettings()]);
   if (!settings.enabled) return undefined;
   const scope = String(tabId);
   const { url, method, postData } = params.request;
   const headers = convertHeaderObjectToEntries(params.request.headers);
-  const rule = findMatchingRule(rules, {
-    url, method, tabId, engine: 'cdp', bodyText: postData, headers,
+  const pageUrl = await getCachedTabPageUrl(tabId);
+  const rule = findMatchingRule(rules.filter((r) => r.mode !== 'stream'), {
+    url, method, tabId, pageUrl, engine: 'cdp', bodyText: postData, headers,
     isWithinHitLimit: (r) => hitCounter.isWithinHitLimit(r, scope),
   });
   if (!rule) return undefined;
   const hitCount = hitCounter.registerHit(rule, scope);
-  return renderRuleTemplates(resolveRuleForHit(rule, hitCount), { url, method, headers, bodyText: postData, hitCount });
+  return { rule: renderRuleTemplates(resolveRuleForHit(rule, hitCount), { url, method, headers, bodyText: postData, hitCount }), hitCount };
 }
 
 function recordRuleHit(tabId: number, params: FetchRequestPausedParams, rule: Rule, status: number, change?: HitChange): void {
@@ -347,13 +434,14 @@ function recordRuleHit(tabId: number, params: FetchRequestPausedParams, rule: Ru
 
 /** Ida: mock e falha respondem aqui; modify altera a requisição (se pedir) e pede para pausar na volta. */
 async function processPausedRequestStage(tabId: number, params: FetchRequestPausedParams): Promise<void> {
-  const rule = await findAndPrepareRule(tabId, params);
-  if (!rule) {
+  const prepared = await findAndPrepareRule(tabId, params);
+  if (!prepared) {
     await continuePausedRequest(tabId, params.requestId);
     return;
   }
+  const { rule, hitCount } = prepared;
   if (rule.mode === 'mock') {
-    const { status, change } = await fulfillWithMock(tabId, params, rule);
+    const { status, change } = await fulfillWithMock(tabId, params, prepared);
     markNetworkRequestModified(params.networkId, rule);
     recordRuleHit(tabId, params, rule, status, change);
     return;
@@ -367,9 +455,10 @@ async function processPausedRequestStage(tabId: number, params: FetchRequestPaus
 
   const request = { url: params.request.url, headers: convertHeaderObjectToEntries(params.request.headers), bodyText: params.request.postData };
   const changed = hasRequestChanges(rule.request) ? applyRequestChanges(rule, rule.request, request) : undefined;
-  const isHeaderListChanged = !!changed && (rule.request!.headers.some((op) => op.name.trim()) || changed.bodyText !== undefined);
+  const isHeaderListChanged = !!changed && isRequestHeaderListChanged(rule.request!);
   pendingResponseRules.set(getPendingKey(tabId, params.requestId), {
     rule,
+    hitCount,
     isRequestChanged: !!changed,
     ...(changed && changed.url !== params.request.url ? { redirectedTo: changed.url } : {}),
   });
@@ -388,13 +477,14 @@ async function processPausedResponseStage(tabId: number, params: FetchRequestPau
   const key = getPendingKey(tabId, params.requestId);
   const pending = pendingResponseRules.get(key);
   pendingResponseRules.delete(key);
-  const rule = pending ? pending.rule : await findAndPrepareRule(tabId, params);
+  const prepared = pending ? { rule: pending.rule, hitCount: pending.hitCount } : await findAndPrepareRule(tabId, params);
+  const rule = prepared?.rule;
 
-  if (!rule || rule.mode !== 'modify' || params.responseErrorReason) {
+  if (!prepared || !rule || rule.mode !== 'modify' || params.responseErrorReason) {
     await continuePausedRequest(tabId, params.requestId);
     return;
   }
-  let result = await fulfillWithModifiedResponse(tabId, params, rule);
+  let result = await fulfillWithModifiedResponse(tabId, params, prepared);
   if (result === undefined) {
     await continuePausedRequest(tabId, params.requestId);
     // Só a requisição mudou: a regra agiu, mesmo com a resposta intacta.

@@ -9,6 +9,14 @@ export function createRuleBehaviorBadges(rule: Rule): HTMLElement[] {
   if (rule.engine === 'cdp') badges.push(createElement('span', { class: 'badge badge-cdp' }, 'cdp'));
   if (rule.mode === 'mock') badges.push(createElement('span', { class: 'badge badge-mock' }, 'mock'));
   if (rule.mode === 'fail') badges.push(createElement('span', { class: 'badge badge-fail' }, t('badge.fail')));
+  if (rule.mode === 'stream') {
+    const isSse = rule.stream?.protocol === 'sse';
+    const isMock = rule.stream?.behavior !== 'modify';
+    badges.push(createElement('span', {
+      class: `badge badge-stream${isMock ? ' badge-mock' : ''}`,
+      title: t(isMock ? 'badge.streamMockTitle' : 'badge.streamModifyTitle'),
+    }, `${isSse ? 'sse' : 'ws'}${isMock ? ' mock' : ''}`));
+  }
   if (rule.mode === 'modify' && hasRequestChanges(rule.request)) {
     badges.push(createElement('span', { class: 'badge badge-request', title: t('badge.requestTitle') }, t('badge.request')));
   }

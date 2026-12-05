@@ -157,11 +157,15 @@ export function renderTemplate(text: string, context: TemplateContext): string {
 function renderBodyAction(action: BodyAction, context: TemplateContext): BodyAction {
   switch (action.type) {
     case 'none':
+    case 'file':
       return action;
     case 'replace':
       return { ...action, content: renderTemplate(action.content, context) };
     case 'regex':
       return { ...action, replacement: renderTemplate(action.replacement, context) };
+    case 'script':
+      // O código lê as variáveis por `context.env`/`context.vars`; {{…}} no código ficaria frágil.
+      return action;
     case 'jsonPatch':
       return {
         ...action,
@@ -191,10 +195,17 @@ export function renderRuleTemplates<T extends Pick<Rule, 'response' | 'request' 
       ...rule.response,
       headers: rule.response.headers.map((h) => ({ ...h, value: renderTemplate(h.value, context) })),
       body: renderBodyAction(rule.response.body, context),
+      ...(rule.response.setCookies
+        ? { setCookies: rule.response.setCookies.map((c) => ({ ...c, value: renderTemplate(c.value, context) })) }
+        : {}),
     },
     ...(rule.request
       ? {
           request: {
+            // Cookies e User-Agent também aceitam variáveis; o resto dos campos segue como está.
+            ...rule.request,
+            ...(rule.request.cookies ? { cookies: renderOperations(rule.request.cookies, context) } : {}),
+            ...(rule.request.userAgent ? { userAgent: renderTemplate(rule.request.userAgent, context) } : {}),
             redirectUrl: renderTemplate(rule.request.redirectUrl, context),
             headers: renderOperations(rule.request.headers, context),
             queryParams: renderOperations(rule.request.queryParams, context),
