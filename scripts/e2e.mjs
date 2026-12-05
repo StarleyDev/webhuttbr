@@ -1389,13 +1389,16 @@ try {
     await injPanel.goto(`chrome-extension://${extensionId}/panel.html`);
     await delay(500);
     // Injeção CSS criada pelo editor (salvamento automático ao sair do campo).
-    await injPanel.click('#new-injection');
+    // A lista é redesenhada quando o painel termina de carregar: clica no botão que existir na hora.
+    await injPanel.waitForSelector('#new-injection');
+    await injPanel.evaluate(() => document.querySelector('#new-injection')?.click());
     await injPanel.waitForSelector('.injection-editor', { timeout: 3000 });
     await injPanel.click('.injection-editor .editor-title-input', { clickCount: 3 });
     await injPanel.keyboard.type('Título vermelho');
     await injPanel.type('.injection-pattern', '/page?inj=');
     await injPanel.type('.injection-code', '#t { color: rgb(255, 0, 0) !important; }');
-    await injPanel.click('.injection-editor h3');
+    // Sair do campo dispara o salvamento; o editor pode ser redesenhado, então não clica num nó dele.
+    await injPanel.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined));
     await delay(1600);
     const [cssInjection] = await getInjections();
     check('injeção/editor: CSS novo salvo sozinho ao sair do campo', cssInjection?.kind === 'css' && cssInjection.name === 'Título vermelho'
