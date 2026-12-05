@@ -12,8 +12,9 @@ import {
 } from '../src/shared/chaos';
 import {
   type ChaosSettings, buildChaosRule, createChaosPicker, createSeededRandom, getChaosKindFromRuleId, hashChaosSeed, isChaosRuleId,
-  isUrlExceptedFromChaos, rollChaosOutcome,
+  isUrlExceptedFromChaos, pickChaosOverMatchedRule, rollChaosOutcome,
 } from '../src/shared/chaos-roll';
+import { buildMapRemoteRules } from '../src/shared/map-remote';
 import { applyBodyAction } from '../src/shared/body-transform';
 import { buildPageRulesPayload } from '../src/shared/page-rules';
 import { DEFAULT_LISTEN_STATE } from '../src/shared/storage';
@@ -112,6 +113,29 @@ describe('modo caos: sorteio', () => {
     expect(isChaosRuleId(delayOnly.id)).toBe(true);
     expect(getChaosKindFromRuleId(serverError.id)).toBe('serverError');
     expect(getChaosKindFromRuleId('regra-comum')).toBeUndefined();
+  });
+});
+
+describe('modo caos × regras e Map Remote', () => {
+  const mapRemote = buildMapRemoteRules([{ id: 'm1', enabled: true, engine: 'page', source: 'api.prod.test', target: 'api.staging.test' } as never])[0];
+  const userRule = { id: 'regra-do-usuario', request: undefined };
+  const failure = buildChaosRule({ kind: 'failure', delayMs: 0 }, 'page');
+  const delay = buildChaosRule({ kind: 'delay', delayMs: 200 }, 'page');
+
+  it('regra do usuário vence: o caos nem sorteia', () => {
+    let isPicked = false;
+    expect(pickChaosOverMatchedRule(userRule, () => { isPicked = true; return failure; })).toBe(userRule);
+    expect(isPicked).toBe(false);
+  });
+
+  it('só o Map Remote casou: falha do caos vale; atraso/truncada seguem para o host mapeado; sem sorteio vale o Map Remote', () => {
+    expect(mapRemote?.request?.redirectUrl).toBeTruthy();
+    expect(pickChaosOverMatchedRule(mapRemote, () => failure)).toBe(failure);
+    const merged = pickChaosOverMatchedRule(mapRemote, () => delay);
+    expect(merged).toMatchObject({ id: delay.id, delayMs: 200, request: mapRemote.request });
+    expect(pickChaosOverMatchedRule(mapRemote, () => undefined)).toBe(mapRemote);
+    expect(pickChaosOverMatchedRule(mapRemote, undefined)).toBe(mapRemote);
+    expect(pickChaosOverMatchedRule(undefined, () => delay)).toBe(delay);
   });
 });
 

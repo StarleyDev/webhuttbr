@@ -44,10 +44,14 @@ import { clearPendingRequestsForTab, getCachedListenState, markNetworkRequestMod
 import { dropBreakpointPausesForTab, settleBreakpointPause, waitForBreakpointDecision } from './breakpoint-pauses';
 import { saveRuleHit } from './hit-log';
 import { getCdpChaosRule, isCdpChaosOnTab } from './chaos-mode';
+import { pickChaosOverMatchedRule } from '../shared/chaos-roll';
+import { isMapRemoteRuleId } from '../shared/map-remote';
 import { runBodyScript } from './script-runner';
 import { runCrudRequest } from './crud-store';
 import { checkRuleRateLimit } from './rate-limiter';
 import { getCachedChaosConfig, getCachedRules, getCachedSettings } from './rules-cache';
+import { applyLiveFileContent, getLiveFileIdOfResponse } from '../shared/live-file';
+import { getLiveFileContent } from './live-files';
 import { getCachedTabPageUrl, getScopePageUrlOfTab, setCachedTabPageUrl } from './tab-page-urls';
 
 const CDP_PROTOCOL_VERSION = '1.3';
@@ -558,16 +562,31 @@ async function findAndPrepareRule(tabId: number, params: FetchRequestPausedParam
     if (decision.isLimited) return { rule, hitCount: 0, rateLimitResponse: decision.response };
   }
   const hitCount = hitCounter.registerHit(rule, scope);
-  return { rule: renderRuleTemplates(resolveRuleForHit(rule, hitCount), { url, method, headers, bodyText: postData, hitCount }), hitCount };
+  const rendered = renderRuleTemplates(resolveRuleForHit(rule, hitCount), { url, method, headers, bodyText: postData, hitCount });
+  // Arquivo local sempre atualizado: relê o arquivo agora (cache pelo lastModified).
+  const liveFileId = getLiveFileIdOfResponse(rendered);
+  return { rule: liveFileId ? applyLiveFileContent(rendered, await getLiveFileContent(liveFileId)) : rendered, hitCount };
 }
 
 /** Modo caos: regra temporária para a chamada que nenhuma regra pegou (undefined = segue normal). */
-async function findChaosRule(tabId: number, params: FetchRequestPausedParams): Promise<PreparedRule | undefined> {
+async function findChaosRule(tabId: number, params: FetchRequestPausedParams): Promise<Rule | undefined> {
   if (!(await getCachedSettings()).enabled) return undefined;
-  const rule = await getCdpChaosRule(tabId, await getCachedTabPageUrl(tabId), {
+  return getCdpChaosRule(tabId, await getCachedTabPageUrl(tabId), {
     method: params.request.method, url: params.request.url, resourceType: params.resourceType,
   });
-  return rule ? { rule, hitCount: 1 } : undefined;
+}
+
+/**
+ * Ida: regra do usuário primeiro; sem ela (ou só o Map Remote casou), o caos sorteia. Regras do
+ * caos e do Map Remote não passam pelo limite de chamadas. Ver pickChaosOverMatchedRule.
+ */
+async function findAndPrepareRuleWithChaos(tabId: number, params: FetchRequestPausedParams): Promise<PreparedRule | undefined> {
+  const prepared = await findAndPrepareRule(tabId, params, true);
+  if (prepared && !isMapRemoteRuleId(prepared.rule.id)) return prepared;
+  const chaosRule = await findChaosRule(tabId, params);
+  const rule = pickChaosOverMatchedRule(prepared?.rule, chaosRule && (() => chaosRule));
+  if (!rule || rule === prepared?.rule) return prepared;
+  return { rule, hitCount: 1 };
 }
 
 function recordRuleHit(tabId: number, params: FetchRequestPausedParams, rule: Rule, status: number, change?: HitChange, isRateLimited?: boolean): void {
@@ -708,7 +727,7 @@ export async function resolveBreakpointPause(pauseId: string, decision: Breakpoi
 
 /** Ida: mock e falha respondem aqui; modify altera a requisição (se pedir) e pede para pausar na volta. */
 async function processPausedRequestStage(tabId: number, params: FetchRequestPausedParams): Promise<void> {
-  const prepared = await findAndPrepareRule(tabId, params, true) ?? await findChaosRule(tabId, params);
+  const prepared = await findAndPrepareRuleWithChaos(tabId, params);
   if (!prepared) {
     await continuePausedRequest(tabId, params.requestId);
     return;

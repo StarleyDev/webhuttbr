@@ -70,6 +70,9 @@ import {
 } from './privacy-mask';
 import { renderHelpView } from './help-view';
 import { initTimeTravelView, redrawTimeTravelView, selectTimeTravelTab } from './time-travel-view';
+import { initProxyView, redrawProxyView } from './proxy-view';
+import { initPageTestsView, redrawPageTestsView, selectPageTestsTab } from './page-tests-view';
+import { initQuickFixes } from './quick-fix-commands';
 import { CHAOS_KIND_LABEL_KEYS, initChaosView, redrawChaosView } from './chaos-view';
 import { openAutoDisableMenu, watchAutoDisableNotices } from './auto-disable-menu';
 import { createAutoDisableBadge } from '../shared/auto-disable-badge';
@@ -82,6 +85,7 @@ import { convertImportedDataToEnvironments } from '../shared/environments';
 import { type OpenTabOption, renderRuleEditor } from './rule-editor';
 import { initBreakpointView, redrawBreakpointView, setBreakpointViewVisible } from './breakpoint-view';
 import { flushCollectionsAutoSave, initCollectionsView, redrawCollectionsView } from './collections-view';
+import { initRecordingsView, redrawRecordingsView } from './recordings-view';
 import { openImportReportDialog } from './import-report-dialog';
 import { convertExternalImport, isXmlImportText, type ExternalImportFormat, type ExternalImportResult } from '../shared/importers';
 import { convertOpenApiOperations, getOpenApiDocumentInfo, getOpenApiGroupName, isOpenApiDocument, parseYaml } from '../shared/importers';
@@ -102,18 +106,25 @@ import { showWelcomeIfNotDismissed, type WelcomeActions } from './welcome-dialog
 import { initReleaseNotesBanner, renderReleaseNotesBanner } from './release-notes-banner';
 import { initCommandPalette, openCommandPalette } from './command-palette';
 import { setPanelViewNavigator } from './command-registry';
+import { flushLibraryAutosave, initResponseLibraryView } from './response-library-view';
+import { convertImportedDataToLibraryEntries, getLibraryEntryIdsUsedByRule, getResponseLibrary, updateResponseLibrary } from '../shared/response-library';
+import { getRoutinesForExport, initRoutinesView, redrawRoutinesView, setRoutinesViewVisible } from './routines-view';
+import { convertImportedDataToTestRoutine, remapRoutineImportedIds, updateTestRoutines } from '../shared/test-routines';
 import { registerPanelCommands } from './panel-commands';
 import { initCurlPasteShortcut, openCurlImportDialog } from './curl-import-dialog';
 import { registerToolCommands } from './tool-commands';
 import { trimCrudAndRateLimit } from '../shared/crud-rate-limit-validation';
 import { renderRateLimitLogBadge } from './rate-limit-editor';
+import { getDevtoolsInspectedTabId, initDevtoolsMode, isDevtoolsMode, isRuleShownInDevtools, renderDevtoolsRulesHelp } from './devtools-mode';
+import { openGroupTestCodeExport, registerExportShareCommands, shareGroupByLink } from './export-share-actions';
+import { openPendingSharedScenarioImport } from './scenario-share-dialog';
 
 /** Formato do arquivo exportado (o identificador antigo continua, para importar exportações anteriores). */
 const EXPORT_FORMAT = 'webhutt-rules';
 const EXPORT_VERSION = 2;
 const NO_GROUP_KEY = '';
 
-type PanelView = 'rules' | 'listen' | 'log' | 'settings' | 'help' | 'collections' | 'sessions' | 'pauses' | 'personas' | 'timeTravel' | 'chaos';
+type PanelView = 'rules' | 'listen' | 'log' | 'settings' | 'help' | 'collections' | 'sessions' | 'pauses' | 'personas' | 'timeTravel' | 'proxy' | 'recordings' | 'library' | 'routines' | 'pageTests' | 'chaos';
 
 /** Colunas da tabela do log (guarda a chave, não o texto: o idioma pode mudar com o painel aberto). */
 const LOG_COLUMN_KEYS: TranslationKey[] = [
@@ -545,6 +556,10 @@ function renderGroupMenu(group: RuleGroup): HTMLElement {
     }, createIcon('timer'), t('autoDisable.button')),
     createElement('button', { role: 'menuitem', title: t('panel.groupExport'), onclick: runMenuAction(() => void exportRules(group.id)) },
       createIcon('upload', { tone: 'outgoing' }), t('panel.groupMenuExport')),
+    createElement('button', { role: 'menuitem', 'data-action': 'group-test-code', onclick: runMenuAction(() => openGroupTestCodeExport(group, rules)) },
+      createIcon('code', { tone: 'outgoing' }), t('testCode.groupMenu')),
+    createElement('button', { role: 'menuitem', 'data-action': 'group-share-link', onclick: runMenuAction(() => shareGroupByLink(group, rules)) },
+      createIcon('share', { tone: 'outgoing' }), t('share.groupMenu')),
     createElement('hr'),
     createElement('button', { role: 'menuitem', class: 'is-danger', onclick: runMenuAction(() => void deleteGroup(group)) }, createIcon('trash'), t('panel.groupDelete')),
   );
@@ -617,7 +632,7 @@ function renderRuleList(): void {
   // O filtro olha a regra como os motores a veem ("Só ativas" = regra e grupo ligados).
   const effectiveRules = applyGroupStateToRules(rules, groups);
   const visible = rules.filter((rule, index) =>
-    isRuleMatchingListFilter(effectiveRules[index], listFilter, ruleUsage) && isRuleMatchingSearch(rule, search),
+    isRuleMatchingListFilter(effectiveRules[index], listFilter, ruleUsage) && isRuleMatchingSearch(rule, search) && isRuleShownInDevtools(rule),
   );
 
   // O redesenho troca os elementos: o foco (teclado) volta para o equivalente na lista nova.
@@ -829,6 +844,11 @@ function getRailItem(view: PanelView): HTMLButtonElement | null {
 const VIEW_LABEL_KEYS: Record<PanelView, TranslationKey> = {
   rules: 'tab.rules', listen: 'tab.listen', collections: 'tab.collections', sessions: 'tab.sessions',
   log: 'tab.log', pauses: 'tab.pauses', settings: 'tab.settings', help: 'tab.help', personas: 'tab.personas', timeTravel: 'tab.timeTravel',
+  proxy: 'tab.proxy',
+  recordings: 'tab.recordings',
+  library: 'tab.library',
+  routines: 'tab.routines',
+  pageTests: 'tab.pageTests',
   chaos: 'tab.chaos',
 };
 
@@ -887,6 +907,8 @@ async function refreshLogTabCount(): Promise<void> {
 let pausedRequestCount = 0;
 /** Abas com viagem no tempo ligada (vem do time-travel-view.ts); 0 = o item nem aparece. */
 let timeTravelTabCount = 0;
+/** Proxy ativo (nome do perfil ou "por regras", vem do proxy-view.ts); undefined = o item nem aparece. */
+let activeProxyLabel: string | undefined;
 /** Modo caos ligado (vem do chaos-view.ts): chamadas alteradas desde que ligou; undefined = desligado. */
 let chaosStatus: { total: number } | undefined;
 
@@ -913,6 +935,7 @@ function renderStatusBar(): void {
     pausedRequestCount > 0 ? linkItem('status-bar-paused', 'pauses', t('statusBar.paused', { count: pausedRequestCount })) : '',
     linkItem('status-bar-hits', 'log', t('statusBar.changedResponses', { count: hitLogCount })),
     timeTravelTabCount > 0 ? linkItem('status-bar-time-travel', 'timeTravel', t('timeTravel.statusActive', { count: timeTravelTabCount })) : '',
+    activeProxyLabel ? linkItem('status-bar-proxy', 'proxy', t('proxy.statusActive', { name: activeProxyLabel })) : '',
     chaosStatus ? linkItem('status-bar-chaos', 'chaos', t('chaos.statusBar', { count: chaosStatus.total })) : '',
   );
 }
@@ -1295,6 +1318,13 @@ function switchView(view: PanelView): void {
   getElementById('collections-view').classList.toggle('hidden', view !== 'collections');
   if (view !== 'collections') flushCollectionsAutoSave();
   getElementById('time-travel-view').classList.toggle('hidden', view !== 'timeTravel');
+  getElementById('proxy-view').classList.toggle('hidden', view !== 'proxy');
+  getElementById('recordings-view').classList.toggle('hidden', view !== 'recordings');
+  getElementById('library-view').classList.toggle('hidden', view !== 'library');
+  if (view !== 'library') flushLibraryAutosave();
+  getElementById('routines-view').classList.toggle('hidden', view !== 'routines');
+  setRoutinesViewVisible(view === 'routines');
+  getElementById('page-tests-view').classList.toggle('hidden', view !== 'pageTests');
   getElementById('chaos-view').classList.toggle('hidden', view !== 'chaos');
   if (view === 'log') void renderLog();
   const params = new URLSearchParams(location.search);
@@ -1328,15 +1358,22 @@ async function exportRules(groupId?: string): Promise<void> {
   const injections = group ? allInjections.filter((injection) => injection.groupId === group.id) : allInjections;
   // Asserções da escuta não têm grupo: vão só na exportação geral (como os ambientes).
   const assertions = group ? undefined : await getTrafficAssertions();
+  // Roteiros de teste (QA) também só na exportação geral; o histórico de execuções fica.
+  const testRoutines = group ? undefined : await getRoutinesForExport();
   // Schemas do mock de GraphQL: só os que as regras exportadas usam.
   const usedSchemaIds = new Set(groupRules.flatMap(getGraphqlSchemaIdsUsedByRule));
   const graphqlSchemas = getCachedGraphqlSchemas().filter((schema) => usedSchemaIds.has(schema.id));
+  // Biblioteca de respostas: a geral leva toda; a de um grupo, só as usadas por referência.
+  const usedLibraryIds = new Set(groupRules.flatMap(getLibraryEntryIdsUsedByRule));
+  const responseLibrary = (await getResponseLibrary()).filter((entry) => !group || usedLibraryIds.has(entry.id));
   const data = {
     format: EXPORT_FORMAT, version: EXPORT_VERSION, exportedAt: new Date().toISOString(), groups: exportedGroups, rules: exportedRules,
     ...(environments?.length ? { environments } : {}),
     ...(injections.length ? { injections } : {}),
     ...(assertions?.length ? { assertions } : {}),
     ...(graphqlSchemas.length ? { graphqlSchemas } : {}),
+    ...(responseLibrary.length ? { responseLibrary } : {}),
+    ...(testRoutines?.length ? { testRoutines } : {}),
   };
   downloadJsonFile(data, group ? `webhuttbr-grupo-${toFileNamePart(group.name)}-${date}.json` : `webhuttbr-regras-${date}.json`);
   const maskedSuffix = isMaskEnabled && exportedRules.some((rule) => rule.curl) ? getMaskedToastSuffix() : '';
@@ -1360,7 +1397,7 @@ async function importRulesFromFile(file: File): Promise<void> {
     }
     const data = parseJsonOrYamlText(text, file.name) as {
       format?: string; rules?: unknown; groups?: RuleGroup[]; environments?: unknown; injections?: unknown; graphqlSchemas?: unknown;
-      assertions?: unknown;
+      assertions?: unknown; responseLibrary?: unknown; testRoutines?: unknown;
     };
     if (isHarFile(data)) {
       await importHarFile(data, file.name);
@@ -1417,9 +1454,21 @@ async function importRulesFromFile(file: File): Promise<void> {
     });
     // Asserções da escuta: conferidas campo a campo, entram no fim com ids novos.
     const dataAssertions: unknown[] = Array.isArray(data.assertions) ? data.assertions : [];
-    const importedAssertions = dataAssertions.flatMap((item) => convertImportedDataToTrafficAssertion(item) ?? []);
+    const assertionIdMap = new Map<string, string>();
+    const importedAssertions = dataAssertions.flatMap((item) => {
+      const assertion = convertImportedDataToTrafficAssertion(item);
+      const originalId = (item as { id?: unknown } | null)?.id;
+      if (assertion && typeof originalId === 'string') assertionIdMap.set(originalId, assertion.id);
+      return assertion ?? [];
+    });
+    // Roteiros de teste: conferidos campo a campo, apontando para os grupos/asserções com ids novos.
+    const dataTestRoutines: unknown[] = Array.isArray(data.testRoutines) ? data.testRoutines : [];
+    const importedTestRoutines = dataTestRoutines.flatMap((item) => {
+      const routine = convertImportedDataToTestRoutine(item);
+      return routine ? [remapRoutineImportedIds(routine, { groupIds: groupIdMap, assertionIds: assertionIdMap })] : [];
+    });
     const skippedCount = dataRules.length - importedRules.length + dataInjections.length - importedInjections.length
-      + dataAssertions.length - importedAssertions.length;
+      + dataAssertions.length - importedAssertions.length + dataTestRoutines.length - importedTestRoutines.length;
     // Ambientes são ADICIONADOS (ids novos); o ativo de quem importa não muda.
     const importedEnvironments = convertImportedDataToEnvironments(data.environments);
     await updateGroups((current) => [...current, ...importedGroups]);
@@ -1427,6 +1476,7 @@ async function importRulesFromFile(file: File): Promise<void> {
     if (importedEnvironments.length) await updateEnvironments((current) => [...current, ...importedEnvironments]);
     if (importedInjections.length) await updateInjections((current) => [...current, ...importedInjections]);
     if (importedAssertions.length) await updateTrafficAssertions((current) => [...current, ...importedAssertions]);
+    if (importedTestRoutines.length) await updateTestRoutines((current) => [...current, ...importedTestRoutines]);
     // Schemas do mock de GraphQL mantêm o id (as regras apontam para ele); o que já existe fica.
     const importedGraphqlSchemas = convertImportedDataToGraphqlSchemas(data.graphqlSchemas);
     if (importedGraphqlSchemas.length) {
@@ -1436,11 +1486,20 @@ async function importRulesFromFile(file: File): Promise<void> {
         return added.length ? [...current, ...added] : current;
       });
     }
+    // Biblioteca de respostas: mantém o id (as regras apontam para ele); a entrada que já existe fica.
+    const importedLibrary = convertImportedDataToLibraryEntries(data.responseLibrary);
+    if (importedLibrary.length) {
+      await updateResponseLibrary((current) => {
+        const existingIds = new Set(current.map((entry) => entry.id));
+        return [...current, ...importedLibrary.filter((entry) => !existingIds.has(entry.id))];
+      });
+    }
     showToast(
       t('panel.importDone', { rules: importedRules.length, groups: importedGroups.length })
         + (importedEnvironments.length ? ` ${t('panel.importEnvironments', { count: importedEnvironments.length })}` : '')
         + (importedInjections.length ? ` ${t('injection.importDone', { count: importedInjections.length })}` : '')
         + (importedAssertions.length ? ` ${t('assertions.importDone', { count: importedAssertions.length })}` : '')
+        + (importedTestRoutines.length ? ` ${t('routines.importDone', { count: importedTestRoutines.length })}` : '')
         + (skippedCount > 0 ? ` ${t('panel.importSkipped', { count: skippedCount })}` : ''),
       skippedCount > 0 ? 'error' : 'ok',
     );
@@ -1504,6 +1563,7 @@ async function importHarFile(data: unknown, fileName: string): Promise<void> {
 /** Nome do app de origem no toast e no relatório (nome próprio: não traduz). */
 const EXTERNAL_APP_NAMES: Record<ExternalImportFormat, string> = {
   requestly: 'Requestly', modheader: 'ModHeader', charles: 'Charles', postman: 'Postman', openapi: 'OpenAPI',
+  insomnia: 'Insomnia',
 };
 
 /**
@@ -1576,6 +1636,14 @@ async function showPanelTarget(params: URLSearchParams, options: { isInitialLoad
   const ruleId = params.get('rule');
   const newForTab = params.get('newForTab');
   const view = params.get('view');
+  // Link de cenário compartilhado (site → service worker): mostra o que vem e pergunta, por cima da aba Regras.
+  if (params.has('sharedImport')) {
+    switchView('rules');
+    history.replaceState(null, '', location.pathname);
+    if (options.isInitialLoad) renderEmptyEditor();
+    void openPendingSharedScenarioImport();
+    return;
+  }
   // Boas-vindas (instalação) e galeria de cenários (popup) abrem por cima da aba Regras.
   if (params.has('welcome') || params.has('scenarios')) {
     switchView('rules');
@@ -1586,7 +1654,7 @@ async function showPanelTarget(params: URLSearchParams, options: { isInitialLoad
     return;
   }
   if (view === 'listen' || view === 'log' || view === 'settings' || view === 'help' || view === 'collections' || view === 'sessions'
-    || view === 'pauses' || view === 'personas' || view === 'timeTravel' || view === 'chaos') {
+    || view === 'pauses' || view === 'personas' || view === 'timeTravel' || view === 'proxy' || view === 'recordings' || view === 'library' || view === 'routines' || view === 'pageTests' || view === 'chaos') {
     switchView(view);
     if (options.isInitialLoad) renderEmptyEditor();
     // Notificação de asserção: abre a Escuta já na requisição que falhou.
@@ -1597,6 +1665,7 @@ async function showPanelTarget(params: URLSearchParams, options: { isInitialLoad
     if (params.has('tab') && Number.isInteger(targetTabId)) {
       if (view === 'timeTravel') void selectTimeTravelTab(targetTabId);
       else if (view === 'personas') void selectPersonasTab(targetTabId);
+      else if (view === 'pageTests') void selectPageTestsTab(targetTabId);
     }
     return;
   }
@@ -1639,6 +1708,15 @@ async function openScenarioGalleryForTab(tabId?: string | null): Promise<void> {
   });
 }
 
+/** Grupo criado por um atalho (Corrigir CORS, Bloquear rastreadores, Imagens atrasadas): abre a 1ª regra. */
+function showQuickFixRules(firstRuleId: string): void {
+  void (async () => {
+    [rules, groups] = await Promise.all([getRules(), getGroups()]);
+    if (await selectRule(firstRuleId)) switchView('rules');
+    renderRuleList();
+  })();
+}
+
 const WELCOME_ACTIONS: WelcomeActions = {
   onOpenScenarios: () => void openScenarioGalleryForTab(),
   onRecordTraffic: () => switchView('listen'),
@@ -1651,6 +1729,7 @@ const WELCOME_ACTIONS: WelcomeActions = {
  */
 function redrawPanelInCurrentLanguage(): void {
   translateStaticElements();
+  renderDevtoolsRulesHelp();
   redrawMadeByCredit();
   void renderGlobalToggle();
   void renderEnvironmentSelector();
@@ -1672,6 +1751,10 @@ function redrawPanelInCurrentLanguage(): void {
   renderHelpView();
   redrawBreakpointView();
   redrawTimeTravelView();
+  void redrawProxyView();
+  redrawRecordingsView();
+  redrawRoutinesView();
+  redrawPageTestsView();
   redrawChaosView();
 }
 
@@ -1834,6 +1917,8 @@ async function initPanel(): Promise<void> {
     translateStaticElements(); // também revela a página (sem ela, ficaria escondida)
   }
   insertIconsFromDataAttributes();
+  // Aba "WebHuttBr" do DevTools: compacta e presa à aba inspecionada (sem efeito no painel comum).
+  initDevtoolsMode({ onInspectedPageChanged: () => renderRuleList() });
   // Crédito "com ♥ de Starley - Mestre Jedi" + café + versão, à direita da barra de status.
   getElementById('made-by').replaceWith(createMadeByCredit());
   initRuleFilterChips();
@@ -1928,6 +2013,7 @@ async function initPanel(): Promise<void> {
     onCreateRule: (partial) => void openNewRuleFromPartial(partial, 'panel.ruleFromCapture'),
     onExchangeCountChanged: setListenTabCount,
     onAssertionFailureCountChanged: setListenTabAssertionFailures,
+    fixedTabId: getDevtoolsInspectedTabId(),
   });
   initTrafficSearchView({ showListenView: () => switchView('listen') });
   initListenBugReportButton();
@@ -1939,11 +2025,16 @@ async function initPanel(): Promise<void> {
   // Sem await: o layout da aba é montado na hora; só o estado da gravação chega depois.
   void initSessionsView();
   void initPersonasView(getElementById('personas-view'));
+  void initRoutinesView();
   void initFeatureFlagsPanel();
   initTimeTravelView({ onActiveTabCountChanged: (count) => { timeTravelTabCount = count; renderStatusBar(); } });
+  initProxyView({ onActiveProxyChanged: (label) => { activeProxyLabel = label; renderStatusBar(); } });
+  void initResponseLibraryView();
+  initPageTestsView({ onRulesCreated: showQuickFixRules, onActiveTabCountChanged: (count) => setViewTabCount('pageTests', count, 'pageTests.statusActive') });
   void initChaosView({ onStatusChanged: (status) => { chaosStatus = status; renderStatusBar(); } });
   watchAutoDisableNotices();
   await initCollectionsView({ onCreateRule: (partial) => void openNewRuleFromPartial(partial, 'collections.ruleFromRequest') });
+  void initRecordingsView();
   void refreshLogTabCount();
   void getListenState().then((state) => setListenTabRecording(state.active));
   // Menu "⋯" do grupo: fecha com clique fora ou Esc.
@@ -1957,7 +2048,8 @@ async function initPanel(): Promise<void> {
   await renderGlobalToggle();
   // Lido antes de restaurar o rascunho: a restauração reescreve a URL.
   const params = new URLSearchParams(location.search);
-  const isDraftRestored = await restoreEditorDraft({ keepCurrentView: params.has('view') });
+  // No DevTools o rascunho fica com o painel comum (os dois editariam a mesma edição).
+  const isDraftRestored = !isDevtoolsMode() && await restoreEditorDraft({ keepCurrentView: params.has('view') });
   renderRuleList();
   // Com o rascunho de volta, só troca de regra se o destino pedir (e aí pergunta se descarta).
   if (!isDraftRestored || params.has('rule') || params.has('new') || params.has('newForTab') || params.has('view')
@@ -1965,7 +2057,8 @@ async function initPanel(): Promise<void> {
     void showPanelTarget(params, { isInitialLoad: !isDraftRestored });
   }
   initKeyboardShortcuts();
-  listenForPanelTargetMessages((await chrome.tabs.getCurrent())?.id);
+  // O popup reaproveita o painel aberto numa aba; o do DevTools não é aba e não responde.
+  if (!isDevtoolsMode()) listenForPanelTargetMessages((await chrome.tabs.getCurrent())?.id);
   // Por último e sem await: contagem de uso e lixeira chegam depois e redesenham a lista (esperar antes
   // atrasaria o storage.onChanged, e uma regra gravada nesse meio-tempo não apareceria).
   void refreshRuleUsage();
@@ -2117,6 +2210,8 @@ function initCommandPaletteAndCurlImport(): void {
   document.getElementById('paste-curl')?.addEventListener('click', () => void openCurlImportDialog(curlImportOptions));
   initCurlPasteShortcut(curlImportOptions);
   registerToolCommands();
+  registerExportShareCommands();
+  initQuickFixes({ onRulesCreated: showQuickFixRules });
   // Busca do topo: começar com ">" vira modo de comando (abre a paleta com o resto do texto, como no VS Code).
   // Captura: roda antes do filtro de regras, que não chega a ver o ">".
   getElementById<HTMLInputElement>('rule-search').addEventListener('input', (e) => {

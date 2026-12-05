@@ -82,10 +82,23 @@ async function storeExchange(exchange: CapturedExchange, bodies: CapturedExchang
 }
 
 /** Troca vinda do content script (motor página). Confere de novo se a escuta vale para a aba. */
-export async function savePageCapture(tabId: number, capture: PageCapturePayload): Promise<void> {
+export async function savePageCapture(tabId: number, capture: PageCapturePayload, senderOrigin?: string): Promise<void> {
   if (!isListeningOnTab(await getCachedListenState(), tabId, 'page')) return;
   const id = crypto.randomUUID();
-  await storeExchange({ ...capture.exchange, id, tabId }, { id, ...capture.bodies });
+  // Origem do frame que chamou (diagnóstico de CORS): vem do navegador, não do payload da página.
+  const pageOrigin = getHttpOrigin(senderOrigin);
+  await storeExchange({ ...capture.exchange, id, tabId, ...(pageOrigin ? { pageOrigin } : {}) }, { id, ...capture.bodies });
+}
+
+/** Origem http(s) de uma URL ou origem; undefined para o resto (about:, null, extensão). */
+function getHttpOrigin(url: string | undefined): string | undefined {
+  if (!url) return undefined;
+  try {
+    const parsed = new URL(url);
+    return /^https?:$/.test(parsed.protocol) ? parsed.origin : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -177,7 +190,7 @@ function joinPostDataEntries(entries: { bytes?: string }[] | undefined): string 
   return encodeBytesToBase64(joined);
 }
 
-function createPendingRequest(tabId: number, request: NetworkRequest, type: string | undefined): PendingNetworkRequest {
+function createPendingRequest(tabId: number, request: NetworkRequest, type: string | undefined, documentUrl?: string): PendingNetworkRequest {
   const isProtobufRequest = isProtobufContentType(getContentTypeHeader(convertHeaderObjectToEntries(request.headers)));
   return {
     createdAt: Date.now(),
@@ -189,6 +202,7 @@ function createPendingRequest(tabId: number, request: NetworkRequest, type: stri
       source: 'cdp',
       resourceType: (type ?? 'other').toLowerCase(),
       startedAt: Date.now(),
+      ...(getHttpOrigin(documentUrl) ? { pageOrigin: getHttpOrigin(documentUrl) } : {}),
       request: {
         url: request.url,
         method: request.method,
@@ -237,7 +251,7 @@ async function getProtobufRequestBodyBase64(tabId: number, requestId: string, pe
 async function finishPendingRequest(
   tabId: number,
   requestId: string,
-  options: { encodedDataLength?: number; errorText?: string },
+  options: { encodedDataLength?: number; errorText?: string; corsError?: CapturedExchange['corsError'] },
 ): Promise<void> {
   const key = getPendingKey(tabId, requestId);
   const pending = pendingRequests.get(key);
@@ -248,6 +262,7 @@ async function finishPendingRequest(
   exchange.durationMs = Date.now() - exchange.startedAt;
   if (pending.extraRequestHeaders) exchange.request.headers = convertHeaderObjectToEntries(pending.extraRequestHeaders);
   if (options.errorText) exchange.error = options.errorText;
+  if (options.corsError) exchange.corsError = options.corsError;
 
   const appliedRule = appliedRuleByNetworkId.get(requestId);
   if (appliedRule) {
@@ -328,7 +343,10 @@ export async function processNetworkEvent(tabId: number, method: string, params:
         pendingRequests.delete(key);
         await storeExchange(previous.exchange, { id: previous.exchange.id, requestBody: previous.requestBody });
       }
-      const pending = createPendingRequest(tabId, request, params.type as string | undefined);
+      // Preflight (OPTIONS do navegador): o documentURL dele é a própria API, não a página.
+      const isPreflight = (params.initiator as { type?: string } | undefined)?.type === 'preflight';
+      const pending = createPendingRequest(tabId, request, isPreflight ? 'preflight' : params.type as string | undefined,
+        isPreflight ? undefined : params.documentURL as string | undefined);
       const earlyHeaders = earlyExtraHeadersByKey.get(key);
       if (earlyHeaders) {
         pending.extraRequestHeaders = earlyHeaders;
@@ -360,9 +378,15 @@ export async function processNetworkEvent(tabId: number, method: string, params:
     case 'Network.loadingFinished':
       await finishPendingRequest(tabId, requestId, { encodedDataLength: params.encodedDataLength as number });
       break;
-    case 'Network.loadingFailed':
-      await finishPendingRequest(tabId, requestId, { errorText: params.errorText as string });
+    case 'Network.loadingFailed': {
+      // Bloqueio de CORS: o navegador diz o motivo exato (MissingAllowOriginHeader, PreflightInvalidStatus…).
+      const cors = params.corsErrorStatus as { corsError?: string; failedParameter?: string } | undefined;
+      await finishPendingRequest(tabId, requestId, {
+        errorText: params.errorText as string,
+        ...(cors?.corsError ? { corsError: { error: cors.corsError, ...(cors.failedParameter ? { failedParameter: cors.failedParameter } : {}) } } : {}),
+      });
       break;
+    }
   }
 }
 

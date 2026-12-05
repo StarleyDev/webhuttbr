@@ -31,6 +31,10 @@ export const BRIDGE_EVENTS = {
   rateLimitCompleted: `${prefix}:rate-limit-completed`,
   /** ISOLATED → MAIN: viagem no tempo desta aba (`{ config }`, null = desligada). */
   timeTravelUpdated: `${prefix}:time-travel-updated`,
+  /** MAIN → ISOLATED: conteúdo atual do arquivo local da regra (vai id da regra e a chamada, nunca o arquivo). */
+  liveFileRequested: `${prefix}:live-file-requested`,
+  /** ISOLATED → MAIN: o conteúdo lido pelo service worker (ou nada: vale a cópia da regra). */
+  liveFileCompleted: `${prefix}:live-file-completed`,
 } as const;
 
 interface OriginalBridgeApis {

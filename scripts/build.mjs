@@ -27,6 +27,12 @@ const entryPoints = {
   'traffic-search-worker': 'src/traffic-search/traffic-search-worker.ts',
   // Viagem no tempo pelo motor CDP: o service worker embrulha com a configuração (Page.addScriptToEvaluateOnNewDocument).
   'time-travel-page': 'src/content/time-travel-cdp.ts',
+  // Aba "WebHuttBr" no DevTools: a página do devtools_page só cria o painel (panel.html preso à aba).
+  devtools: 'src/devtools/devtools.ts',
+  // Link de cenário compartilhado: só na página /importar do site (web.huttbr.com).
+  'content-share-import': 'src/content/share-import.ts',
+  // Testes da página (pseudo-localização, RTL, placeholder de imagem): injetado só nas abas com teste ligado.
+  'page-tests': 'src/content/page-tests-dom.ts',
 };
 
 /** @type {esbuild.BuildOptions} */
@@ -45,6 +51,13 @@ const options = {
   sourcemap: isWatch ? 'inline' : false,
   logLevel: 'info',
 };
+
+/**
+ * Editor de código (CodeMirror 6): bundle à parte, minificado (o CodeMirror sem minificar passa de
+ * 1 MB), que o painel só carrega quando um campo de código aparece (src/panel/code-field.ts).
+ */
+/** @type {esbuild.BuildOptions} */
+const codeEditorOptions = { ...options, entryPoints: { 'code-editor': 'src/code-editor/code-editor.ts' }, minify: !isWatch };
 
 /**
  * Acrescenta `?v=<hash do arquivo>` às imagens de icons/ referenciadas nos HTML.
@@ -87,6 +100,9 @@ if (isWatch) {
     plugins: [{ name: 'copy-static', setup: (b) => b.onEnd(copyStaticFiles) }],
   });
   await ctx.watch();
+  const codeEditorContext = await esbuild.context(codeEditorOptions);
+  await codeEditorContext.watch();
 } else {
   await esbuild.build(options);
+  await esbuild.build(codeEditorOptions);
 }

@@ -6,7 +6,9 @@ import { getBreakpointPauses } from './breakpoint-pauses';
 import { getCurrentCdpStatus, reconcileCdpAttachments, resolveBreakpointPause, resumeCdpEngine } from './cdp-engine';
 import { executeCurlRequest } from './curl-executor';
 import { runRuleScriptForTab } from './script-runner';
+import { getLiveFileContentForTab, refreshLiveFileNow } from './live-files';
 import { openPanelWithTarget } from './panel-opener';
+import { openSharedScenarioImport } from './shared-scenario-import';
 import { clearAssertionFailuresForTab, resetHitCountForTab, saveRuleHit, setGlobalBadgeForSettings } from './hit-log';
 import { addRulesChangeListener, getCachedChaosConfig, getCachedRules, getCachedSettings } from './rules-cache';
 import {
@@ -14,12 +16,15 @@ import {
   startSessionRecording, stopSessionRecording, stopSessionRecordingOnClosedTab,
 } from './session-recorder';
 import './page-injections';
+import './page-tests';
 import { getPageTimeTravelForTab } from './time-travel';
 import './commands';
 import './first-run';
+import './proxy-manager';
 import { startServiceWorkerLanguageSync } from './service-worker-language';
 import { getCrudResourceItems, resetCrudResource, runCrudRequestForTab, saveCrudResourceItems } from './crud-store';
 import { checkRuleRateLimitForTab } from './rate-limiter';
+import { startBrowserSync } from './browser-sync';
 import './chaos-mode';
 import './auto-disable-timers';
 import './assertion-notifier';
@@ -30,6 +35,8 @@ void chrome.storage.session.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
 
 // Mensagens de erro do SW (código JS, sandbox…) no idioma escolhido, não no do navegador.
 startServiceWorkerLanguageSync();
+// Sincronizar entre computadores (chrome.storage.sync): só age com a opção ligada nas Configurações.
+startBrowserSync();
 
 /** Avisa os content scripts de todas as abas que a escuta mudou. */
 async function sendListenStateToTabs(state: ListenState): Promise<void> {
@@ -102,7 +109,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
     }
     case 'saveCapturedExchange': {
       const tabId = sender.tab?.id;
-      if (tabId !== undefined) void savePageCapture(tabId, message.capture);
+      if (tabId !== undefined) void savePageCapture(tabId, message.capture, sender.origin);
       return false;
     }
     case 'saveCapturedStream': {
@@ -156,6 +163,16 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       if (message.type === 'resetCrudResource') return respondWith(resetCrudResource(message.ruleId, message.crud));
       return respondWith(saveCrudResourceItems(message.ruleId, message.crud, message.items));
     }
+    case 'openSharedScenarioImport':
+      return respondWith(openSharedScenarioImport(message.payload, sender.url));
+    case 'getLiveFileContent': {
+      const tabId = sender.tab?.id;
+      if (tabId === undefined) return false;
+      return respondWith(getLiveFileContentForTab(tabId, message.ruleId, message.hitCount));
+    }
+    case 'refreshLiveFile':
+      if (!sender.url?.startsWith(chrome.runtime.getURL(''))) return false;
+      return respondWith(refreshLiveFileNow(message.fileId));
   }
 });
 

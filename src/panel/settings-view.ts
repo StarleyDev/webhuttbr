@@ -16,6 +16,8 @@ import type { Language, PaletteId, PrivacySettings } from '../shared/types';
 import { createEnvironmentsSection } from './environments-settings';
 import { createSettingsCard } from './settings-card';
 import { registerCommandProvider, type PaletteCommand } from './command-registry';
+import { createBrowserSyncSection, initBrowserSyncSection } from './browser-sync-section';
+import { createProjectFolderSection, initProjectFolderSync } from './project-folder-section';
 
 /** Linha de opção: o texto à esquerda e o controle (checkbox, select) à direita. */
 function createSettingsOptionRow(text: Node, control: HTMLElement, tag: 'label' | 'div' = 'label'): HTMLElement {
@@ -125,6 +127,7 @@ const PERMISSION_TEXT_KEYS: Record<OptionalPermission, { name: TranslationKey; d
   offscreen: { name: 'permissions.offscreenName', description: 'permissions.offscreenDescription' },
   userScripts: { name: 'permissions.userScriptsName', description: 'permissions.userScriptsDescription' },
   cookies: { name: 'permissions.cookiesName', description: 'permissions.cookiesDescription' },
+  webRequestAuthProvider: { name: 'permissions.proxyAuthName', description: 'permissions.proxyAuthDescription' },
   alarms: { name: 'permissions.alarmsName', description: 'permissions.alarmsDescription' },
   notifications: { name: 'permissions.notificationsName', description: 'permissions.notificationsDescription' },
 };
@@ -193,6 +196,8 @@ export async function renderSettingsView(): Promise<void> {
       createElement('h2', { class: 'settings-page-title' }, t('tab.settings')),
       createPrivacySection(privacy),
       createEnvironmentsSection(),
+      createProjectFolderSection(),
+      createBrowserSyncSection(),
       createRuleUsageSection(),
       createPermissionsSection(permissionStates),
       createLanguageSection(savedLanguage, onLanguageAppliedInPanel),
@@ -217,6 +222,9 @@ export function initSettingsView(onLanguageApplied: () => void): void {
   // Permissão concedida ou revogada (aqui, no editor ou em chrome://extensions): atualiza o status.
   watchOptionalPermissionChanges(() => void renderSettingsView());
   registerCommandProvider('settings.appearance', buildAppearanceCommands);
+  // Regras como código (.webhutt/) e sincronizar entre computadores: estado, automático e comandos.
+  initProjectFolderSync();
+  initBrowserSyncSection();
 }
 
 // ───────────────────────────── paleta de comandos ─────────────────────────────

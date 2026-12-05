@@ -1,6 +1,7 @@
 import { createAutoDisableMenuButton } from './auto-disable-menu';
 import { createAutoDisableBadge } from '../shared/auto-disable-badge';
 import { getDomainPatternFromUrl, getWildcardDomainPattern } from '../shared/domain-scope';
+import { openRuleTestCodeExport, shareRuleByLink } from './export-share-actions';
 import { createElement } from '../shared/dom';
 import { createIcon, type IconName } from '../shared/icons';
 import { showPromptDialog } from '../shared/app-dialog';
@@ -235,6 +236,7 @@ function renderResponseEditor(
         isScriptAllowed: true,
         isGraphqlSchemaAllowed: draft.mode === 'mock',
         getScriptTestInput: () => getScriptTestInput(draft, 1, attachRuntimeVariables),
+        getLibrarySaveFields: () => ({ status: draft.response.status, headers: draft.response.headers }),
       }),
       renderTemplatesToggle(draft, commitDraftChange),
     ),
@@ -526,6 +528,14 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
       createElement('button', {
         class: 'btn editor-compare-button', title: t('editor.compareTitle'), 'aria-label': t('editor.compare'), onclick: showRulePreview,
       }, createIcon('panel'), renderActionLabel(t('editor.compare'))),
+      createElement('button', {
+        class: 'btn', 'data-action': 'rule-test-code', title: t('testCode.editorButtonTitle'), 'aria-label': t('testCode.editorButton'),
+        onclick: () => openRuleTestCodeExport(draft),
+      }, createIcon('code', { tone: 'outgoing' }), renderActionLabel(t('testCode.editorButton'))),
+      createElement('button', {
+        class: 'btn', 'data-action': 'rule-share-link', title: t('share.editorButtonTitle'), 'aria-label': t('share.editorButton'),
+        onclick: () => void shareRuleByLink(draft),
+      }, createIcon('share', { tone: 'outgoing' }), renderActionLabel(t('share.editorButton'))),
       !options.isNew && createElement('button', { class: 'btn btn-danger', onclick: options.onDelete }, createIcon('trash'), ` ${t('editor.delete')}`),
     ),
   );

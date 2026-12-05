@@ -7,6 +7,7 @@
  * caminho+query da URL, quantas vezes ela já foi chamada nesta página): a mesma sequência de chamadas dá as
  * mesmas falhas, mesmo com requisições em paralelo chegando em outra ordem.
  */
+import { isMapRemoteRuleId } from './map-remote';
 import { isUrlMatching } from './match';
 import type { Rule } from './types';
 
@@ -201,4 +202,24 @@ export function createChaosPicker(settings: ChaosSettings, engine: Rule['engine'
     const outcome = rollChaosOutcome(settings, random);
     return outcome ? buildChaosRule(outcome, engine) : undefined;
   };
+}
+
+/**
+ * Caos × Map Remote. O Map Remote vira regra sintética no FIM da lista (depois das do usuário):
+ * casar com ele não é "uma regra pegou a chamada", só "a chamada vai para outro host". Então:
+ * - regra do usuário casou → o caos não age (vale a regra);
+ * - só o Map Remote casou → o caos sorteia igual: falha/5xx/429 respondem sem a requisição sair
+ *   (o destino não importa); atraso e truncada continuam indo para o host mapeado (a regra do caos
+ *   leva o redirecionamento do Map Remote);
+ * - o caos não sorteou nada → vale o Map Remote.
+ * `matched` é a regra que o casamento achou (undefined = nenhuma).
+ */
+export function pickChaosOverMatchedRule<T extends Pick<Rule, 'id' | 'request'>, C extends Pick<Rule, 'mode' | 'request'>>(
+  matched: T | undefined,
+  pickChaosRule: (() => C | undefined) | undefined,
+): T | C | undefined {
+  if (matched && !isMapRemoteRuleId(matched.id)) return matched;
+  const chaosRule = pickChaosRule?.();
+  if (!chaosRule) return matched;
+  return matched && chaosRule.mode === 'modify' ? { ...chaosRule, request: matched.request } : chaosRule;
 }

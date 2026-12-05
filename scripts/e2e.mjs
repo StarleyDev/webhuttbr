@@ -46,6 +46,25 @@ async function openEditorStep(page, step) {
   await delay(80);
 }
 
+/**
+ * Campo de código (CodeMirror, src/panel/code-field.ts): espera o editor montar (o bundle carrega sob
+ * demanda) e usa a API do contêiner `[data-code-field]` para trocar o valor como uma digitação.
+ */
+async function waitForCodeField(page, selector) {
+  await page.waitForFunction((sel) => !!document.querySelector(sel)?.querySelector('.cm-editor'), { timeout: 8000 }, selector);
+}
+async function setCodeFieldValue(page, selector, value) {
+  await waitForCodeField(page, selector);
+  await page.evaluate((sel, text) => {
+    const field = document.querySelector(sel).webHuttBrCodeField;
+    field.setValue('');
+    field.insertTextAtCursor(text);
+  }, selector, value);
+}
+async function getCodeFieldValue(page, selector) {
+  return page.evaluate((sel) => document.querySelector(sel)?.webHuttBrCodeField?.getValue() ?? null, selector);
+}
+
 /** Escolhe o filtro da lista pelos chips (os extras ficam atrás de "+N filtros"). */
 async function selectRuleListFilter(page, filter) {
   await page.evaluate((value) => {
@@ -58,8 +77,46 @@ async function selectRuleListFilter(page, filter) {
 // Conexões que chegaram ao servidor de verdade (o mock criado da escuta não pode conectar).
 let wsRealConnections = 0;
 let sseRealConnections = 0;
+// CORS (API em localhost sem liberação), rastreador falso e página dos Testes da página (imagem e fonte contadas).
+let corsPageFontHits = 0;
+let corsTrackerHits = 0;
+function handleCorsAndPageTestRoutes(req, res, url) {
+  if (url.pathname === '/pt-page') {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end('<!doctype html><html lang="pt"><head><title>testes da página</title>'
+      + '<style>@font-face { font-family: Teste; src: url(/pt/font.woff2); } h1 { font-family: Teste, sans-serif; }</style></head>'
+      + '<body><h1 id="h">Salvar</h1><p id="p">Olá <b>mundo</b> 42</p><input id="campo" value="Campo">'
+      + '<code id="codigo">codigo</code><img id="img" src="/pt/img.svg" alt="logo"></body></html>');
+    return true;
+  }
+  if (url.pathname === '/pt/img.svg') {
+    res.writeHead(200, { 'content-type': 'image/svg+xml' });
+    res.end('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="48"><rect width="64" height="48" fill="red"/></svg>');
+    return true;
+  }
+  if (url.pathname === '/pt/font.woff2') {
+    corsPageFontHits++;
+    res.writeHead(200, { 'content-type': 'font/woff2' });
+    res.end('nao-e-fonte');
+    return true;
+  }
+  if (url.pathname === '/cors/api') {
+    // API sem CORS nenhum: GET sem Access-Control-Allow-Origin, OPTIONS com 405.
+    res.writeHead(req.method === 'OPTIONS' ? 405 : 200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, method: req.method }));
+    return true;
+  }
+  if (url.pathname.startsWith('/tracker/')) {
+    corsTrackerHits++;
+    res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
+    res.end('{"tracked":true}');
+    return true;
+  }
+  return false;
+}
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
+  if (handleCorsAndPageTestRoutes(req, res, url)) return;
   if (url.pathname === '/session-page') {
     // Página da gravação de sessão: senha, CPF no texto e um botão que faz fetch e console.error.
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
@@ -103,6 +160,35 @@ const server = http.createServer((req, res) => {
     res.end(JSON.stringify({ toggles: [
       { name: 'new-ui', enabled: true, impressionData: false, impression_data: false, variant: { name: 'blue', enabled: true, feature_enabled: true } },
     ] }));
+  } else if (url.pathname === '/analytics-page') {
+    // Inspetor de analytics: página "com" GA4 (o caminho /g/collect vale em qualquer domínio, como no GTM do servidor).
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end('<!doctype html><title>analytics</title><h1>Loja</h1>');
+  } else if (url.pathname === '/g/collect') {
+    // Imita o coletor do GA4: 204; `en=erro_teste` responde 500 (disparo com falha).
+    req.resume();
+    req.on('end', () => {
+      res.writeHead(url.searchParams.get('en') === 'erro_teste' ? 500 : 204, { 'access-control-allow-origin': '*' });
+      res.end();
+    });
+  } else if (url.pathname === '/api/whoami') {
+    // JWT: devolve o que o servidor recebeu no Authorization (payload decodificado, sem conferir assinatura).
+    const token = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
+    const [rawHeader, rawPayload, signature] = token.split('.');
+    let decoded = null;
+    try {
+      decoded = { header: JSON.parse(Buffer.from(rawHeader, 'base64url').toString()), payload: JSON.parse(Buffer.from(rawPayload, 'base64url').toString()), signature };
+    } catch { /* sem token */ }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ decoded, expired: decoded ? decoded.payload.exp * 1000 < Date.now() : null }));
+  } else if (url.pathname === '/roteiro-page') {
+    // Roteiros de teste: a página busca os dados ao carregar e mostra o banner se a API falhar.
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end('<!doctype html><title>roteiro</title><div id="banner" hidden>Manutenção</div><script>'
+      + 'fetch("/api/roteiro-dados?token=abc123").then((r) => { if (!r.ok) document.getElementById("banner").hidden = false; });</script>');
+  } else if (url.pathname === '/api/roteiro-dados') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end('{"ok":true}');
   } else if (url.pathname === '/page') {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
     res.end('<!doctype html><title>teste</title><h1 id="t">ORIGINAL</h1>');
@@ -233,6 +319,8 @@ const browser = await puppeteer.launch({
     `--load-extension=${extensionPath}`,
     '--no-first-run',
     '--no-default-browser-check',
+    // Hosts de teste do proxy e do Map Remote (*.webhutt.test → 127.0.0.1): fora do bypass de loopback.
+    '--host-resolver-rules=MAP *.webhutt.test 127.0.0.1',
   ],
 });
 
@@ -843,11 +931,8 @@ try {
   await chipsPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${chipsRule.id}`);
   await delay(500);
   // Cursor entre as aspas do "id": o chip insere ali, não no fim.
-  await chipsPanel.evaluate(() => {
-    const textarea = document.querySelector('.template-chips-area ~ textarea');
-    textarea.focus();
-    textarea.setSelectionRange(8, 8);
-  });
+  await waitForCodeField(chipsPanel, '[data-code-field="body-replace"]');
+  await chipsPanel.evaluate(() => document.querySelector('[data-code-field="body-replace"]').webHuttBrCodeField.setCursorPosition(8));
   // Centraliza o chip: no fim da tela ele fica embaixo da barra fixa de Salvar e o clique cai nela.
   const chipIndex = await chipsPanel.$$eval('.template-chip', (chips) => {
     const index = chips.findIndex((chip) => chip.textContent === '{{uuid}}');
@@ -857,24 +942,16 @@ try {
   await (await chipsPanel.$$('.template-chip'))[chipIndex].click();
   await delay(100);
   const chipsState = await chipsPanel.evaluate(() => ({
-    value: document.querySelector('.template-chips-area ~ textarea').value,
+    value: document.querySelector('[data-code-field="body-replace"]').webHuttBrCodeField.getValue(),
     badge: document.querySelector('.json-live-badge')?.textContent ?? '',
     hint: !!document.querySelector('.template-chips-area .status-warn'),
   }));
   check('UI/editor: chip insere a variável no cursor, selo de JSON e dica de "Usar variáveis"',
     chipsState.value === '{"id": "{{uuid}}"}' && chipsState.badge.includes('JSON válido') && chipsState.hint, JSON.stringify(chipsState));
-  await chipsPanel.evaluate(() => {
-    const textarea = document.querySelector('.template-chips-area ~ textarea');
-    textarea.value = '{"id": ';
-    textarea.dispatchEvent(new Event('input'));
-  });
+  await setCodeFieldValue(chipsPanel, '[data-code-field="body-replace"]', '{"id": ');
   const invalidBadge = await chipsPanel.$eval('.json-live-badge', (badge) => badge.textContent);
   check('UI/editor: selo muda para JSON inválido ao digitar', invalidBadge.includes('JSON inválido'), invalidBadge);
-  await chipsPanel.evaluate(() => {
-    const textarea = document.querySelector('.template-chips-area ~ textarea');
-    textarea.value = '{"user": {"name": "Ana"}, "price": 99}';
-    textarea.dispatchEvent(new Event('input'));
-  });
+  await setCodeFieldValue(chipsPanel, '[data-code-field="body-replace"]', '{"user": {"name": "Ana"}, "price": 99}');
   await chipsPanel.click('.pm-send');
   await delay(800);
   await chipsPanel.evaluate(() => {
@@ -1549,23 +1626,18 @@ try {
       scriptPreview.summary.includes('200 → 202') && scriptPreview.lines.some((line) => line.startsWith('diff-added') && line.includes('"total": 12')),
       JSON.stringify(scriptPreview));
     // Erro no código: o Testar mostra a mensagem.
-    await scriptPanel.evaluate(() => {
-      const textarea = document.querySelector('textarea.script-code');
-      textarea.value = 'return response.json.naoExiste.campo';
-      textarea.dispatchEvent(new Event('input'));
-    });
+    await setCodeFieldValue(scriptPanel, '[data-code-field="script"]', 'return response.json.naoExiste.campo');
     // Centraliza antes: perto do fim da tela o botão fica embaixo da barra fixa de Salvar.
     await scriptPanel.$eval('.script-test-button', (el) => el.scrollIntoView({ block: 'center' }));
     await scriptPanel.click('.script-test-button');
     await delay(800);
     const scriptTestError = await scriptPanel.$eval('.script-test-status', (el) => ({ text: el.textContent, isError: el.classList.contains('status-error') }));
     check('UI/código JS: erro do código aparece no Testar', scriptTestError.isError && scriptTestError.text.includes('TypeError'), JSON.stringify(scriptTestError));
-    await scriptPanel.evaluate(() => {
-      const textarea = document.querySelector('textarea.script-code');
-      textarea.value = textarea.placeholder;
-      textarea.dispatchEvent(new Event('input'));
-      document.querySelector('details.script-help').open = true;
-    });
+    // O exemplo é o placeholder do editor: aparece quando o campo fica vazio.
+    await setCodeFieldValue(scriptPanel, '[data-code-field="script"]', '');
+    const scriptExample = await scriptPanel.$eval('[data-code-field="script"] .cm-placeholder', (el) => el.textContent);
+    await setCodeFieldValue(scriptPanel, '[data-code-field="script"]', scriptExample);
+    await scriptPanel.evaluate(() => { document.querySelector('details.script-help').open = true; });
     // Centraliza antes: perto do fim da tela o botão fica embaixo da barra fixa de Salvar.
     await scriptPanel.$eval('.script-test-button', (el) => el.scrollIntoView({ block: 'center' }));
     await scriptPanel.click('.script-test-button');
@@ -1595,7 +1667,10 @@ try {
     await injPanel.click('.injection-editor .editor-title-input', { clickCount: 3 });
     await injPanel.keyboard.type('Título vermelho');
     await injPanel.type('.injection-pattern', '/page?inj=');
-    await injPanel.type('.injection-code', '#t { color: rgb(255, 0, 0) !important; }');
+    // Digitação de verdade no editor de código (os colchetes que ele fecha sozinho são pulados ao digitar).
+    await waitForCodeField(injPanel, '[data-code-field="injection"]');
+    await injPanel.click('[data-code-field="injection"] .cm-content');
+    await injPanel.keyboard.type('#t { color: rgb(255, 0, 0) !important; }');
     // Sair do campo dispara o salvamento; o editor pode ser redesenhado, então não clica num nó dele.
     await injPanel.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined));
     await delay(1600);
@@ -1793,7 +1868,8 @@ try {
     const ruleEditorState = await importPanel.evaluate(() => ({
       rulesVisible: !document.getElementById('rules-view').classList.contains('hidden'),
       url: document.querySelector('#editor-container .pm-url')?.value ?? '',
-      text: [...document.querySelectorAll('#editor-container textarea')].map((area) => area.value).join(' '),
+      text: [...document.querySelectorAll('#editor-container textarea'), ...document.querySelectorAll('#editor-container [data-code-field]')]
+        .map((area) => area.webHuttBrCodeField?.getValue() ?? area.value).join(' '),
     }));
     check('coleções: "Criar regra" abre o editor com a URL e o body da última resposta',
       ruleEditorState.rulesVisible && ruleEditorState.url === `${origin}/api/data` && ruleEditorState.text.includes('Ana'),
@@ -2145,7 +2221,7 @@ try {
     })));
     const grantedRows = await readPermissionRows();
     check('permissões/Configurações: lista offscreen e userScripts como concedidas (cookies ainda não)',
-      grantedRows.map((row) => `${row.permission}:${row.status}:${row.button}`).join() === 'offscreen:Concedida:Revogar,userScripts:Concedida:Revogar,cookies:Não concedida:Conceder,alarms:Não concedida:Conceder,notifications:Não concedida:Conceder',
+      grantedRows.map((row) => `${row.permission}:${row.status}:${row.button}`).join() === 'offscreen:Concedida:Revogar,userScripts:Concedida:Revogar,cookies:Não concedida:Conceder,webRequestAuthProvider:Não concedida:Conceder,alarms:Não concedida:Conceder,notifications:Não concedida:Conceder',
       JSON.stringify(grantedRows));
     await (await settingsPanel.$('#permissions-settings')).screenshot({ path: path.join(screenshotDir, 'configuracoes-permissoes.png') });
     // Uma injeção JS registrada, para ver o service worker desfazer e refazer o registro com a permissão.
@@ -2880,8 +2956,8 @@ try {
     const gallery = await welcomePanel.evaluate(() => ({
       welcomeOpen: !!document.querySelector('dialog.welcome-dialog'),
       openDialogs: document.querySelectorAll('dialog[open]').length,
-      cards: document.querySelectorAll('.scenario-card').length,
-      icons: document.querySelectorAll('.scenario-card svg.icon').length,
+      cards: document.querySelectorAll('.scenario-card[data-scenario]').length,
+      icons: document.querySelectorAll('.scenario-card[data-scenario] svg.icon').length,
     }));
     const welcomeDismissed = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.welcomeDismissed'))['webhutt.welcomeDismissed']);
     check('boas-vindas: "Comece por um cenário pronto" fecha a tela (não volta) e abre a galeria com 10 cenários',
@@ -4302,9 +4378,9 @@ try {
     await openEditorStep(brPanel, 'response');
     await brPanel.$eval('details.br-data-menu > summary', (summary) => { summary.scrollIntoView({ block: 'center' }); summary.click(); });
     await delay(150);
+    await waitForCodeField(brPanel, '[data-code-field="body-replace"]');
     await brPanel.evaluate(() => {
-      const textarea = document.querySelector('.body-generator-tools ~ textarea');
-      textarea.setSelectionRange(9, 9);
+      document.querySelector('[data-code-field="body-replace"]').webHuttBrCodeField.setCursorPosition(9);
       const label = document.querySelector('.br-data-label');
       label.value = 'cliente';
       label.dispatchEvent(new Event('input'));
@@ -4313,7 +4389,7 @@ try {
     await brPanel.click('[data-br-variable="cpf.formatado"]');
     await delay(150);
     const brMenuState = await brPanel.evaluate(() => ({
-      value: document.querySelector('.body-generator-tools ~ textarea').value,
+      value: document.querySelector('[data-code-field="body-replace"]').webHuttBrCodeField.getValue(),
       chips: document.querySelectorAll('.br-data-chip').length,
       title: document.querySelector('[data-br-variable="cnpj.formatado"]')?.title ?? '',
       open: document.querySelector('details.br-data-menu').open,
@@ -4423,7 +4499,7 @@ try {
     await delay(200);
     const accepted = await aiPanel.evaluate(() => ({
       dialog: !!document.querySelector('dialog.ai-mock-dialog'),
-      value: document.querySelector('.body-generator-tools ~ textarea').value,
+      value: document.querySelector('[data-code-field="body-replace"]').webHuttBrCodeField.getValue(),
       badge: document.querySelector('.json-live-badge')?.textContent ?? '',
     }));
     check('UI/IA: "Usar este JSON" fecha a janela e põe o JSON no body (selo de JSON válido)',
@@ -5125,7 +5201,7 @@ try {
     const wide = await readLayout();
     await layoutPanel.screenshot({ path: path.join(screenshotDir, 'layout-novo-1400.png') });
     check('layout: barra lateral de ícones (76 px) com as áreas, Regras marcada e sem abas no topo; busca no topo',
-      wide.railWidth === 76 && wide.railLeft === 0 && wide.railViews === 'rules,listen,collections,sessions,personas,log,timeTravel,chaos,settings,help'
+      wide.railWidth === 76 && wide.railLeft === 0 && wide.railViews === 'rules,listen,collections,recordings,library,sessions,personas,log,timeTravel,proxy,routines,pageTests,chaos,settings,help'
         && wide.railCurrent === 'rules' && wide.topTabs === 0 && wide.searchInTopbar, JSON.stringify(wide));
     check('layout: editor em 5 etapas, só a Resposta aberta, ponto nas etapas configuradas e ações no cabeçalho (sem rodapé fixo)',
       wide.steps === 'Quando|Requisição|Resposta|Sequência|Avançado' && wide.visiblePanels.join() === 'response'
@@ -5170,18 +5246,13 @@ try {
     await layoutPanel.waitForSelector('.live-preview .rule-preview pre.diff', { timeout: 5000 }).catch(() => undefined);
     const readPreviewDiff = () => layoutPanel.$$eval('.live-preview .rule-preview pre.diff > div', (lines) => lines.map((line) => `${line.className}|${line.textContent}`));
     const diffBefore = await readPreviewDiff();
-    await layoutPanel.evaluate(() => {
-      const textarea = document.querySelector('[data-step-panel="response"] .template-chips-area ~ textarea');
-      textarea.focus();
-      textarea.value = '{"user": {"name": "Caio"}, "price": 10}';
-      textarea.dispatchEvent(new Event('input'));
-    });
+    await setCodeFieldValue(layoutPanel, '[data-step-panel="response"] [data-code-field="body-replace"]', '{"user": {"name": "Caio"}, "price": 10}');
     await delay(500);
     const diffAfter = await readPreviewDiff();
-    const focusAfterLiveUpdate = await layoutPanel.evaluate(() => document.activeElement?.tagName);
+    const focusAfterLiveUpdate = await layoutPanel.evaluate(() => (document.activeElement?.classList.contains('cm-content') ? 'EDITOR' : document.activeElement?.tagName));
     check('layout: prévia ao vivo atualiza o antes × depois a cada alteração, sem tirar o foco do campo',
       diffBefore.some((line) => line.startsWith('diff-added') && line.includes('Bia'))
-        && diffAfter.some((line) => line.startsWith('diff-added') && line.includes('Caio')) && focusAfterLiveUpdate === 'TEXTAREA',
+        && diffAfter.some((line) => line.startsWith('diff-added') && line.includes('Caio')) && focusAfterLiveUpdate === 'EDITOR',
       JSON.stringify({ diffBefore, diffAfter, focusAfterLiveUpdate }));
 
     // 1100 px: tudo cabe sem rolagem lateral; Histórico/Duplicar/Comparar ficam só com ícone (com nome acessível).
@@ -5194,7 +5265,7 @@ try {
     await layoutPanel.screenshot({ path: path.join(screenshotDir, 'layout-novo-1100.png') });
     check('layout: em 1100 px sem rolagem lateral, barra lateral e rodapé mantidos, ações compactas com aria-label',
       !narrow.pageOverflow && narrow.railWidth === 76 && narrow.creditBesideVersion && narrow.footerAtBottom
-        && compactActions.join() === 'Histórico,Duplicar,Comparar', JSON.stringify({ narrow, compactActions }));
+        && compactActions.join() === 'Histórico,Duplicar,Comparar,Código de teste,Compartilhar', JSON.stringify({ narrow, compactActions }));
     check('layout: sem erros de JavaScript', layoutErrors.length === 0, layoutErrors.join(' | '));
     await layoutPanel.close();
     await setRules([]);
@@ -5343,8 +5414,8 @@ try {
     const previewDefault = await readPreview();
     const handles = await panePanel.evaluate(() => [...document.querySelectorAll('.pane-resizer[role="separator"]')].map((h) => h.dataset.pane).sort().join());
     await panePanel.screenshot({ path: path.join(screenshotDir, 'ajustes-layout-editor-1400.png') });
-    check('painéis: divisor em todo painel lateral (regras, prévia, Escuta, Coleções, Sessões, Pausas, Ajuda), separator vertical focável com aria-value*, cursor col-resize',
-      handles === 'collectionsList,helpIndex,listenList,livePreview,pausesList,rules,sessionsList'
+    check('painéis: divisor em todo painel lateral (regras, prévia, Escuta, Coleções, Gravações, Sessões, Pausas, Ajuda), separator vertical focável com aria-value*, cursor col-resize',
+      handles === 'collectionsList,helpIndex,libraryList,listenList,livePreview,pausesList,recordingsList,routinesList,rules,sessionsList'
         && previewDefault.role === 'separator' && previewDefault.orientation === 'vertical' && previewDefault.tabIndex === 0
         && previewDefault.cursor === 'col-resize' && previewDefault.label === 'Largura da prévia ao vivo'
         && previewDefault.width === 360 && previewDefault.now === 360 && previewDefault.min === 260 && previewDefault.max > 360 && previewDefault.side,
@@ -5527,6 +5598,2296 @@ try {
     await worker.evaluate(() => chrome.storage.local.remove(['webhutt.paneWidths', 'webhutt.railCollapsed']));
     await panePanel.close();
     await setRules([]);
+  }
+
+  // ── DevTools, analytics e JWT ──
+  // No headless o DevTools não abre (chrome.devtools.panels.create não tem onde desenhar): o painel do DevTools é o próprio
+  // panel.html em modo DevTools, então a página é aberta direto com a aba "inspecionada" na URL — o mesmo endereço que
+  // src/devtools/devtools.ts passa para panels.create (?devtools=1&devtoolsTab=<id>&devtoolsTheme=…).
+  // O Meta Pixel de verdade é https num domínio com HSTS (o servidor local não consegue se passar por ele): o disparo
+  // para facebook.com/tr é respondido por uma regra de mock; o GA4 vai para o /g/collect do servidor de teste.
+  {
+    const devtoolsErrors = [];
+    const b64url = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const jwt = `${b64url({ alg: 'HS256', typ: 'JWT' })}.${b64url({ sub: '42', email: 'ana@exemplo.com', role: 'user', scope: 'read write', iat: nowSeconds - 60, exp: nowSeconds + 3600 })}.assinatura-original`;
+    const inspectedPage = await browser.newPage();
+    await inspectedPage.goto(`${origin}/analytics-page?aba=inspecionada`);
+    const otherPage = await browser.newPage();
+    await otherPage.goto(`${origin}/page?aba=outra-devtools`);
+    const inspectedTabId = await getTabId('aba=inspecionada');
+    const otherTabId = await getTabId('aba=outra-devtools');
+    await setRules([
+      makeRule({ name: 'pixel meta (mock)', mode: 'mock', match: { url: 'https://www.facebook.com/tr/', matchType: 'contains', methods: [] },
+        response: { status: 200, headers: [{ name: 'content-type', value: 'image/gif' }], body: { type: 'replace', content: 'GIF89a' } } }),
+      makeRule({ name: 'só na aba inspecionada', scope: { type: 'tab', tabId: inspectedTabId }, match: { url: '/api/nada-devtools-a', matchType: 'contains', methods: [] } }),
+      makeRule({ name: 'só na outra aba', scope: { type: 'tab', tabId: otherTabId }, match: { url: '/api/nada-devtools-b', matchType: 'contains', methods: [] } }),
+    ]);
+
+    const panel = await browser.newPage();
+    await panel.setViewport({ width: 1400, height: 950 });
+    panel.on('pageerror', (e) => devtoolsErrors.push(e.message));
+    await panel.goto(`chrome-extension://${extensionId}/panel.html?view=listen`);
+    await panel.evaluate(() => new Promise((resolve) => {
+      const open = indexedDB.open('webhutt-capture');
+      open.onupgradeneeded = () => open.transaction.abort();
+      open.onerror = () => resolve();
+      open.onsuccess = () => {
+        const tx = open.result.transaction(['exchanges', 'bodies'], 'readwrite');
+        tx.objectStore('exchanges').clear();
+        tx.objectStore('bodies').clear();
+        tx.oncomplete = () => { open.result.close(); resolve(); };
+      };
+    }));
+    await worker.evaluate(() => chrome.storage.session.set({
+      'webhutt.listenState': { active: true, engine: 'page', scope: { type: 'global' }, startedAt: Date.now() },
+    }));
+    await delay(400);
+    await inspectedPage.reload();
+    await otherPage.reload();
+    await delay(300);
+    await inspectedPage.evaluate(async (token) => {
+      const page = encodeURIComponent(location.href);
+      await fetch(`/g/collect?v=2&tid=G-E2E123&cid=555.777&uid=user-42&dt=Loja&dl=${page}`, {
+        method: 'POST', body: 'en=add_to_cart&epn.value=10&ep.item=camiseta\nen=purchase&ep.transaction_id=T-77&epn.value=10',
+      });
+      await fetch('/g/collect?v=2&tid=G-E2E123&cid=555.777&en=erro_teste', { method: 'POST' });
+      await fetch(`https://www.facebook.com/tr/?id=998877&ev=Purchase&cd[value]=10&cd[currency]=BRL&fbp=fb.1.123.456&dl=${page}`);
+      await fetch('/api/whoami', { headers: { Authorization: `Bearer ${token}` } });
+    }, jwt);
+    await otherPage.evaluate(() => fetch('/api/data?origem=outra-aba-devtools'));
+    await delay(900);
+
+    // Analytics na Escuta do painel: tipo "Analytics", selos, seção com eventos por ferramenta e a falha.
+    await panel.reload();
+    await delay(800);
+    await panel.select('#listen-type-filter', 'analytics');
+    await delay(200);
+    const analyticsList = await panel.evaluate(() => [...document.querySelectorAll('#listen-list .listen-item')].map((item) => ({
+      url: item.querySelector('.listen-item-url')?.textContent ?? '', badge: item.querySelector('.listen-analytics-badge')?.textContent ?? '',
+    })));
+    check('analytics: o tipo "Analytics" da Escuta lista só os disparos (GA4 e Meta Pixel), com o selo da ferramenta',
+      analyticsList.length === 3 && analyticsList.filter((item) => item.badge === 'GA4').length === 2 && analyticsList.some((item) => item.badge === 'Meta Pixel'),
+      JSON.stringify(analyticsList));
+    await panel.click('#listen-analytics-toggle');
+    await panel.waitForSelector('.analytics-row', { timeout: 4000 }).catch(() => undefined);
+    const readAnalyticsRows = () => panel.evaluate(() => [...document.querySelectorAll('#listen-analytics .analytics-row')].map((row) => ({
+      name: row.dataset.eventName, failed: row.classList.contains('is-failed'),
+      params: Object.fromEntries([...row.querySelectorAll('tr[data-param]')].map((tr) => [tr.dataset.param, tr.querySelector('td').textContent])),
+    })));
+    const maskedRows = await readAnalyticsRows();
+    const purchase = maskedRows.find((row) => row.name === 'purchase');
+    const meta = maskedRows.find((row) => row.name === 'Purchase');
+    const isExpanded = await panel.$eval('#listen-analytics-toggle', (button) => button.getAttribute('aria-expanded'));
+    check('analytics: seção lista os eventos (batch do GA4 vira um por linha), parâmetros legíveis e a falha 500',
+      maskedRows.map((row) => row.name).sort().join() === 'Purchase,add_to_cart,erro_teste,purchase'
+        && maskedRows.filter((row) => row.failed).map((row) => row.name).join() === 'erro_teste'
+        && purchase?.params['ep.transaction_id'] === 'T-77' && purchase.params['epn.value'] === '10' && purchase.params.tid === 'G-E2E123'
+        && meta?.params['cd[currency]'] === 'BRL' && isExpanded === 'true',
+      JSON.stringify(maskedRows));
+    check('analytics/LGPD: ids do visitante (cid, uid, fbp) mascarados com a máscara ligada',
+      purchase?.params.cid === '••••••' && purchase.params.uid === '••••••' && meta?.params.fbp === '••••••', JSON.stringify({ purchase, meta }));
+    await panel.click('#listen-analytics .listen-chip[data-analytics-tool="metaPixel"]');
+    await delay(200);
+    const metaOnly = await readAnalyticsRows();
+    check('analytics: chip da ferramenta filtra (Meta Pixel)', metaOnly.length === 1 && metaOnly[0].name === 'Purchase', JSON.stringify(metaOnly));
+    await panel.click('#listen-analytics .listen-chip[data-analytics-tool="all"]');
+    await delay(200);
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.privacy': { maskSensitiveData: false } }));
+    await delay(500);
+    const rawPurchase = (await readAnalyticsRows()).find((row) => row.name === 'purchase');
+    check('analytics/LGPD: com a máscara desligada os ids aparecem', rawPurchase?.params.cid === '555.777' && rawPurchase.params.uid === 'user-42',
+      JSON.stringify(rawPurchase));
+    await panel.evaluate(() => {
+      const row = document.querySelector('#listen-analytics .analytics-row[data-event-name="purchase"]');
+      row.open = true;
+      row.querySelector('[data-action="show-analytics-request"]').click();
+    });
+    await delay(500);
+    const analyticsCard = await panel.evaluate(() => ({
+      tool: document.querySelector('#listen-detail .analytics-card')?.dataset.analyticsTool,
+      events: [...document.querySelectorAll('#listen-detail .analytics-card .analytics-hit-name')].map((el) => el.textContent),
+    }));
+    check('analytics/inspetor: "Ver requisição" abre o disparo com o cartão GA4 e os dois eventos do batch',
+      analyticsCard.tool === 'ga4' && analyticsCard.events.join() === 'add_to_cart,purchase', JSON.stringify(analyticsCard));
+    await panel.screenshot({ path: path.join(screenshotDir, 'devtools-analytics.png') });
+    await panel.click('#listen-analytics-toggle');
+
+    // JWT no inspetor: datas, papel, "vence em"; "Regra: token vencido" troca o Authorization nos dois motores.
+    await panel.select('#listen-type-filter', 'all');
+    await delay(200);
+    await panel.evaluate(() => [...document.querySelectorAll('#listen-list .listen-item')].find((item) => item.textContent.includes('/api/whoami'))?.click());
+    await delay(500);
+    const jwtCard = await panel.evaluate(() => ({
+      location: document.querySelector('.jwt-card')?.dataset.jwtLocation,
+      exp: document.querySelector('.jwt-card dd[data-claim="exp"]')?.textContent ?? '',
+      roles: [...document.querySelectorAll('.jwt-card .jwt-role')].map((el) => el.textContent).join(),
+      payload: document.querySelector('.jwt-card .jwt-payload')?.textContent ?? '',
+      note: document.querySelector('.jwt-card .jwt-signature-note')?.textContent ?? '',
+    }));
+    check('jwt/inspetor: token do Authorization decodificado com "vence em", papéis/escopos e o aviso da assinatura',
+      jwtCard.location === 'requestHeader' && jwtCard.exp.includes('vence em') && jwtCard.roles === 'user,read,write'
+        && jwtCard.payload.includes('ana@exemplo.com') && jwtCard.note.includes('não é verificada'), JSON.stringify(jwtCard));
+    await panel.screenshot({ path: path.join(screenshotDir, 'devtools-jwt.png') });
+    await panel.click('[data-action="jwt-expired"]');
+    await delay(500);
+    const [createJwtRule] = await panel.$$('xpath/.//div[contains(@class,"editor-actions")]//button[contains(., "Criar regra")]');
+    await createJwtRule?.click();
+    await delay(600);
+    const jwtRule = (await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules']))
+      .find((rule) => rule.request?.headers?.some((header) => header.name.toLowerCase() === 'authorization'));
+    const ruleToken = jwtRule?.request.headers[0].value.replace(/^Bearer /, '') ?? '';
+    const rulePayload = ruleToken ? JSON.parse(Buffer.from(ruleToken.split('.')[1], 'base64url').toString()) : {};
+    check('jwt: "Regra: token vencido" cria regra de alteração de requisição (Authorization com exp no passado, assinatura original)',
+      jwtRule?.mode === 'modify' && jwtRule.engine === 'page' && jwtRule.match.url === `${origin}/api/whoami` && rulePayload.exp < Date.now() / 1000
+        && rulePayload.sub === '42' && ruleToken.endsWith('.assinatura-original'), JSON.stringify(jwtRule));
+    const callWhoami = () => inspectedPage.evaluate(async (token) => (await fetch('/api/whoami', { headers: { Authorization: `Bearer ${token}` } })).json(), jwt);
+    const viaPage = await callWhoami();
+    check('jwt/página: o servidor recebe o token vencido no lugar do original', viaPage.expired === true && viaPage.decoded?.payload.role === 'user',
+      JSON.stringify(viaPage));
+    await worker.evaluate(async () => {
+      const rules = (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'];
+      await chrome.storage.local.set({ 'webhutt.rules': rules.map((rule) => (rule.request?.headers?.length ? { ...rule, engine: 'cdp' } : rule)) });
+    });
+    await delay(900);
+    const viaCdp = await callWhoami();
+    check('jwt/CDP: a mesma regra no motor CDP também troca o token', viaCdp.expired === true, JSON.stringify(viaCdp));
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.privacy': { maskSensitiveData: true } }));
+
+    // Painel do DevTools: preso à aba inspecionada, compacto e no tema do DevTools.
+    const devtools = await browser.newPage();
+    await devtools.setViewport({ width: 1000, height: 720 });
+    devtools.on('pageerror', (e) => devtoolsErrors.push(e.message));
+    devtools.on('dialog', (dialog) => void dialog.accept()); // rascunho não salvo ("Criar mock") ao recarregar
+    const devtoolsUrl = (theme) => `chrome-extension://${extensionId}/panel.html?devtools=1&devtoolsTab=${inspectedTabId}&devtoolsTheme=${theme}&view=listen`;
+    await devtools.goto(devtoolsUrl('default'));
+    await delay(900);
+    const devtoolsState = await devtools.evaluate(() => ({
+      isDevtools: document.documentElement.classList.contains('is-devtools'),
+      palette: document.documentElement.dataset.palette ?? '',
+      rail: [...document.querySelectorAll('.app-rail .rail-item:not(.hidden)')].map((item) => item.dataset.view).join(),
+      urls: [...document.querySelectorAll('#listen-list .listen-item-url')].map((el) => el.textContent),
+      scope: document.querySelector('#listen-controls select')?.textContent ?? '',
+      scopeDisabled: document.querySelector('#listen-controls select')?.disabled,
+      mascotHidden: getComputedStyle(document.querySelector('.brand-mascot')).display === 'none',
+    }));
+    check('devtools: painel compacto, áreas Regras/Escuta/Log/Ajuda e tema claro do DevTools',
+      devtoolsState.isDevtools && devtoolsState.palette === 'light' && devtoolsState.rail === 'rules,listen,log,help' && devtoolsState.mascotHidden,
+      JSON.stringify(devtoolsState));
+    check('devtools/Escuta: só o tráfego da aba inspecionada, com o escopo travado nela',
+      devtoolsState.urls.length >= 5 && devtoolsState.urls.every((url) => !url.includes('outra-aba-devtools'))
+        && devtoolsState.urls.some((url) => url.includes('/api/whoami')) && devtoolsState.scopeDisabled && devtoolsState.scope.includes(`#${inspectedTabId}`),
+      JSON.stringify(devtoolsState));
+    await devtools.evaluate(() => [...document.querySelectorAll('#listen-list .listen-item')].find((item) => item.textContent.includes('/api/whoami'))?.click());
+    await delay(500);
+    const devtoolsInspector = await devtools.evaluate(() => ({
+      jwt: !!document.querySelector('#listen-detail .jwt-card'),
+      maskedPayload: document.querySelector('#listen-detail .jwt-payload')?.textContent ?? '',
+    }));
+    check('devtools/inspetor: cartão JWT com a Máscara LGPD (e-mail e sub mascarados)',
+      devtoolsInspector.jwt && devtoolsInspector.maskedPayload.includes('"email": "••••••"') && !devtoolsInspector.maskedPayload.includes('ana@exemplo.com'),
+      JSON.stringify(devtoolsInspector));
+    await devtools.screenshot({ path: path.join(screenshotDir, 'devtools-painel-escuta.png') });
+    await devtools.evaluate(() => [...document.querySelectorAll('#listen-detail .listen-actions button')].find((button) => button.textContent.includes('Criar mock'))?.click());
+    await delay(500);
+    const devtoolsEditor = await devtools.evaluate(() => ({
+      rulesVisible: !document.getElementById('rules-view').classList.contains('hidden'),
+      hasEditor: !!document.querySelector('#editor-container .editor'),
+    }));
+    check('devtools: "Criar mock" da requisição abre o editor ali mesmo', devtoolsEditor.rulesVisible && devtoolsEditor.hasEditor, JSON.stringify(devtoolsEditor));
+    const devtoolsRules = await devtools.evaluate(() => ({
+      titles: [...document.querySelectorAll('#rule-list .rule-row .rule-title')].map((el) => el.textContent),
+      help: document.querySelector('#rules-view .sidebar-help')?.textContent ?? '',
+    }));
+    check('devtools/Regras: lista só as regras que valem na aba (globais e desta aba), com a explicação',
+      devtoolsRules.titles.includes('só na aba inspecionada') && devtoolsRules.titles.includes('pixel meta (mock)')
+        && !devtoolsRules.titles.includes('só na outra aba') && devtoolsRules.help.includes(`#${inspectedTabId}`), JSON.stringify(devtoolsRules));
+    await devtools.screenshot({ path: path.join(screenshotDir, 'devtools-painel-regras.png') });
+    await devtools.evaluate(() => {
+      const row = [...document.querySelectorAll('#rule-list .rule-row')].find((item) => item.querySelector('.rule-title')?.textContent === 'só na aba inspecionada');
+      row?.querySelector('.switch input')?.click();
+    });
+    await delay(500);
+    const toggledRule = (await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules']))
+      .find((rule) => rule.name === 'só na aba inspecionada');
+    check('devtools/Regras: o switch liga/desliga a regra', toggledRule?.enabled === false, JSON.stringify(toggledRule));
+
+    // Gravar pelo DevTools grava só a aba inspecionada; tema escuro do DevTools não usa a paleta clara.
+    await worker.evaluate(() => chrome.storage.session.set({ 'webhutt.listenState': { active: false, engine: 'page', scope: { type: 'global' } } }));
+    await devtools.goto(devtoolsUrl('dark'));
+    await delay(800);
+    await devtools.click('#listen-controls .listen-action-button-primary');
+    await delay(400);
+    const devtoolsListen = await worker.evaluate(async () => (await chrome.storage.session.get('webhutt.listenState'))['webhutt.listenState']);
+    const darkPalette = await devtools.evaluate(() => document.documentElement.dataset.palette ?? '');
+    check('devtools: "Gravar" grava a aba inspecionada; tema escuro do DevTools fica com a paleta escura',
+      devtoolsListen?.active === true && devtoolsListen.scope.type === 'tab' && devtoolsListen.scope.tabId === inspectedTabId && darkPalette !== 'light',
+      JSON.stringify({ devtoolsListen, darkPalette }));
+    await devtools.screenshot({ path: path.join(screenshotDir, 'devtools-painel-escuro.png') });
+    check('devtools, analytics e JWT: sem erros de JavaScript', devtoolsErrors.length === 0, devtoolsErrors.join(' | '));
+
+    await worker.evaluate(() => chrome.storage.session.set({ 'webhutt.listenState': { active: false, engine: 'page', scope: { type: 'global' } } }));
+    await setRules([]);
+    await devtools.close();
+    await panel.close();
+    await inspectedPage.close();
+    await otherPage.close();
+  }
+
+  // ── Regras como código (.webhutt/ numa pasta do OPFS) e sincronizar entre computadores (chrome.storage.sync) ──
+  // No headless não há janela de seleção de pasta: o showDirectoryPicker devolve uma pasta do OPFS (mesma API de
+  // handle; a autorização do usuário e o "Autorizar de novo" só dão para testar à mão). O "outro computador" do
+  // sync é simulado gravando itens no chrome.storage.sync, que dispara o storage.onChanged (área sync) no SW.
+  {
+    const syncPanel = await browser.newPage();
+    await syncPanel.setViewport({ width: 1400, height: 1000 });
+    const syncErrors = [];
+    syncPanel.on('pageerror', (e) => syncErrors.push(e.message));
+    await syncPanel.evaluateOnNewDocument(() => {
+      window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('projeto-e2e', { create: true });
+    });
+    const syncGroup = {
+      id: crypto.randomUUID(), name: 'Pagamentos PIX', enabled: true, collapsed: true, createdAt: Date.now(),
+      variables: [{ name: 'baseUrl', value: 'http://x' }, { name: 'apiToken', value: 'segredo-123' }],
+    };
+    const folderPageRule = makeRule({
+      name: 'pasta página', groupId: syncGroup.id, mode: 'mock', match: { url: '/api/pasta-pagina', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'replace', content: '{"origem":"local"}' } },
+      curl: { url: 'http://x/api', method: 'GET', headers: [{ name: 'Cookie', value: 'sid=segredo-curl' }] },
+    });
+    const folderCdpRule = makeRule({
+      name: 'pasta cdp', groupId: syncGroup.id, engine: 'cdp', mode: 'mock', match: { url: '/api/pasta-cdp', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'replace', content: '{"origem":"local-cdp"}' } },
+    });
+    await worker.evaluate((groups, environments) => chrome.storage.local.set({ 'webhutt.groups': groups, 'webhutt.environments': environments }),
+      [syncGroup], [{ id: 'dev', name: 'Dev', variables: [{ name: 'baseUrl', value: 'http://dev' }, { name: 'senha', value: 's3cr3t-env' }] }]);
+    await setRules([folderPageRule, folderCdpRule]);
+    await syncPanel.goto(`chrome-extension://${extensionId}/panel.html?view=settings`);
+    await syncPanel.waitForSelector('#project-folder-connect', { timeout: 5000 });
+    const readFolderStatus = () => syncPanel.$eval('#project-folder-status', (el) => el.textContent.trim()).catch(() => '');
+    const readOpfsFiles = () => syncPanel.evaluate(async () => {
+      const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('projeto-e2e');
+      const folder = await root.getDirectoryHandle('.webhutt');
+      const files = {};
+      for await (const entry of folder.values()) files[entry.name] = await (await entry.getFile()).text();
+      return files;
+    });
+    const writeOpfsFile = (name, text) => syncPanel.evaluate(async (fileName, content) => {
+      const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('projeto-e2e');
+      const folder = await root.getDirectoryHandle('.webhutt');
+      const writable = await (await folder.getFileHandle(fileName, { create: true })).createWritable();
+      await writable.write(content);
+      await writable.close();
+    }, name, text);
+    const confirmAppDialog = async () => {
+      await syncPanel.waitForSelector('dialog.app-dialog[open] [data-dialog-action="confirm"]', { timeout: 3000 });
+      await syncPanel.click('dialog.app-dialog[open] [data-dialog-action="confirm"]');
+      await delay(500);
+    };
+
+    await syncPanel.click('#project-folder-connect');
+    await syncPanel.waitForSelector('#project-folder-push', { timeout: 5000 });
+    await delay(300);
+    const statusConnected = await readFolderStatus();
+    await syncPanel.click('#project-folder-push');
+    await syncPanel.waitForSelector('dialog.app-dialog[open] .folder-preview-list', { timeout: 3000 });
+    const pushPreview = await syncPanel.$$eval('dialog.app-dialog[open] .folder-preview-item', (items) => items.map((li) => li.dataset.change + ':' + li.querySelector('strong').textContent));
+    await syncPanel.screenshot({ path: path.join(screenshotDir, 'sync-previa-enviar.png') });
+    await confirmAppDialog();
+    const filesAfterPush = await readOpfsFiles();
+    const groupFileName = 'grupo-pagamentos-pix.json';
+    const groupFile = JSON.parse(filesAfterPush[groupFileName] ?? '{}');
+    const allText = Object.values(filesAfterPush).join('\n');
+    const isSorted = (object) => JSON.stringify(Object.keys(object)) === JSON.stringify(Object.keys(object).sort());
+    check('pasta do projeto: conectar (OPFS) e "Enviar" com prévia grava um arquivo por grupo, ambientes.json e README.md',
+      statusConnected.includes('para enviar') && pushPreview.length === 2 && pushPreview.every((item) => item.startsWith('added:'))
+        && Object.keys(filesAfterPush).sort().join(',') === `README.md,ambientes.json,${groupFileName}`
+        && groupFile.format === 'webhuttbr-folder' && groupFile.rules?.length === 2 && (await readFolderStatus()).includes('Sincronizado'),
+      JSON.stringify({ statusConnected, pushPreview, files: Object.keys(filesAfterPush) }));
+    check('pasta do projeto: JSON estável (chaves em ordem, 2 espaços, quebra de linha no fim) e sem segredos (token, senha, cURL)',
+      isSorted(groupFile) && isSorted(groupFile.rules[0]) && isSorted(groupFile.rules[0].match) && filesAfterPush[groupFileName].endsWith('}\n')
+        && filesAfterPush[groupFileName].includes('\n  "format"') && !/segredo-123|s3cr3t-env|sid=segredo-curl|"collapsed"/.test(allText)
+        && allText.includes('http://dev'),
+      allText.slice(0, 200));
+
+    // Um colega mudou os arquivos (git pull): o mock da página e o do CDP mudam e chega um grupo novo, escrito à mão.
+    const editedGroup = JSON.parse(filesAfterPush[groupFileName]);
+    editedGroup.rules[0].response.body.content = '{"origem":"disco"}';
+    editedGroup.rules[1].response.body.content = '{"origem":"disco-cdp"}';
+    await writeOpfsFile(groupFileName, `${JSON.stringify(editedGroup, null, 2)}\n`);
+    await writeOpfsFile('grupo-time.json', JSON.stringify({ format: 'webhuttbr-folder', version: 1, group: { name: 'Do time' }, rules: [
+      { name: 'do time', mode: 'mock', match: { url: '/api/pasta-time', matchType: 'contains' }, response: { headers: [], body: { type: 'replace', content: '{"time":true}' } } },
+      { name: 'quebrada', match: { url: 42 }, response: {} },
+    ] }));
+    await syncPanel.click('#project-folder-reread');
+    await delay(400);
+    const statusDisk = await readFolderStatus();
+    await syncPanel.click('#project-folder-pull');
+    await syncPanel.waitForSelector('dialog.app-dialog[open] .folder-preview-list', { timeout: 3000 });
+    const pullPreview = await syncPanel.evaluate(() => ({
+      items: [...document.querySelectorAll('dialog.app-dialog[open] .folder-preview-item')].map((li) => li.textContent),
+      warnings: document.querySelector('dialog.app-dialog[open] .folder-preview-warnings')?.textContent ?? '',
+    }));
+    await syncPanel.screenshot({ path: path.join(screenshotDir, 'sync-previa-puxar.png') });
+    await confirmAppDialog();
+    await delay(800);
+    const pulled = await worker.evaluate(async () => {
+      const data = await chrome.storage.local.get(['webhutt.rules', 'webhutt.groups']);
+      return { rules: data['webhutt.rules'], groups: data['webhutt.groups'] };
+    });
+    const pulledPage = await fetchJson(pageF, '/api/pasta-pagina');
+    const pulledCdp = await fetchJson(pageB, '/api/pasta-cdp');
+    const pulledTeam = await fetchJson(pageF, '/api/pasta-time');
+    const localGroup = pulled.groups.find((g) => g.id === syncGroup.id);
+    check('pasta do projeto: "Puxar" mostra a prévia (alterado/adicionado e regra inválida ignorada) e aplica nos motores página e CDP',
+      statusDisk.includes('no disco para puxar') && pullPreview.items.length === 2 && pullPreview.warnings.includes('1 regra')
+        && pulledPage.origem === 'disco' && pulledCdp.origem === 'disco-cdp' && pulledTeam.time === true,
+      JSON.stringify({ statusDisk, pullPreview, pulledPage, pulledCdp, pulledTeam }));
+    check('pasta do projeto: o que é só local fica (cURL da regra, "recolhido" e a variável secreta do grupo)',
+      pulled.rules.find((r) => r.id === folderPageRule.id)?.curl?.headers?.[0]?.value === 'sid=segredo-curl'
+        && localGroup?.collapsed === true && localGroup?.variables?.some((v) => v.name === 'apiToken' && v.value === 'segredo-123'),
+      JSON.stringify(localGroup));
+
+    // Conflito: muda a mesma regra aqui e no disco desde a última sincronização.
+    await worker.evaluate(async (ruleId) => {
+      const rules = (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'];
+      await chrome.storage.local.set({ 'webhutt.rules': rules.map((r) => (r.id === ruleId ? { ...r, name: 'mudou aqui', updatedAt: Date.now() } : r)) });
+    }, folderPageRule.id);
+    const conflictGroup = JSON.parse((await readOpfsFiles())[groupFileName]);
+    conflictGroup.rules[0].name = 'mudou no disco';
+    await writeOpfsFile(groupFileName, `${JSON.stringify(conflictGroup, null, 2)}\n`);
+    await delay(1900);
+    await syncPanel.click('#project-folder-reread');
+    await delay(400);
+    const statusConflict = await readFolderStatus();
+    await syncPanel.click('#project-folder-pull');
+    await syncPanel.waitForSelector('dialog.app-dialog[open] [data-conflict-key]', { timeout: 3000 });
+    await syncPanel.click('dialog.app-dialog[open] [data-conflict-key]');
+    await confirmAppDialog();
+    await delay(500);
+    const afterConflict = await worker.evaluate(async (ruleId) => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'].find((r) => r.id === ruleId)?.name, folderPageRule.id);
+    check('pasta do projeto: mudou dos dois lados = conflito; marcar "usar a versão do disco" resolve',
+      statusConflict.includes('conflito') && afterConflict === 'mudou no disco' && (await readFolderStatus()).includes('Sincronizado'),
+      JSON.stringify({ statusConflict, afterConflict }));
+
+    // Arquivo quebrado (conflito do git não resolvido): erro na tela e nada é puxado nem enviado até corrigir.
+    const goodGroupText = (await readOpfsFiles())[groupFileName];
+    await writeOpfsFile(groupFileName, '<<<<<<< HEAD\n{}\n');
+    await syncPanel.click('#project-folder-reread');
+    await delay(400);
+    const brokenState = await syncPanel.evaluate(() => ({
+      status: document.getElementById('project-folder-status')?.textContent ?? '',
+      errors: document.querySelector('.folder-file-errors')?.textContent ?? '',
+    }));
+    await syncPanel.click('#project-folder-pull');
+    await delay(400);
+    const blockedDialog = await syncPanel.$eval('dialog.app-dialog[open] .app-dialog-title', (el) => el.textContent).catch(() => '');
+    await confirmAppDialog();
+    const groupsAfterBroken = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.groups'))['webhutt.groups'].length);
+    check('pasta do projeto: JSON quebrado mostra o erro do arquivo e bloqueia o "Puxar" (não apaga o grupo)',
+      brokenState.status.includes('com problema') && brokenState.errors.includes(groupFileName) && blockedDialog.includes('problema') && groupsAfterBroken === 2,
+      JSON.stringify({ brokenState, blockedDialog, groupsAfterBroken }));
+
+    // Envio automático: corrigido o arquivo, muda uma regra aqui e, depois da espera, o arquivo é regravado.
+    await writeOpfsFile(groupFileName, goodGroupText);
+    await syncPanel.click('#project-folder-reread');
+    await delay(400);
+    await syncPanel.click('#project-folder-auto-write');
+    await delay(200);
+    await worker.evaluate(async (ruleId) => {
+      const rules = (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'];
+      await chrome.storage.local.set({ 'webhutt.rules': rules.map((r) => (r.id === ruleId ? { ...r, name: 'automático', updatedAt: Date.now() } : r)) });
+    }, folderCdpRule.id);
+    await delay(3000);
+    const autoFile = JSON.parse((await readOpfsFiles())[groupFileName] ?? '{}');
+    // A pasta continua conectada depois de recarregar (handle no IndexedDB).
+    await syncPanel.reload();
+    await syncPanel.waitForSelector('#project-folder-pull', { timeout: 5000 });
+    await delay(300);
+    const reloadedStatus = await readFolderStatus();
+    await syncPanel.screenshot({ path: path.join(screenshotDir, 'sync-pasta-projeto.png'), fullPage: true });
+    check('pasta do projeto: "Enviar sozinho ao mudar" regrava o arquivo e a pasta continua conectada ao recarregar',
+      autoFile.rules?.some((r) => r.name === 'automático') && reloadedStatus.includes('Sincronizado'),
+      JSON.stringify({ names: autoFile.rules?.map((r) => r.name), reloadedStatus }));
+
+    // ── Sincronizar entre computadores ──
+    const readSyncState = () => worker.evaluate(async () => {
+      const items = await chrome.storage.sync.get(null);
+      const metas = Object.keys(items).filter((key) => key.startsWith('webhutt.sync.meta.'));
+      // Junta e descomprime cada entidade (base64 + gzip) para conferir o conteúdo.
+      const texts = [];
+      for (const metaKey of metas) {
+        const entityKey = metaKey.slice('webhutt.sync.meta.'.length);
+        const meta = items[metaKey];
+        if (meta.deleted) continue;
+        const base64 = Array.from({ length: meta.chunks }, (_, i) => items[`webhutt.sync.data.${entityKey}.${i}`]).join('');
+        const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+        const stream = meta.encoding === 'gzip' ? new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')) : new Blob([bytes]).stream();
+        texts.push(await new Response(stream).text());
+      }
+      const status = (await chrome.storage.local.get('webhutt.browserSyncStatus'))['webhutt.browserSyncStatus'];
+      return { metas, text: texts.join('\n'), status };
+    });
+    const syncOff = await readSyncState();
+    await syncPanel.click('#browser-sync-enabled');
+    await delay(2500);
+    const syncOn = await readSyncState();
+    const usageText = await syncPanel.$eval('#browser-sync-usage', (el) => el.textContent).catch(() => '');
+    check('sync: desligado por padrão; ligar publica grupos, ambientes e configurações no chrome.storage.sync, sem segredos',
+      syncOff.metas.length === 0 && syncOn.metas.length >= 3 && syncOn.status?.state === 'synced' && syncOn.text.includes('Pagamentos PIX')
+        && !/segredo-123|s3cr3t-env|sid=segredo-curl/.test(syncOn.text) && /KB de 100 KB/.test(usageText),
+      JSON.stringify({ metas: syncOn.metas, status: syncOn.status, usageText }));
+
+    // Outro computador publica um grupo novo (com regras dos dois motores): chega pelo storage.onChanged (sync) e é aplicado.
+    await worker.evaluate(async () => {
+      const entity = { kind: 'group', group: { id: 'grupo-remoto', name: 'Do outro computador', enabled: true, createdAt: 1 }, rules: [
+        { id: 'remota-pagina', name: 'remota página', enabled: true, scope: { type: 'global' }, engine: 'page', mode: 'mock',
+          match: { url: '/api/sync-pagina', matchType: 'contains', methods: [] }, response: { headers: [], body: { type: 'replace', content: '{"sync":"pagina"}' } },
+          delayMs: 0, createdAt: 1, updatedAt: 1 },
+        { id: 'remota-cdp', name: 'remota cdp', enabled: true, scope: { type: 'global' }, engine: 'cdp', mode: 'mock',
+          match: { url: '/api/sync-cdp', matchType: 'contains', methods: [] }, response: { headers: [], body: { type: 'replace', content: '{"sync":"cdp"}' } },
+          delayMs: 0, createdAt: 1, updatedAt: 1 },
+      ] };
+      const bytes = new TextEncoder().encode(JSON.stringify(entity));
+      const base64 = btoa(String.fromCharCode(...bytes));
+      await chrome.storage.sync.set({
+        'webhutt.sync.meta.group:grupo-remoto': { hash: 'do-outro-computador', updatedAt: Date.now(), chunks: 1, encoding: 'plain' },
+        'webhutt.sync.data.group:grupo-remoto.0': base64,
+      });
+    });
+    await delay(2500);
+    const remoteApplied = await worker.evaluate(async () => {
+      const data = await chrome.storage.local.get(['webhutt.rules', 'webhutt.groups']);
+      return { group: data['webhutt.groups'].find((g) => g.id === 'grupo-remoto')?.name, rules: data['webhutt.rules'].filter((r) => r.groupId === 'grupo-remoto').map((r) => r.name) };
+    });
+    const remotePage = await fetchJson(pageF, '/api/sync-pagina');
+    const remoteCdp = await fetchJson(pageB, '/api/sync-cdp');
+    check('sync: mudança vinda de outro computador (storage.onChanged, área sync) é aplicada e age nos motores página e CDP',
+      remoteApplied.group === 'Do outro computador' && remoteApplied.rules.length === 2 && remotePage.sync === 'pagina' && remoteCdp.sync === 'cdp',
+      JSON.stringify({ remoteApplied, remotePage, remoteCdp }));
+
+    // Item corrompido vindo do sync: nada local é apagado; o estado fica "pendente".
+    await worker.evaluate(() => chrome.storage.sync.set({
+      'webhutt.sync.meta.group:grupo-remoto': { hash: 'corrompido', updatedAt: Date.now(), chunks: 2, encoding: 'gzip' },
+      'webhutt.sync.data.group:grupo-remoto.0': '%%%',
+    }));
+    await delay(2000);
+    const corrupted = await worker.evaluate(async () => {
+      const data = await chrome.storage.local.get(['webhutt.groups', 'webhutt.browserSyncStatus']);
+      return { hasGroup: data['webhutt.groups'].some((g) => g.id === 'grupo-remoto'), status: data['webhutt.browserSyncStatus'] };
+    });
+    await delay(300);
+    const syncStatusText = await syncPanel.$eval('#browser-sync-status', (el) => el.textContent).catch(() => '');
+    await syncPanel.screenshot({ path: path.join(screenshotDir, 'sync-computadores.png'), fullPage: true });
+    check('sync: item corrompido não apaga dado local e o indicador mostra "Pendente"',
+      corrupted.hasGroup && corrupted.status?.state === 'pending' && corrupted.status?.unreadableCount === 1 && syncStatusText.includes('Pendente'),
+      JSON.stringify({ corrupted, syncStatusText }));
+    check('pasta do projeto e sync: sem erros de JavaScript', syncErrors.length === 0, syncErrors.join(' | '));
+
+    // Limpa: desliga o sync, desconecta a pasta e apaga o que ficou.
+    await syncPanel.click('#browser-sync-enabled');
+    await delay(500);
+    await syncPanel.click('#project-folder-disconnect');
+    await delay(300);
+    await worker.evaluate(() => Promise.all([
+      chrome.storage.sync.clear(),
+      chrome.storage.local.remove(['webhutt.groups', 'webhutt.environments', 'webhutt.browserSyncSettings', 'webhutt.browserSyncStatus',
+        'webhutt.browserSyncBase', 'webhutt.projectFolderSettings', 'webhutt.projectFolderBase']),
+    ]));
+    await syncPanel.close();
+    await setRules([]);
+  }
+
+  // ── Proxy por domínio (PAC, senha, popup e barra de status) e Map Remote (motores DNR, CDP e página) ──
+  {
+    const proxyErrors = [];
+    const listenOn = (srv) => new Promise((resolve) => srv.listen(0, '127.0.0.1', () => resolve(srv.address().port)));
+    // Dois servidores de "site": A responde pela origem, B é o destino do Map Remote. Nenhum manda CORS.
+    const makeEchoServer = (name) => http.createServer((req, res) => {
+      const url = new URL(req.url, 'http://x');
+      if (url.pathname === '/page') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        res.end(`<!doctype html><title>${name}</title><h1>${name}</h1>`);
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ servedBy: name, host: req.headers.host, path: url.pathname, query: url.search }));
+    });
+    const echoA = makeEchoServer('A');
+    const echoB = makeEchoServer('B');
+    const portA = await listenOn(echoA);
+    const portB = await listenOn(echoB);
+    // Proxy HTTP mínimo: conta por host, repassa ao 127.0.0.1 e marca a resposta. O segundo exige senha.
+    const expectedAuth = `Basic ${Buffer.from('ana:s3nha').toString('base64')}`;
+    const makeProxy = (requireAuth) => {
+      const hits = [];
+      const srv = http.createServer((req, res) => {
+        let target;
+        try {
+          target = new URL(req.url);
+        } catch {
+          res.writeHead(400);
+          res.end();
+          return;
+        }
+        const auth = req.headers['proxy-authorization'];
+        if (requireAuth && auth !== expectedAuth) {
+          hits.push({ host: target.host, path: `${target.pathname}${target.search}`, auth: auth ?? null, ok: false });
+          res.writeHead(407, { 'proxy-authenticate': 'Basic realm="webhutt"', 'content-length': '0' });
+          res.end();
+          return;
+        }
+        hits.push({ host: target.host, path: `${target.pathname}${target.search}`, auth: auth ?? null, ok: true });
+        const headers = { ...req.headers };
+        delete headers['proxy-authorization'];
+        delete headers['proxy-connection'];
+        const upstream = http.request({ host: '127.0.0.1', port: Number(target.port) || 80, path: `${target.pathname}${target.search}`, method: req.method, headers }, (up) => {
+          res.writeHead(up.statusCode, { ...up.headers, 'x-via-proxy': requireAuth ? 'auth' : 'open' });
+          up.pipe(res);
+        });
+        upstream.on('error', () => { res.writeHead(502); res.end(); });
+        req.pipe(upstream);
+      });
+      return { srv, hits };
+    };
+    const openProxy = makeProxy(false);
+    const authProxy = makeProxy(true);
+    const openProxyPort = await listenOn(openProxy.srv);
+    const authProxyPort = await listenOn(authProxy.srv);
+    const proxiedHost = `proxied.webhutt.test:${portA}`;
+    const directHost = `direct.webhutt.test:${portA}`;
+    const readProxyControl = () => worker.evaluate(() => new Promise((resolve) => chrome.proxy.settings.get({}, (d) => resolve({ level: d.levelOfControl, mode: d.value?.mode }))));
+    const readProxyStorage = () => worker.evaluate(async () => (await chrome.storage.local.get('webhutt.proxyConfig'))['webhutt.proxyConfig']);
+    const readBodyJson = (page) => page.evaluate(() => JSON.parse(document.body.innerText));
+
+    // Painel: perfil e regra pela tela, salvar e ligar "Por regras".
+    const proxyPanel = await browser.newPage();
+    await proxyPanel.setViewport({ width: 1400, height: 1100 });
+    proxyPanel.on('pageerror', (e) => proxyErrors.push(e.message));
+    await proxyPanel.goto(`chrome-extension://${extensionId}/panel.html?view=proxy`);
+    await delay(500);
+    const isRailItemShown = await proxyPanel.$eval('.app-rail .rail-item[data-view="proxy"]', (b) => b.classList.contains('active') && b.getAttribute('aria-current') === 'page').catch(() => false);
+    const isRulesRadioDisabled = await proxyPanel.$eval('#proxy-mode-rules', (r) => r.disabled);
+    check('proxy/tela: item "Proxy" no rail abre a tela; sem perfil salvo, o modo não liga', isRailItemShown && isRulesRadioDisabled);
+    await proxyPanel.click('#proxy-add-profile');
+    await delay(150);
+    const focusedAfterAdd = await proxyPanel.evaluate(() => document.activeElement?.id);
+    await proxyPanel.$eval('#proxy-profile-name-0', (i) => { i.value = ''; });
+    await proxyPanel.type('#proxy-profile-name-0', 'Aberto');
+    await proxyPanel.type('#proxy-profile-host-0', '127.0.0.1');
+    await proxyPanel.$eval('#proxy-profile-port-0', (i, port) => { i.value = String(port); i.dispatchEvent(new Event('input')); }, openProxyPort);
+    await proxyPanel.click('#proxy-add-route');
+    await delay(150);
+    await proxyPanel.type('#proxy-route-pattern-0', 'proxied.webhutt.test');
+    // Primeiro um erro de validação (host inválido) e depois o certo.
+    await proxyPanel.type('#proxy-profile-host-0', ' x');
+    await proxyPanel.click('#proxy-save');
+    await delay(200);
+    const saveErrors = await proxyPanel.$eval('#proxy-errors', (box) => ({ hidden: box.classList.contains('hidden'), text: box.textContent, focused: document.activeElement === box }));
+    await proxyPanel.$eval('#proxy-profile-host-0', (i) => { i.value = '127.0.0.1'; i.dispatchEvent(new Event('input')); });
+    await proxyPanel.click('#proxy-save');
+    await delay(400);
+    const savedConfig = await readProxyStorage();
+    check('proxy/tela: "Perfil" foca o nome; host inválido mostra o erro (focado) e não salva; corrigido, salva perfil e regra',
+      focusedAfterAdd === 'proxy-profile-name-0' && !saveErrors.hidden && /host inválido/.test(saveErrors.text) && saveErrors.focused
+        && savedConfig?.profiles?.[0]?.port === openProxyPort && savedConfig?.routes?.[0]?.pattern === 'proxied.webhutt.test' && savedConfig?.mode === 'off',
+      JSON.stringify({ focusedAfterAdd, saveErrors, savedConfig }));
+    await proxyPanel.click('#proxy-mode-rules');
+    await delay(600);
+    const controlOn = await readProxyControl();
+    const statusItem = await proxyPanel.$eval('#status-bar-items .status-bar-proxy', (el) => el.textContent).catch(() => null);
+    check('proxy: "Por regras" entrega o PAC ao navegador (controlado por esta extensão) e o rodapé mostra o proxy',
+      controlOn.level === 'controlled_by_this_extension' && controlOn.mode === 'pac_script' && statusItem === 'Proxy: por regras',
+      JSON.stringify({ controlOn, statusItem }));
+    // Teste "Para onde vai esta URL?"
+    await proxyPanel.type('#proxy-test-url', `http://${proxiedHost}/x`);
+    await proxyPanel.keyboard.press('Enter');
+    await delay(100);
+    const testRouted = await proxyPanel.$eval('#proxy-test-result', (el) => el.textContent);
+    await proxyPanel.$eval('#proxy-test-url', (i) => { i.value = ''; });
+    await proxyPanel.type('#proxy-test-url', 'http://localhost:3000/');
+    await proxyPanel.click('#proxy-test-run');
+    await delay(100);
+    const testBypass = await proxyPanel.$eval('#proxy-test-result', (el) => el.textContent);
+    check('proxy/teste: "Para onde vai esta URL?" mostra a regra e o destino; localhost vai direto pela exceção',
+      testRouted === `Regra 1 casa: PROXY 127.0.0.1:${openProxyPort}` && testBypass === 'Vai DIRETO: casa com a exceção localhost.',
+      JSON.stringify({ testRouted, testBypass }));
+    await (await proxyPanel.$('.proxy-view')).screenshot({ path: path.join(screenshotDir, 'proxy-tela.png') });
+
+    // Tráfego de verdade: o host da regra passa pelo proxy; o outro vai direto.
+    const trafficPage = await browser.newPage();
+    trafficPage.on('pageerror', (e) => proxyErrors.push(e.message));
+    await trafficPage.goto(`http://${proxiedHost}/echo?via=proxy`);
+    const proxiedBody = await readBodyJson(trafficPage);
+    const proxiedHits = openProxy.hits.filter((hit) => hit.host === proxiedHost).length;
+    await trafficPage.goto(`http://${directHost}/echo?via=direto`);
+    const directBody = await readBodyJson(trafficPage);
+    const directHits = openProxy.hits.filter((hit) => hit.host === directHost).length;
+    check('proxy/PAC: o host da regra passa pelo proxy HTTP; outro host vai direto',
+      proxiedBody.servedBy === 'A' && proxiedHits >= 1 && directBody.servedBy === 'A' && directHits === 0,
+      JSON.stringify({ proxiedHits, directHits, hosts: openProxy.hits.map((h) => h.host) }));
+
+    // Popup: uma linha com o perfil e "Desligar".
+    const proxyPopup = await browser.newPage();
+    proxyPopup.on('pageerror', (e) => proxyErrors.push(e.message));
+    await proxyPopup.goto(`chrome-extension://${extensionId}/popup.html`);
+    await delay(500);
+    const popupLine = await proxyPopup.$eval('#proxy-notice', (el) => ({ hidden: el.classList.contains('hidden'), text: el.textContent }));
+    await (await proxyPopup.$('#proxy-notice')).screenshot({ path: path.join(screenshotDir, 'proxy-popup.png') });
+    await proxyPopup.click('#proxy-turn-off');
+    await delay(600);
+    const popupLineAfter = await proxyPopup.$eval('#proxy-notice', (el) => el.classList.contains('hidden'));
+    const controlOff = await readProxyControl();
+    await trafficPage.goto(`http://${proxiedHost}/echo?depois=desligar`);
+    // Só a navegação depois de desligar (o favicon da página anterior pode chegar atrasado).
+    const hitsAfterOff = openProxy.hits.filter((hit) => hit.path.includes('depois=desligar')).length;
+    check('proxy/popup: linha "Proxy: por regras · Desligar"; Desligar limpa o proxy (chrome.proxy.settings.clear) e o tráfego vai direto',
+      !popupLine.hidden && popupLine.text === 'Proxy: por regrasDesligar' && popupLineAfter && controlOff.level !== 'controlled_by_this_extension'
+        && (await readProxyStorage()).mode === 'off' && hitsAfterOff === 0,
+      JSON.stringify({ popupLine, popupLineAfter, controlOff, hitsAfterOff, proxiedHits }));
+    await proxyPopup.close();
+
+    // Proxy com senha: perfil HTTP com usuário/senha, permissão opcional pelo aviso e modo "tudo por este perfil".
+    await proxyPanel.bringToFront();
+    await proxyPanel.click('#proxy-add-profile');
+    await delay(150);
+    await proxyPanel.$eval('#proxy-profile-name-1', (i) => { i.value = ''; });
+    await proxyPanel.type('#proxy-profile-name-1', 'Com senha');
+    await proxyPanel.type('#proxy-profile-host-1', '127.0.0.1');
+    await proxyPanel.$eval('#proxy-profile-port-1', (i, port) => { i.value = String(port); i.dispatchEvent(new Event('input')); }, authProxyPort);
+    await proxyPanel.type('#proxy-profile-user-1', 'ana');
+    await proxyPanel.type('#proxy-profile-password-1', 's3nha');
+    await proxyPanel.click('#proxy-save');
+    await delay(500);
+    const storedCredentials = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.proxyCredentials'))['webhutt.proxyCredentials']);
+    const authNotice = await proxyPanel.$('.permission-notice[data-permission="webRequestAuthProvider"]');
+    if (authNotice) {
+      await proxyPanel.click('.permission-notice[data-permission="webRequestAuthProvider"] .permission-notice-allow');
+      await delay(600);
+    }
+    const hasAuthPermission = await worker.evaluate(() => chrome.permissions.contains({ permissions: ['webRequest', 'webRequestAuthProvider'] }));
+    check('proxy/senha: credenciais salvas na chave própria; aviso de permissão "Permitir" concede webRequest + webRequestAuthProvider',
+      Object.values(storedCredentials ?? {})[0]?.password === 's3nha' && !!authNotice && hasAuthPermission
+        && await proxyPanel.$('.permission-notice[data-permission="webRequestAuthProvider"]') === null,
+      JSON.stringify({ storedCredentials: Object.keys(storedCredentials ?? {}), authNotice: !!authNotice, hasAuthPermission }));
+    const authProfileId = (await readProxyStorage()).profiles[1].id;
+    await proxyPanel.select('#proxy-fixed-profile', authProfileId);
+    await proxyPanel.click('#proxy-mode-fixed');
+    await delay(600);
+    await trafficPage.goto(`http://${directHost}/echo?via=senha`);
+    const authBody = await readBodyJson(trafficPage).catch(() => ({}));
+    const authHits = authProxy.hits.filter((hit) => hit.host === directHost);
+    check('proxy/senha: "tudo por este perfil" usa o proxy que exige Proxy-Authorization e a extensão responde com a senha salva',
+      authBody.servedBy === 'A' && authHits.some((hit) => hit.ok && hit.auth === expectedAuth) && authHits.filter((hit) => !hit.ok).length <= 1,
+      JSON.stringify({ authBody, authHits }));
+    // Exceção: 127.0.0.1 segue direto mesmo no modo fixo (o servidor principal do e2e não passa pelo proxy).
+    await trafficPage.goto(`${origin}/api/data?via=bypass`);
+    const bypassBody = await readBodyJson(trafficPage).catch((error) => ({ error: String(error) }));
+    check('proxy/exceções: 127.0.0.1 vai direto no modo fixo', !!bypassBody.user && !authProxy.hits.some((hit) => hit.host.startsWith('127.0.0.1')),
+      JSON.stringify(bypassBody));
+
+    // Exportar sem senha: o JSON não leva credenciais.
+    const exportedProxy = await proxyPanel.evaluate(async () => {
+      let captured;
+      const original = URL.createObjectURL;
+      URL.createObjectURL = (blob) => { captured = blob; return original.call(URL, blob); };
+      document.getElementById('proxy-export').click();
+      await new Promise((r) => setTimeout(r, 300));
+      URL.createObjectURL = original;
+      return captured ? JSON.parse(await captured.text()) : null;
+    });
+    check('proxy/exportar: sem senhas e sem o modo', exportedProxy?.format === 'webhuttbr-proxy' && !('credentials' in exportedProxy)
+      && exportedProxy.config.profiles.length === 2 && !('mode' in exportedProxy.config), JSON.stringify(exportedProxy));
+
+    // Chave geral da extensão desligada: o proxy sai; ligada de novo, volta.
+    const settingsBeforeProxy = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.settings'))['webhutt.settings']) ?? { enabled: true };
+    await worker.evaluate((s) => chrome.storage.local.set({ 'webhutt.settings': { ...s, enabled: false } }), settingsBeforeProxy);
+    await delay(600);
+    const controlExtensionOff = await readProxyControl();
+    await worker.evaluate((s) => chrome.storage.local.set({ 'webhutt.settings': s }), settingsBeforeProxy);
+    await delay(600);
+    const controlExtensionOn = await readProxyControl();
+    check('proxy: desligar a extensão limpa o proxy (chrome.proxy.settings.clear); ligar de novo reaplica',
+      controlExtensionOff.level !== 'controlled_by_this_extension' && controlExtensionOn.level === 'controlled_by_this_extension',
+      JSON.stringify({ controlExtensionOff, controlExtensionOn }));
+    await proxyPanel.click('#proxy-mode-off');
+    await delay(500);
+    const controlAfterOff = await readProxyControl();
+    check('proxy: modo desligado limpa o proxy da extensão', controlAfterOff.level !== 'controlled_by_this_extension', JSON.stringify(controlAfterOff));
+
+    // ── Map Remote ──
+    const sourceOrigin = `http://maponly.webhutt.test:${portA}`;
+    const targetOrigin = `http://127.0.0.1:${portB}`;
+    const saveMappings = async (mappings) => {
+      await worker.evaluate((m) => chrome.storage.local.set({ 'webhutt.mapRemotes': m }), mappings);
+      await delay(700);
+    };
+    // Pela tela: incluir um mapeamento DNR e salvar.
+    await proxyPanel.click('#map-remote-add');
+    await delay(150);
+    const mapFocus = await proxyPanel.evaluate(() => document.activeElement?.id);
+    await proxyPanel.type('#map-remote-source-0', sourceOrigin);
+    await proxyPanel.type('#map-remote-target-0', targetOrigin);
+    const mapPreview = await proxyPanel.$eval('#map-remote-preview-0', (el) => el.textContent);
+    await proxyPanel.click('#map-remote-save');
+    await delay(700);
+    const storedMappings = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.mapRemotes'))['webhutt.mapRemotes']);
+    const dnrRules = await worker.evaluate(async () => (await chrome.declarativeNetRequest.getDynamicRules()).filter((r) => r.id >= 7200000 && r.id <= 7209999));
+    check('Map Remote/tela: incluir foca a origem, mostra a prévia e salvar cria a regra do declarativeNetRequest',
+      mapFocus === 'map-remote-source-0' && mapPreview === `→ ${targetOrigin}/caminho?q=1` && storedMappings?.[0]?.engine === 'dnr'
+        && dnrRules.length === 1 && dnrRules[0].action.type === 'redirect',
+      JSON.stringify({ mapFocus, mapPreview, storedMappings, dnrRules }));
+    await (await proxyPanel.$('#map-remote-card')).screenshot({ path: path.join(screenshotDir, 'proxy-map-remote.png') });
+    // DNR: até a navegação vai para o destino (a barra de endereço muda), com caminho e query.
+    await trafficPage.goto(`${sourceOrigin}/echo?x=1`);
+    const dnrBody = await readBodyJson(trafficPage);
+    check('Map Remote/DNR: navegação vai para o destino mantendo caminho e query',
+      dnrBody.servedBy === 'B' && dnrBody.path === '/echo' && dnrBody.query === '?x=1' && trafficPage.url() === `${targetOrigin}/echo?x=1`,
+      JSON.stringify({ dnrBody, url: trafficPage.url() }));
+
+    // DNR com "Manter o Host": o destino recebe o Host da origem.
+    const mapId = storedMappings[0].id;
+    await saveMappings([{ id: mapId, enabled: true, source: sourceOrigin, target: targetOrigin, engine: 'dnr', keepHostHeader: true }]);
+    await trafficPage.goto(`${sourceOrigin}/echo?host=1`);
+    const keepHostBody = await readBodyJson(trafficPage);
+    check('Map Remote/DNR: "Manter o header Host original" manda o Host da origem ao destino',
+      keepHostBody.servedBy === 'B' && keepHostBody.host === `maponly.webhutt.test:${portA}`, JSON.stringify(keepHostBody));
+
+    // CDP: troca por baixo (a URL da página continua a da origem; sem CORS).
+    await saveMappings([{ id: mapId, enabled: true, source: sourceOrigin, target: targetOrigin, engine: 'cdp' }]);
+    const dnrRulesAfterCdp = await worker.evaluate(async () => (await chrome.declarativeNetRequest.getDynamicRules()).filter((r) => r.id >= 7200000 && r.id <= 7209999).length);
+    await trafficPage.goto(`${sourceOrigin}/page`);
+    await delay(800);
+    await trafficPage.goto(`${sourceOrigin}/echo?motor=cdp`);
+    const cdpBody = await readBodyJson(trafficPage);
+    const cdpFetch = await trafficPage.evaluate(() => fetch('/echo?via=fetch').then((r) => r.json()));
+    check('Map Remote/CDP: documento e fetch vão para o destino sem mudar a URL da página (e sem CORS)',
+      dnrRulesAfterCdp === 0 && cdpBody.servedBy === 'B' && trafficPage.url() === `${sourceOrigin}/echo?motor=cdp`
+        && cdpFetch.servedBy === 'B' && cdpFetch.query === '?via=fetch',
+      JSON.stringify({ dnrRulesAfterCdp, cdpBody, cdpFetch, url: trafficPage.url() }));
+
+    // Página: só fetch/XHR; a navegação fica na origem. Com "Corrigir CORS", a resposta do destino chega.
+    await saveMappings([{ id: mapId, enabled: true, source: sourceOrigin, target: targetOrigin, engine: 'page', fixCors: true }]);
+    await delay(500);
+    await trafficPage.goto(`${sourceOrigin}/echo?motor=pagina`);
+    const pageNavBody = await readBodyJson(trafficPage);
+    const pageFetch = await trafficPage.evaluate(() => fetch('/echo?via=pagina').then((r) => r.json()).catch((error) => ({ error: String(error) })));
+    const pageXhr = await xhrJson(trafficPage, '/echo?via=xhr').catch((error) => ({ error: String(error) }));
+    check('Map Remote/página: navegação fica na origem; fetch e XHR vão para o destino (CORS corrigido pelo DNR)',
+      pageNavBody.servedBy === 'A' && pageFetch.servedBy === 'B' && pageFetch.query === '?via=pagina' && pageXhr.body?.servedBy === 'B',
+      JSON.stringify({ pageNavBody, pageFetch, pageXhr }));
+    await saveMappings([{ id: mapId, enabled: true, source: sourceOrigin, target: targetOrigin, engine: 'page' }]);
+    await trafficPage.reload();
+    await delay(500);
+    const pageFetchNoCors = await trafficPage.evaluate(() => fetch('/echo?sem=cors').then((r) => r.json()).catch(() => 'bloqueado'));
+    check('Map Remote/página: sem "Corrigir CORS", o navegador bloqueia a resposta do destino (outra origem)', pageFetchNoCors === 'bloqueado',
+      JSON.stringify(pageFetchNoCors));
+    const hitLog = await worker.evaluate(async () => (await chrome.storage.session.get('webhutt.hitLog'))['webhutt.hitLog'] ?? []);
+    const usage = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.ruleUsage'))['webhutt.ruleUsage'] ?? {});
+    check('Map Remote: aparece no Log como "Map Remote: origem → destino" e não entra no uso das regras',
+      hitLog.some((hit) => hit.ruleName === `Map Remote: ${sourceOrigin} → ${targetOrigin}`) && !Object.keys(usage).some((id) => id.startsWith('map-remote-')),
+      JSON.stringify(hitLog.slice(-3).map((hit) => hit.ruleName)));
+
+    // Limpeza: sem proxy, sem mapeamentos, sem regras do DNR na faixa do Map Remote.
+    await saveMappings([]);
+    await worker.evaluate(() => chrome.storage.local.remove(['webhutt.proxyConfig', 'webhutt.proxyCredentials']));
+    await delay(500);
+    const finalControl = await readProxyControl();
+    const finalDnr = await worker.evaluate(async () => (await chrome.declarativeNetRequest.getDynamicRules()).filter((r) => r.id >= 7200000 && r.id <= 7209999).length);
+    check('proxy: limpeza deixa o proxy do sistema e nenhuma regra do Map Remote', finalControl.level !== 'controlled_by_this_extension' && finalDnr === 0,
+      JSON.stringify({ finalControl, finalDnr }));
+    check('proxy/Map Remote: sem erros de JavaScript', proxyErrors.length === 0, proxyErrors.join(' | '));
+    await trafficPage.close();
+    await proxyPanel.close();
+    for (const srv of [echoA, echoB, openProxy.srv, authProxy.srv]) srv.close();
+    await setRules([]);
+  }
+
+  // ── Gravações: salvar a Escuta com nome, comparar duas gravações (diferença conhecida), comparar ambientes
+  //    (Escuta e Coleções) e replay offline com o servidor de teste fora do ar (motores página e CDP) ──
+  {
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.remove(['webhutt.groups', 'webhutt.apiCollections', 'webhutt.environments', 'webhutt.activeEnvironmentId']));
+    // Servidor próprio desta seção: no fim ele sai do ar e o replay precisa responder sozinho.
+    let cmpVersion = 1;
+    let replayCounter = 0;
+    const recServer = http.createServer((req, res) => {
+      const url = new URL(req.url, 'http://localhost');
+      const json = (status, body, headers = {}) => {
+        res.writeHead(status, { 'content-type': 'application/json', 'access-control-allow-origin': '*', ...headers });
+        res.end(JSON.stringify(body));
+      };
+      let requestBody = '';
+      req.on('data', (chunk) => { requestBody += chunk; });
+      req.on('end', () => {
+        if (url.pathname === '/replay/page') {
+          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+          res.end('<!doctype html><title>carregando</title><pre id="out"></pre><script>(async () => { const out = {}; try {'
+            + ' out.items = await (await fetch("/replay/api/items")).json();'
+            + ' out.c1 = await (await fetch("/replay/api/counter")).json(); out.c2 = await (await fetch("/replay/api/counter")).json();'
+            + ' out.a = await (await fetch("/replay/api/search", { method: "POST", body: JSON.stringify({ q: "a" }) })).json();'
+            + ' out.b = await (await fetch("/replay/api/search", { method: "POST", body: JSON.stringify({ q: "b" }) })).json();'
+            + ' } catch (e) { out.error = String(e); } document.getElementById("out").textContent = JSON.stringify(out); document.title = "pronto"; })();</script>');
+        } else if (url.pathname === '/replay/api/items') {
+          replayCounter = 0;
+          json(200, { items: [{ id: 1, name: 'Café' }, { id: 2, name: 'Chá' }] }, { 'x-replay': 'gravado' });
+        } else if (url.pathname === '/replay/api/counter') {
+          json(200, { n: ++replayCounter });
+        } else if (url.pathname === '/replay/api/search') {
+          json(200, { q: JSON.parse(requestBody || '{}').q ?? null, results: requestBody.includes('"a"') ? ['alfa'] : ['beta'] });
+        } else if (url.pathname === '/replay/api/clock') {
+          json(200, { now: new Date().toISOString() });
+        } else if (url.pathname.startsWith('/cmp/users/')) {
+          json(200, cmpVersion === 1 ? { id: 1, name: 'Ana', tags: ['a'] } : { id: '2', tags: ['b'], novo: true });
+        } else if (url.pathname === '/cmp/status') {
+          json(cmpVersion === 1 ? 200 : 500, { ok: cmpVersion === 1 });
+        } else if (url.pathname === '/cmp/slow') {
+          setTimeout(() => json(200, { slow: true }), cmpVersion === 1 ? 0 : 700);
+        } else if (url.pathname === '/cmp/cache') {
+          json(200, { cache: true }, { 'cache-control': cmpVersion === 1 ? 'no-cache' : 'no-store' });
+        } else if (url.pathname === '/cmp/same' || url.pathname === '/cmp/only-a' || url.pathname === '/cmp/only-b') {
+          json(200, { same: true });
+        } else if (url.pathname === '/env/info') {
+          // Ambientes: 127.0.0.1 e localhost são o "mesmo" servidor com respostas diferentes.
+          const isB = (req.headers.host ?? '').startsWith('localhost');
+          json(isB ? 201 : 200, isB ? { env: 'b', price: 12, items: [1, 2], extra: true } : { env: 'a', price: 10, items: [1] }, { 'x-env': isB ? 'b' : 'a' });
+        } else {
+          res.writeHead(404);
+          res.end();
+        }
+      });
+    });
+    await new Promise((resolve) => recServer.listen(0, '127.0.0.1', resolve));
+    const recPort = recServer.address().port;
+    const recOrigin = `http://127.0.0.1:${recPort}`;
+    const recPanel = await browser.newPage();
+    await recPanel.setViewport({ width: 1400, height: 1000 });
+    const recErrors = [];
+    recPanel.on('pageerror', (e) => recErrors.push(e.message));
+    await recPanel.goto(`chrome-extension://${extensionId}/panel.html?view=listen`);
+    await recPanel.evaluate(() => new Promise((resolve) => {
+      const open = indexedDB.open('webhutt-recordings');
+      open.onsuccess = () => { open.result.close(); indexedDB.deleteDatabase('webhutt-recordings').onsuccess = () => resolve(); };
+      open.onerror = () => resolve();
+    }));
+    const clearListenCapture = () => recPanel.evaluate(() => new Promise((resolve) => {
+      const open = indexedDB.open('webhutt-capture');
+      open.onupgradeneeded = () => open.transaction.abort();
+      open.onerror = () => resolve();
+      open.onsuccess = () => {
+        const tx = open.result.transaction(['exchanges', 'bodies'], 'readwrite');
+        tx.objectStore('exchanges').clear();
+        tx.objectStore('bodies').clear();
+        tx.oncomplete = () => { open.result.close(); resolve(); };
+      };
+    }));
+    const setRecListen = (tabId, engine, active = true) => worker.evaluate((id, listenEngine, isActive) => chrome.storage.session.set({
+      'webhutt.listenState': { active: isActive, engine: listenEngine, scope: { type: 'tab', tabId: id }, startedAt: Date.now() },
+    }), tabId, engine, active);
+    /** Recarrega a Escuta, clica em "Salvar gravação" e dá o nome na janela. */
+    const saveListenAsRecording = async (name) => {
+      await recPanel.bringToFront();
+      await recPanel.goto(`chrome-extension://${extensionId}/panel.html?view=listen`);
+      await delay(800);
+      await recPanel.click('#listen-save-recording');
+      await recPanel.waitForSelector('dialog.app-dialog[open] [data-dialog-field="value"]', { timeout: 3000 });
+      await recPanel.click('dialog.app-dialog [data-dialog-field="value"]', { clickCount: 3 });
+      await recPanel.type('dialog.app-dialog [data-dialog-field="value"]', name);
+      await recPanel.click('dialog.app-dialog [data-dialog-action="confirm"]');
+      await delay(600);
+    };
+    const readRecordings = () => recPanel.evaluate(() => new Promise((resolve) => {
+      const open = indexedDB.open('webhutt-recordings');
+      open.onsuccess = () => {
+        const request = open.result.transaction('recordings').objectStore('recordings').getAll();
+        request.onsuccess = () => { open.result.close(); resolve(request.result); };
+      };
+    }));
+
+    // 1) Duas gravações da mesma "tela" com o servidor mudando entre elas (ontem × hoje), pelo motor página.
+    const cmpPage = await browser.newPage();
+    await cmpPage.goto(`${origin}/page?aba=gravacoes`);
+    const cmpTabId = await getTabId('aba=gravacoes');
+    const runCmpCalls = (base, paths) => cmpPage.evaluate(async (b, list) => {
+      for (const p of list) await fetch(b + p).then((r) => r.text()).catch(() => '');
+    }, base, paths);
+    await clearListenCapture();
+    await setRecListen(cmpTabId, 'page');
+    await delay(400);
+    await runCmpCalls(recOrigin, ['/cmp/users/1', '/cmp/status', '/cmp/slow', '/cmp/only-a', '/cmp/cache', '/cmp/same']);
+    await delay(700);
+    await setRecListen(cmpTabId, 'page', false);
+    await saveListenAsRecording('Ontem');
+    cmpVersion = 2;
+    await clearListenCapture();
+    await setRecListen(cmpTabId, 'page');
+    await delay(400);
+    await runCmpCalls(recOrigin, ['/cmp/users/2', '/cmp/status', '/cmp/slow', '/cmp/only-b', '/cmp/cache', '/cmp/same', '/env/info']);
+    await delay(700);
+    await setRecListen(cmpTabId, 'page', false);
+    await saveListenAsRecording('Hoje');
+    const savedRecordings = await readRecordings();
+    check('gravações: "Salvar gravação" na Escuta guarda com nome o que a lista mostra (banco próprio)',
+      savedRecordings.length === 2 && savedRecordings.some((r) => r.name === 'Ontem' && r.exchangeCount === 6)
+        && savedRecordings.some((r) => r.name === 'Hoje' && r.exchangeCount === 7 && r.origins.join() === recOrigin),
+      JSON.stringify(savedRecordings.map((r) => [r.name, r.exchangeCount, r.origins])));
+
+    // 2) Comparar ambientes pelo inspetor da Escuta: a origem da URL vira {{env.baseUrl}} de cada ambiente.
+    const environments = [
+      { id: 'env-a', name: 'Local A', variables: [{ name: 'baseUrl', value: recOrigin }] },
+      { id: 'env-b', name: 'Local B', variables: [{ name: 'baseUrl', value: `http://localhost:${recPort}` }] },
+    ];
+    await worker.evaluate((list) => chrome.storage.local.set({ 'webhutt.environments': list }), environments);
+    await recPanel.reload();
+    await delay(800);
+    await recPanel.evaluate(() => {
+      [...document.querySelectorAll('#listen-list .listen-item')].find((item) => item.querySelector('.listen-item-url')?.textContent.includes('/env/info'))?.click();
+    });
+    await delay(400);
+    await recPanel.click('[data-action="compare-environments"]');
+    await recPanel.waitForSelector('dialog.env-compare-dialog[open]', { timeout: 3000 });
+    const envDialogOpen = await recPanel.evaluate(() => ({
+      focused: document.activeElement?.dataset.action,
+      origin: document.querySelector('dialog.env-compare-dialog [data-field="origin-variable"]')?.value,
+      checked: [...document.querySelectorAll('dialog.env-compare-dialog [data-environment-id]')].filter((box) => box.checked).length,
+    }));
+    await recPanel.keyboard.press('Enter');
+    await recPanel.waitForSelector('dialog.env-compare-dialog .env-compare-columns', { timeout: 8000 });
+    const readEnvCompare = () => recPanel.evaluate(() => {
+      const dialog = document.querySelector('dialog.env-compare-dialog');
+      return {
+        summary: dialog?.querySelector('[data-field="summary"]')?.textContent ?? '',
+        columns: [...(dialog?.querySelectorAll('.env-compare-column') ?? [])].map((column) => ({
+          name: column.dataset.environmentName, status: column.querySelector('[data-field="status"]')?.textContent,
+          url: column.querySelector('.env-compare-url')?.textContent, body: column.querySelector('.env-compare-body')?.textContent ?? '',
+        })),
+        fields: [...(dialog?.querySelectorAll('[data-diff-table="fields"] tbody tr') ?? [])].map((row) => row.dataset.diffName),
+        headers: [...(dialog?.querySelectorAll('[data-diff-table="headers"] tbody tr') ?? [])].map((row) => row.dataset.diffName),
+      };
+    });
+    const listenEnvCompare = await readEnvCompare();
+    await recPanel.screenshot({ path: path.join(screenshotDir, 'replay-comparar-ambientes.png') });
+    check('comparar ambientes (Escuta): Enter compara; origem trocada por {{env.baseUrl}}; respostas lado a lado com o diff por campo e header',
+      envDialogOpen.focused === 'run-environment-compare' && envDialogOpen.origin === 'baseUrl' && envDialogOpen.checked === 2
+        && listenEnvCompare.columns.length === 2
+        && listenEnvCompare.columns[0].status === '200' && listenEnvCompare.columns[0].url.includes(`127.0.0.1:${recPort}/env/info`)
+        && listenEnvCompare.columns[1].status === '201' && listenEnvCompare.columns[1].url.includes(`localhost:${recPort}/env/info`)
+        && listenEnvCompare.columns[1].body.includes('"extra": true')
+        && listenEnvCompare.fields.join() === 'env,price,items[1],extra' && listenEnvCompare.headers.join() === 'x-env'
+        && listenEnvCompare.summary.startsWith('Status diferente'),
+      JSON.stringify({ envDialogOpen, listenEnvCompare }));
+    await recPanel.keyboard.press('Escape');
+    await delay(200);
+    const envFocusBack = await recPanel.evaluate(() => ({
+      isOpen: !!document.querySelector('dialog.env-compare-dialog'), focused: document.activeElement?.dataset.action,
+    }));
+    check('comparar ambientes: Esc fecha e o foco volta ao botão', !envFocusBack.isOpen && envFocusBack.focused === 'compare-environments',
+      JSON.stringify(envFocusBack));
+
+    // 3) Comparar ambientes numa requisição de Coleções com {{env.baseUrl}} na URL.
+    await worker.evaluate((url) => chrome.storage.local.set({ 'webhutt.apiCollections': [{
+      id: 'col-env', name: 'Ambientes', requests: [{ id: 'req-env', name: 'Info', request: { url, method: 'GET', headers: [] } }],
+    }] }), '{{env.baseUrl}}/env/info');
+    await recPanel.goto(`chrome-extension://${extensionId}/panel.html?view=collections`);
+    await delay(700);
+    await recPanel.click('[data-request-id="req-env"]');
+    await delay(300);
+    await recPanel.click('.collection-editor [data-action="compare-environments"]');
+    await recPanel.waitForSelector('dialog.env-compare-dialog[open]', { timeout: 3000 });
+    await recPanel.select('dialog.env-compare-dialog [data-field="origin-variable"]', '');
+    await recPanel.click('dialog.env-compare-dialog [data-action="run-environment-compare"]');
+    await recPanel.waitForSelector('dialog.env-compare-dialog .env-compare-columns', { timeout: 8000 });
+    const collectionEnvCompare = await readEnvCompare();
+    check('comparar ambientes (Coleções): {{env.baseUrl}} trocado em cada ambiente e as diferenças aparecem',
+      collectionEnvCompare.columns.map((column) => column.status).join() === '200,201'
+        && collectionEnvCompare.columns[1].url.includes(`localhost:${recPort}/env/info`) && collectionEnvCompare.fields.length === 4,
+      JSON.stringify(collectionEnvCompare));
+    await recPanel.keyboard.press('Escape');
+    await delay(200);
+
+    // 4) Comparar as duas gravações: diferença conhecida (só numa, status, tempo, formato do JSON e header).
+    await recPanel.goto(`chrome-extension://${extensionId}/panel.html?view=recordings`);
+    await delay(800);
+    await recPanel.evaluate(() => [...document.querySelectorAll('.recordings-item')].find((item) => item.textContent.includes('Ontem'))?.click());
+    await delay(300);
+    await recPanel.click('[data-action="open-compare"]');
+    await delay(300);
+    const otherOption = await recPanel.evaluate(() => [...document.querySelectorAll('[data-field="compare-other"] option')].find((o) => o.textContent.includes('Hoje'))?.value);
+    await recPanel.select('[data-field="compare-other"]', otherOption);
+    await recPanel.click('[data-action="run-compare"]');
+    await recPanel.waitForSelector('[data-field="compare-result"] table', { timeout: 5000 });
+    const readCompareRows = () => recPanel.evaluate(() => [...document.querySelectorAll('[data-field="compare-result"] tbody tr')].map((row) => ({
+      path: new URL(row.dataset.compareKey.split(' ')[1]).pathname, kind: row.dataset.compareKind, changes: row.dataset.compareChanges,
+    })));
+    const compareRows = await readCompareRows();
+    const byPath = Object.fromEntries(compareRows.map((row) => [row.path, row]));
+    const compareSummary = await recPanel.$eval('[data-field="compare-summary"]', (el) => el.textContent);
+    await recPanel.evaluate(() => document.querySelector('[data-field="compare-result"] details')?.setAttribute('open', ''));
+    await recPanel.screenshot({ path: path.join(screenshotDir, 'replay-comparar-gravacoes.png') });
+    check('comparar gravações: só em A, só em B, status, tempo, formato do JSON e header diferentes (iguais escondidos)',
+      compareRows.length === 7 && byPath['/cmp/only-a']?.kind === 'onlyA' && byPath['/cmp/only-b']?.kind === 'onlyB'
+        && byPath['/env/info']?.kind === 'onlyB' && byPath['/cmp/users/:id']?.changes === 'shape'
+        && byPath['/cmp/status']?.changes.includes('status') && byPath['/cmp/slow']?.changes === 'duration'
+        && byPath['/cmp/cache']?.changes === 'headers' && !byPath['/cmp/same']
+        && compareSummary.includes('1 só em A, 2 só em B, 4 diferente(s), 1 igual(is)'),
+      JSON.stringify({ compareRows, compareSummary }));
+    await recPanel.click('[data-compare-filter="onlyB"]');
+    const onlyBRows = await readCompareRows();
+    await recPanel.click('[data-compare-filter="all"]');
+    await recPanel.type('[data-field="compare-search"]', 'same');
+    const searchRows = await readCompareRows();
+    await recPanel.evaluate(() => {
+      Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: async (text) => { window.__copiedText = text; } });
+    });
+    await recPanel.click('[data-field="compare-search"]', { clickCount: 3 });
+    await recPanel.keyboard.press('Backspace');
+    await recPanel.click('[data-compare-filter="differences"]');
+    await recPanel.click('[data-action="copy-compare-markdown"]');
+    await delay(200);
+    const compareMarkdown = await recPanel.evaluate(() => window.__copiedText ?? '');
+    check('comparar gravações: filtro (só em B), busca e Markdown exportado com a tabela',
+      onlyBRows.length === 2 && onlyBRows.every((row) => row.kind === 'onlyB') && searchRows.length === 1 && searchRows[0].kind === 'same'
+        && compareMarkdown.startsWith('# Comparação de capturas') && compareMarkdown.includes('| Requisição | Mudança | Ontem | Hoje | Detalhes |')
+        && compareMarkdown.includes(`\`GET ${recOrigin}/cmp/users/:id\` | formato do JSON |`) && compareMarkdown.includes('`name` sumiu')
+        && compareMarkdown.includes('`cache-control`: no-cache → no-store') && !compareMarkdown.includes('/cmp/same'),
+      JSON.stringify({ onlyBRows, searchRows, compareMarkdown: compareMarkdown.slice(0, 600) }));
+
+    // 5) Gravar para o replay: motor página (fetch da página para o servidor) e completo (CDP, documento incluído).
+    await clearListenCapture();
+    const replayPageTab = await browser.newPage();
+    await replayPageTab.goto(`${origin}/page?aba=replay-pagina`);
+    const replayPageTabId = await getTabId('aba=replay-pagina');
+    await setRecListen(replayPageTabId, 'page');
+    await delay(400);
+    const runReplayCalls = (page, base, isMissingCalled = true) => page.evaluate(async (b, callMissing) => {
+      const read = async (url, init) => {
+        try {
+          return await (await fetch(url, init)).json();
+        } catch {
+          return 'erro';
+        }
+      };
+      return {
+        items: await read(`${b}/replay/api/items`),
+        c1: await read(`${b}/replay/api/counter`), c2: await read(`${b}/replay/api/counter`), c3: await read(`${b}/replay/api/counter`),
+        a: await read(`${b}/replay/api/search`, { method: 'POST', body: JSON.stringify({ q: 'a' }) }),
+        b: await read(`${b}/replay/api/search`, { method: 'POST', body: JSON.stringify({ q: 'b' }) }),
+        clock: await read(`${b}/replay/api/clock`),
+        missing: callMissing ? await read(`${b}/replay/api/nao-gravado`) : undefined,
+      };
+    }, base, isMissingCalled);
+    const recordedCalls = await runReplayCalls(replayPageTab, recOrigin, false);
+    await delay(700);
+    await setRecListen(replayPageTabId, 'page', false);
+    await saveListenAsRecording('Replay página');
+
+    await clearListenCapture();
+    const replayCdpTab = await browser.newPage();
+    await replayCdpTab.goto(`${recOrigin}/replay/page?aba=replay-cdp`);
+    const replayCdpTabId = await getTabId('aba=replay-cdp');
+    await setRecListen(replayCdpTabId, 'cdp');
+    await delay(800);
+    await replayCdpTab.reload();
+    await replayCdpTab.waitForFunction(() => document.title === 'pronto', { timeout: 8000 }).catch(() => undefined);
+    await delay(1000);
+    await setRecListen(replayCdpTabId, 'cdp', false);
+    await delay(300);
+    await saveListenAsRecording('Replay completo');
+
+    // 6) Criar os replays pela tela (estrito, casando pelo body) e ver o relatório.
+    await recPanel.goto(`chrome-extension://${extensionId}/panel.html?view=recordings`);
+    await delay(800);
+    const createReplayFor = async (recordingName) => {
+      await recPanel.evaluate((name) => [...document.querySelectorAll('.recordings-item')].find((item) => item.textContent.includes(name))?.click(), recordingName);
+      await delay(300);
+      await recPanel.click('[data-action="open-replay"]');
+      await recPanel.waitForSelector('[data-field="replay-form"]', { timeout: 3000 });
+      const form = await recPanel.evaluate(() => ({
+        engine: document.querySelector('[data-field="replay-engine"]')?.value,
+        strict: document.querySelector('[data-field="replay-strict"]')?.checked,
+        body: document.querySelector('[data-field="replay-body"]')?.checked,
+      }));
+      await recPanel.click('[data-action="create-replay"]');
+      await recPanel.waitForSelector('[data-field="replay-report"]', { timeout: 5000 });
+      const report = await recPanel.evaluate(() => ({
+        summary: document.querySelector('[data-field="replay-summary"]')?.textContent ?? '',
+        warnings: document.querySelector('[data-field="replay-warnings"]')?.textContent ?? '',
+        skipped: document.querySelector('[data-field="replay-skipped"]')?.textContent ?? '',
+      }));
+      return { form, report };
+    };
+    const pageReplay = await createReplayFor('Replay página');
+    await recPanel.screenshot({ path: path.join(screenshotDir, 'replay-criar.png') });
+    const readReplayState = async () => {
+      const { 'webhutt.rules': rules = [], 'webhutt.groups': groups = [] } = await worker.evaluate(() => chrome.storage.local.get(['webhutt.rules', 'webhutt.groups']));
+      return { rules, groups };
+    };
+    const afterPageReplay = await readReplayState();
+    const pageGroup = afterPageReplay.groups.find((group) => group.name === 'Replay offline: Replay página');
+    const pageRules = afterPageReplay.rules.filter((rule) => rule.groupId === pageGroup?.id);
+    // "Ligar replay" liga o grupo; "Desligar replay" desliga (o teste offline liga de novo abaixo).
+    await recPanel.click('[data-action="toggle-replay"]');
+    await delay(400);
+    const toggledOn = {
+      enabled: (await readReplayState()).groups.find((group) => group.id === pageGroup?.id)?.enabled,
+      label: await recPanel.$eval('[data-action="toggle-replay"]', (el) => el.textContent.trim()),
+    };
+    await recPanel.click('[data-action="toggle-replay"]');
+    await delay(400);
+    const toggledOff = (await readReplayState()).groups.find((group) => group.id === pageGroup?.id)?.enabled;
+    check('replay: "Ligar replay" liga o grupo e vira "Desligar replay"; clicar de novo desliga',
+      toggledOn.enabled === true && toggledOn.label === 'Desligar replay' && toggledOff === false, JSON.stringify({ toggledOn, toggledOff }));
+    check('replay: motor página sugerido, estrito e casando pelo body; grupo desligado com uma regra por chamada + "falhar o resto"',
+      pageReplay.form.engine === 'page' && pageReplay.form.strict && pageReplay.form.body && pageGroup?.enabled === false
+        && pageRules.length === 6 && pageRules.at(-1)?.mode === 'fail' && pageRules.at(-1)?.match.url === `${recOrigin}/`
+        && pageRules.filter((rule) => rule.match.bodyContains).length === 2
+        && pageRules.find((rule) => rule.match.url.endsWith('/counter'))?.sequence?.steps.length === 2
+        && pageReplay.report.summary.includes('6 regra(s)') && pageReplay.report.warnings.includes('datas/horas'),
+      JSON.stringify({ pageReplay, pageRules: pageRules.map((rule) => [rule.mode, rule.match.url, rule.match.bodyContains, rule.sequence?.steps.length]) }));
+    const cdpReplay = await createReplayFor('Replay completo');
+    const afterCdpReplay = await readReplayState();
+    const cdpGroup = afterCdpReplay.groups.find((group) => group.name === 'Replay offline: Replay completo');
+    const cdpRules = afterCdpReplay.rules.filter((rule) => rule.groupId === cdpGroup?.id);
+    check('replay: gravação com documento sugere o motor completo (CDP) e inclui o HTML',
+      cdpReplay.form.engine === 'cdp' && cdpRules.length >= 6 && cdpRules.every((rule) => rule.engine === 'cdp')
+        && cdpRules.some((rule) => rule.match.url === `${recOrigin}/replay/page?aba=replay-cdp`),
+      JSON.stringify({ cdpReplay, cdpRules: cdpRules.map((rule) => [rule.mode, rule.match.url, rule.response.body?.content, rule.sequence?.steps.map((step) => step.body.content)]) }));
+
+    // 7) Servidor fora do ar: sem replay a chamada falha; com o replay (motor página) a aba funciona.
+    await new Promise((resolve) => { recServer.close(resolve); recServer.closeAllConnections(); });
+    const offlinePage = await browser.newPage();
+    await offlinePage.goto(`${origin}/page?aba=replay-offline`);
+    const withoutReplay = await runReplayCalls(offlinePage, recOrigin);
+    await worker.evaluate((groupId) => chrome.storage.local.get('webhutt.groups').then((data) => chrome.storage.local.set({
+      'webhutt.groups': data['webhutt.groups'].map((group) => (group.id === groupId ? { ...group, enabled: true } : group)),
+    })), pageGroup?.id);
+    await delay(500);
+    await offlinePage.bringToFront();
+    await offlinePage.reload();
+    await delay(500);
+    const withPageReplay = await runReplayCalls(offlinePage, recOrigin);
+    check('replay offline (motor página): com o servidor fora do ar a aba recebe as respostas gravadas, em sequência e pelo body',
+      withoutReplay.items === 'erro'
+        && JSON.stringify(withPageReplay.items) === JSON.stringify(recordedCalls.items)
+        && withPageReplay.c1?.n === 1 && withPageReplay.c2?.n === 2 && withPageReplay.c3?.n === 3 && recordedCalls.c3?.n === 3
+        && withPageReplay.a?.results?.[0] === 'alfa' && withPageReplay.b?.results?.[0] === 'beta'
+        && withPageReplay.clock?.now === recordedCalls.clock?.now && withPageReplay.missing === 'erro',
+      JSON.stringify({ withoutReplay: withoutReplay.items, recordedCalls, withPageReplay }));
+    await worker.evaluate((groupId) => chrome.storage.local.get('webhutt.groups').then((data) => chrome.storage.local.set({
+      'webhutt.groups': data['webhutt.groups'].map((group) => (group.id === groupId ? { ...group, enabled: false } : group)),
+    })), pageGroup?.id);
+
+    // Motor completo: o documento também vem do replay (o servidor nem existe mais).
+    await worker.evaluate((groupId) => chrome.storage.local.get('webhutt.groups').then((data) => chrome.storage.local.set({
+      'webhutt.groups': data['webhutt.groups'].map((group) => (group.id === groupId ? { ...group, enabled: true } : group)),
+    })), cdpGroup?.id);
+    await delay(1200);
+    const cdpOfflineTab = await browser.newPage();
+    await delay(800);
+    await cdpOfflineTab.goto(`${recOrigin}/replay/page?aba=replay-cdp`).catch(() => undefined);
+    let isCdpPageReady = await cdpOfflineTab.waitForFunction(() => document.title === 'pronto', { timeout: 6000 }).then(() => true).catch(() => false);
+    if (!isCdpPageReady) {
+      // A 1ª navegação pode sair antes de o debugger prender a aba nova: recarrega uma vez.
+      await cdpOfflineTab.reload().catch(() => undefined);
+      isCdpPageReady = await cdpOfflineTab.waitForFunction(() => document.title === 'pronto', { timeout: 6000 }).then(() => true).catch(() => false);
+    }
+    const cdpOffline = await cdpOfflineTab.evaluate(() => ({ title: document.title, out: document.getElementById('out')?.textContent ?? '' })).catch((e) => ({ error: e.message }));
+    let cdpOut = {};
+    try {
+      cdpOut = JSON.parse(cdpOffline.out);
+    } catch {
+      // checado abaixo
+    }
+    // A ordem da sequência no CDP depende de quando o contador da aba zera (status "loading"): confere as duas respostas gravadas.
+    check('replay offline (motor completo/CDP): o HTML, as duas respostas gravadas da chamada repetida e os POSTs por body vêm do replay com o servidor fora do ar',
+      cdpOffline.title === 'pronto' && cdpOut.items?.items?.length === 2 && [cdpOut.c1?.n, cdpOut.c2?.n].sort().join() === '1,2'
+        && cdpOut.a?.results?.[0] === 'alfa' && cdpOut.b?.results?.[0] === 'beta' && !cdpOut.error,
+      JSON.stringify({ ...cdpOffline, isCdpPageReady }));
+    await cdpOfflineTab.close();
+    check('gravações: sem erros de JavaScript no painel', recErrors.length === 0, recErrors.join(' | '));
+
+    await worker.evaluate(() => chrome.storage.local.remove(['webhutt.groups', 'webhutt.apiCollections', 'webhutt.environments']));
+    await setRules([]);
+    for (const page of [cmpPage, replayPageTab, replayCdpTab, offlinePage, recPanel]) await page.close().catch(() => undefined);
+  }
+
+  // ── Exportar e compartilhar: código de teste (MSW/Playwright/Cypress/Puppeteer), link de cenário pelo site
+  //    (content script em web.huttbr.com/importar → painel pergunta → grupo desligado; regras nos motores página e CDP)
+  //    e coleções do Postman/Insomnia (importar com relatório, variáveis ao Enviar, exportar) ──
+  {
+    const shotDir = process.env.SCREENSHOT_DIR ?? screenshotDir;
+    const shareErrors = [];
+    const shareNativeDialogs = [];
+    const watchPage = (page) => {
+      page.on('pageerror', (e) => shareErrors.push(e.message));
+      page.on('dialog', (dialog) => { shareNativeDialogs.push(dialog.type()); void dialog.dismiss(); });
+    };
+    const shareGroupId = crypto.randomUUID();
+    const pageRule = makeRule({
+      name: 'share página', groupId: shareGroupId, mode: 'mock', match: { url: '/api/share-page', matchType: 'contains', methods: ['GET'] },
+      response: { status: 201, headers: [{ name: 'Content-Type', value: 'application/json' }], body: { type: 'replace', content: '{"via":"page","cpf":"123.456.789-09"}' } },
+    });
+    const cdpRule = makeRule({
+      name: 'share CDP', groupId: shareGroupId, engine: 'cdp', mode: 'mock', match: { url: '/api/share-cdp', matchType: 'contains', methods: [] },
+      response: { status: 200, headers: [{ name: 'Content-Type', value: 'application/json' }], body: { type: 'replace', content: '{"via":"cdp"}' } },
+    });
+    const scriptRule = makeRule({
+      name: 'share script', groupId: shareGroupId, mode: 'modify', match: { url: '/api/share-script', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'script', code: 'return { ...response.json, hacked: true };' } },
+    });
+    await worker.evaluate((groupId) => chrome.storage.local.set({
+      'webhutt.groups': [{ id: groupId, name: 'Checkout QA', enabled: false, collapsed: false, createdAt: Date.now() }],
+    }), shareGroupId);
+    await setRules([pageRule, cdpRule, scriptRule]);
+
+    // 1. Código de teste pelo editor: abas por ferramenta (teclado), código da regra e foco que volta ao fechar.
+    const codePanel = await browser.newPage();
+    watchPage(codePanel);
+    await codePanel.setViewport({ width: 1400, height: 950 });
+    await codePanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${pageRule.id}`);
+    await codePanel.waitForSelector('[data-action="rule-test-code"]', { timeout: 5000 });
+    await codePanel.click('[data-action="rule-test-code"]');
+    await codePanel.waitForSelector('dialog.test-code-dialog[open]', { timeout: 3000 });
+    const readCode = () => codePanel.evaluate(() => ({
+      code: document.querySelector('.test-code-output')?.textContent ?? '',
+      selected: document.querySelector('.test-code-tabs [aria-selected="true"]')?.textContent,
+      focused: document.activeElement?.getAttribute('data-tool'),
+      status: document.querySelector('[data-test-code-status]')?.textContent ?? '',
+      checked: [...document.querySelectorAll('.test-code-rule input:checked')].length,
+    }));
+    const mswCode = await readCode();
+    await codePanel.keyboard.press('ArrowRight');
+    await delay(80);
+    const playwrightCode = await readCode();
+    await codePanel.keyboard.press('ArrowRight');
+    await delay(80);
+    const cypressCode = await readCode();
+    await codePanel.keyboard.press('End');
+    await delay(80);
+    const puppeteerCode = await readCode();
+    await codePanel.screenshot({ path: path.join(shotDir, 'export-codigo-teste.png') });
+    check('código de teste: MSW, Playwright, Cypress e Puppeteer da regra aberta, trocando a aba pelo teclado',
+      mswCode.selected === 'MSW' && mswCode.checked === 1 && mswCode.code.includes("from 'msw'") && mswCode.code.includes('http.get(/\\/api\\/share-page/')
+        && mswCode.code.includes('status: 201')
+        && playwrightCode.selected === 'Playwright' && playwrightCode.focused === 'playwright' && playwrightCode.code.includes('route.fulfill(')
+        && cypressCode.selected === 'Cypress' && cypressCode.code.includes('cy.intercept(') && cypressCode.code.includes('req.reply(')
+        && puppeteerCode.selected === 'Puppeteer' && puppeteerCode.code.includes('setRequestInterception(true)'),
+      JSON.stringify({ msw: mswCode.code.slice(0, 300), status: mswCode.status, tabs: [playwrightCode.selected, cypressCode.selected, puppeteerCode.selected] }));
+    // Marcar todas: o código JS da regra "share script" vira comentário de "sem equivalente".
+    await codePanel.evaluate(() => {
+      document.querySelector('.test-code-selection').open = true;
+      [...document.querySelectorAll('.test-code-selection-actions button')][0].click();
+    });
+    await delay(100);
+    const allCode = await readCode();
+    check('código de teste: marcar todas inclui as 3 regras e comenta o que não tem equivalente (código JS)',
+      allCode.checked === 3 && allCode.code.includes('share script') && /Sem equivalente:.*JS/.test(allCode.code) && allCode.status.includes('3 regra'),
+      allCode.status);
+    await codePanel.keyboard.press('Escape');
+    await delay(150);
+    const afterCodeClose = await codePanel.evaluate(() => ({
+      isOpen: !!document.querySelector('dialog.test-code-dialog'), focus: document.activeElement?.getAttribute('data-action'),
+    }));
+    check('código de teste: Esc fecha e o foco volta ao botão do editor', !afterCodeClose.isOpen && afterCodeClose.focus === 'rule-test-code',
+      JSON.stringify(afterCodeClose));
+
+    // 2. Link do grupo pelo menu ⋯: máscara LGPD, aviso do código JS e o link no fragmento de web.huttbr.com/importar.
+    await codePanel.click(`[data-focus-key="group-menu:${shareGroupId}"]`);
+    await codePanel.waitForSelector('[data-action="group-share-link"]', { timeout: 3000 });
+    await codePanel.click('[data-action="group-share-link"]');
+    await codePanel.waitForSelector('dialog.share-link-dialog[open] [data-share-link]', { timeout: 5000 });
+    const shareDialog = await codePanel.evaluate(() => ({
+      link: document.querySelector('[data-share-link]').value,
+      text: document.querySelector('dialog.share-link-dialog').textContent,
+      focus: document.activeElement?.getAttribute('data-action'),
+    }));
+    await codePanel.screenshot({ path: path.join(shotDir, 'export-link-gerado.png') });
+    check('link: gera web.huttbr.com/importar#1.… com aviso de código JS e máscara LGPD',
+      /^https:\/\/web\.huttbr\.com\/importar#1\.[A-Za-z0-9_-]+$/.test(shareDialog.link) && shareDialog.text.includes('código JS')
+        && shareDialog.text.includes('LGPD') && shareDialog.focus === 'copy-share-link',
+      JSON.stringify({ length: shareDialog.link.length, focus: shareDialog.focus }));
+    await codePanel.click('[data-action="close-share-link"]');
+    await codePanel.close();
+
+    // 3. Abrir o link: a página do site (dist-site, servida pela interceptação) com a extensão instalada mostra o botão;
+    //    o clique abre o painel com a confirmação (o que vem, código JS destacado e desmarcado).
+    const siteBuild = spawnSync(process.execPath, ['scripts/build-site.mjs'], { encoding: 'utf8' });
+    check('link: o site gera a página /importar nos dois idiomas', siteBuild.status === 0, siteBuild.stderr?.slice(0, 300));
+    const siteFiles = { '/importar': 'dist-site/importar.html', '/pt-BR/importar': 'dist-site/pt-BR/importar.html', '/styles.css': 'dist-site/styles.css' };
+    const sitePage = await browser.newPage();
+    watchPage(sitePage);
+    await sitePage.evaluateOnNewDocument(() => Object.defineProperty(navigator, 'language', { get: () => 'en-US' }));
+    await sitePage.setRequestInterception(true);
+    sitePage.on('request', async (request) => {
+      const url = new URL(request.url());
+      if (url.host !== 'web.huttbr.com') return request.continue();
+      const file = siteFiles[url.pathname];
+      if (!file) return request.respond({ status: 404, body: '' });
+      const body = await readFile(file);
+      return request.respond({ status: 200, contentType: file.endsWith('.css') ? 'text/css' : 'text/html; charset=utf-8', body });
+    });
+    await sitePage.goto(shareDialog.link, { waitUntil: 'domcontentloaded' });
+    await sitePage.waitForSelector('html[data-webhuttbr-extension="installed"]', { timeout: 5000 }).catch(() => null);
+    const siteState = await sitePage.evaluate(() => ({
+      installed: document.documentElement.getAttribute('data-webhuttbr-extension'),
+      buttonVisible: !!document.querySelector('button[data-webhuttbr-import]')?.offsetParent,
+      missingHidden: document.querySelector('[data-webhuttbr-missing]')?.hidden,
+    }));
+    await sitePage.screenshot({ path: path.join(shotDir, 'export-site-importar.png') });
+    check('link: na página /importar a extensão aparece instalada (botão visível, instruções escondidas)',
+      siteState.installed === 'installed' && siteState.buttonVisible && siteState.missingHidden === true, JSON.stringify(siteState));
+    await sitePage.click('button[data-webhuttbr-import]');
+    // O service worker abre um painel novo (ou reaproveita um já aberto): vale o que mostrar a confirmação.
+    let importPanel;
+    for (let attempt = 0; attempt < 50 && !importPanel; attempt++) {
+      await delay(150);
+      for (const candidate of (await browser.pages()).filter((p) => p.url().includes('/panel.html'))) {
+        if (await candidate.$('dialog.share-import-dialog[open]').catch(() => null)) importPanel = candidate;
+      }
+    }
+    if (importPanel) {
+      watchPage(importPanel);
+      await importPanel.setViewport({ width: 1400, height: 950 });
+    }
+    const isConfirmOpen = !!importPanel;
+    const confirmState = isConfirmOpen ? await importPanel.evaluate(() => ({
+      rules: document.querySelectorAll('.share-rule').length,
+      scripts: document.querySelectorAll('.share-rule [data-has-script]').length,
+      scriptChecked: document.querySelector('[data-action="include-shared-scripts"]')?.checked,
+      confirm: document.querySelector('[data-action="confirm-shared-import"]')?.textContent,
+      focus: document.activeElement?.getAttribute('data-action'),
+      url: location.search,
+    })) : null;
+    if (isConfirmOpen) await importPanel.screenshot({ path: path.join(shotDir, 'export-link-confirmar.png') });
+    check('link: o painel abre com a confirmação, 3 regras, a de código JS destacada e desmarcada',
+      confirmState?.rules === 3 && confirmState.scripts === 1 && confirmState.scriptChecked === false && confirmState.confirm === 'Importar 2 regra(s)'
+        && confirmState.focus === 'confirm-shared-import' && !confirmState.url.includes('sharedImport'),
+      JSON.stringify(confirmState));
+    if (isConfirmOpen) await importPanel.click('[data-action="confirm-shared-import"]');
+    await delay(500);
+    const afterShare = await worker.evaluate(async () => ({
+      ...(await chrome.storage.local.get(['webhutt.rules', 'webhutt.groups'])),
+      pending: (await chrome.storage.session.get('webhutt.sharedScenarioImport'))['webhutt.sharedScenarioImport'],
+    }));
+    const sharedGroup = afterShare['webhutt.groups'].find((g) => g.name === 'Compartilhado — Checkout QA');
+    const sharedRules = afterShare['webhutt.rules'].filter((r) => r.groupId === sharedGroup?.id);
+    const sharedPageRule = sharedRules.find((r) => r.name === 'share página');
+    check('link: importa num grupo novo desligado, sem a regra de código JS, com a máscara LGPD e sem payload pendente',
+      sharedGroup?.enabled === false && sharedRules.length === 2 && !sharedRules.some((r) => r.name === 'share script')
+        && sharedPageRule?.response.body.content === '{"via":"page","cpf":"123.***.***-09"}' && afterShare.pending === undefined,
+      JSON.stringify({ group: sharedGroup, rules: sharedRules.map((r) => r.name) }));
+
+    // As regras importadas funcionam nos dois motores depois de ligar o grupo (o original fica desligado).
+    await worker.evaluate((id) => chrome.storage.local.get('webhutt.groups').then((data) => chrome.storage.local.set({
+      'webhutt.groups': data['webhutt.groups'].map((g) => (g.id === id ? { ...g, enabled: true } : g)),
+    })), sharedGroup?.id);
+    const sharePage = await browser.newPage();
+    watchPage(sharePage);
+    await sharePage.goto(`${origin}/page`);
+    await delay(800); // reconciliação: o debugger conecta na aba nova
+    await sharePage.reload();
+    await delay(300);
+    const viaPage = await fetchJson(sharePage, '/api/share-page').catch((e) => ({ error: e.message }));
+    const viaCdp = await fetchJson(sharePage, '/api/share-cdp').catch((e) => ({ error: e.message }));
+    check('link: regras importadas aplicadas pelo motor página e pelo CDP', viaPage.via === 'page' && viaCdp.via === 'cdp',
+      JSON.stringify({ viaPage, viaCdp, settings: await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.settings'))['webhutt.settings']) }));
+    await sharePage.close();
+    await sitePage.close();
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.groups'));
+
+    // 4. Coleções: Postman e Insomnia reais (pastas, variáveis, auth, relatório) e Enviar trocando {{vars.x}}/{{env.x}}.
+    const collectionsPanel = importPanel ?? await browser.newPage();
+    if (!importPanel) watchPage(collectionsPanel);
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.apiCollections'));
+    await collectionsPanel.goto(`chrome-extension://${extensionId}/panel.html?view=collections`);
+    await delay(400);
+    await (await collectionsPanel.$('#import-collection-file')).uploadFile(path.resolve('tests/fixtures/collections/loja.postman_collection.json'));
+    const postmanReport = await collectionsPanel.waitForSelector('dialog.import-report-dialog[open]', { timeout: 3000 })
+      .then(() => collectionsPanel.$eval('dialog.import-report-dialog', (d) => d.textContent)).catch(() => '');
+    await collectionsPanel.screenshot({ path: path.join(shotDir, 'export-postman-relatorio.png') });
+    await collectionsPanel.click('[data-action="close-import-report"]').catch(() => {});
+    await (await collectionsPanel.$('#import-collection-file')).uploadFile(path.resolve('tests/fixtures/collections/loja.insomnia.json'));
+    const insomniaReport = await collectionsPanel.waitForSelector('dialog.import-report-dialog[open]', { timeout: 3000 })
+      .then(() => collectionsPanel.$eval('dialog.import-report-dialog', (d) => d.textContent)).catch(() => '');
+    await collectionsPanel.click('[data-action="close-import-report"]').catch(() => {});
+    await delay(300);
+    const importedCollections = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.apiCollections'))['webhutt.apiCollections'] ?? []);
+    const postmanCollection = importedCollections.find((c) => c.name === 'Loja API');
+    const insomniaCollection = importedCollections.find((c) => c.name === 'Loja (Insomnia)');
+    const listText = await collectionsPanel.$eval('#collection-list', (el) => el.textContent);
+    check('coleções: importa Postman v2.1 e Insomnia v4 com pastas, variáveis e auth; o relatório lista o que ficou de fora',
+      postmanCollection?.requests.length === 8 && postmanCollection.variables?.length === 2
+        && postmanCollection.requests.find((r) => r.name === 'Login')?.folder?.[0] === 'Conta'
+        && insomniaCollection?.requests.length === 4 && insomniaCollection.variables?.some((v) => v.name === 'baseUrl')
+        && postmanReport.includes('OAuth') && insomniaReport.includes('Produção') && listText.includes('Conta / Login'),
+      JSON.stringify({ postman: postmanCollection?.requests.length, insomnia: insomniaCollection?.requests.length, postmanReport: postmanReport.slice(0, 200) }));
+
+    // Enviar: {{vars.baseUrl}} da coleção e {{env.token}} do ambiente ativo trocados antes de sair.
+    const envId = crypto.randomUUID();
+    const sendRequestId = crypto.randomUUID();
+    await worker.evaluate(({ origin: o, envId: id, requestId }) => chrome.storage.local.set({
+      'webhutt.environments': [{ id, name: 'QA', variables: [{ name: 'token', value: 'tok-env' }] }],
+      'webhutt.activeEnvironmentId': id,
+      'webhutt.apiCollections': [{
+        id: 'col-vars', name: 'Com variáveis', variables: [{ name: 'baseUrl', value: o }],
+        requests: [{ id: requestId, name: 'Inspecionar', folder: ['API'], request: {
+          url: '{{vars.baseUrl}}/api/inspect', method: 'GET', headers: [{ name: 'X-Custom', value: '{{env.token}}' }],
+        } }],
+      }],
+    }), { origin, envId, requestId: sendRequestId });
+    await collectionsPanel.reload();
+    await delay(400);
+    await collectionsPanel.click(`.collection-request-row[data-request-id="${sendRequestId}"]`);
+    await collectionsPanel.waitForSelector('[data-shortcut="send-saved-request"]', { timeout: 3000 });
+    await collectionsPanel.click('[data-shortcut="send-saved-request"]');
+    await collectionsPanel.waitForSelector('.collection-response', { timeout: 5000 }).catch(() => null);
+    const sentText = await collectionsPanel.$eval('#collection-editor', (el) => el.textContent).catch(() => '');
+    check('coleções: Enviar troca {{vars.baseUrl}} (coleção) e {{env.token}} (ambiente ativo)',
+      sentText.includes('200') && sentText.includes('tok-env'), sentText.slice(0, 300));
+
+    // Variáveis pelo menu ⋯ e exportar para Postman/Insomnia (toast com a contagem).
+    await collectionsPanel.click('[data-focus-key="collection-menu:col-vars"]');
+    await collectionsPanel.waitForSelector('[data-action="collection-variables"]', { timeout: 3000 });
+    await collectionsPanel.click('[data-action="collection-variables"]');
+    const variablesDialog = await collectionsPanel.waitForSelector('dialog.group-variables-dialog[open]', { timeout: 3000 })
+      .then(() => collectionsPanel.$eval('dialog.group-variables-dialog', (d) => d.textContent)).catch(() => '');
+    check('coleções: o menu ⋯ abre as variáveis da coleção', variablesDialog.includes('Com variáveis') && variablesDialog.includes('{{vars.nome}}'),
+      variablesDialog.slice(0, 200));
+    await collectionsPanel.keyboard.press('Escape');
+    await delay(150);
+    await collectionsPanel.click('[data-focus-key="collection-menu:col-vars"]');
+    await collectionsPanel.waitForSelector('[data-action="export-postman"]', { timeout: 3000 });
+    await collectionsPanel.click('[data-action="export-postman"]');
+    const exportToast = await collectionsPanel.waitForFunction(() => [...document.querySelectorAll('.toast')].some((toast) => toast.textContent.includes('Postman')), { timeout: 3000 })
+      .then(() => true).catch(() => false);
+    check('coleções: exportar para o Postman avisa no toast', exportToast);
+    check('exportar/compartilhar: sem erros de JavaScript', shareErrors.length === 0, shareErrors.join(' | '));
+    check('exportar/compartilhar: nenhuma janela nativa do navegador', shareNativeDialogs.length === 0, shareNativeDialogs.join(', '));
+    await collectionsPanel.close();
+    await worker.evaluate(() => chrome.storage.local.remove(['webhutt.apiCollections', 'webhutt.environments', 'webhutt.activeEnvironmentId']));
+  }
+
+  // ── Editor de código (CodeMirror), biblioteca de respostas (referência nos dois motores) e arquivo local sempre atualizado ──
+  {
+    const shotDir = process.env.ROUND3_SHOTS ?? screenshotDir;
+    const codeErrors = [];
+    const pageLib = await browser.newPage();
+    await pageLib.goto(`${origin}/page?biblioteca=1`);
+    const fetchText = (page, url) => page.evaluate(async (u) => {
+      const response = await fetch(u);
+      return { status: response.status, header: response.headers.get('x-lib'), body: await response.text() };
+    }, url);
+    const saveLibrary = (entries) => worker.evaluate((e) => chrome.storage.local.set({ 'webhutt.responseLibrary': e }), entries);
+    const getSavedRules = () => worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'] ?? []);
+    const libEntry = (version) => ({
+      id: 'lib-admin', name: 'Usuário admin', tags: ['admin'], body: `{"role":"admin","v":${version}}`, status: 201,
+      headers: [{ name: 'X-Lib', value: 'sim' }], createdAt: 1, updatedAt: Date.now(),
+    });
+
+    // 1. Biblioteca por referência: a regra segue a entrada (body, status e headers) e muda quando ela muda, nos dois motores.
+    await saveLibrary([libEntry(1)]);
+    const makeLibRule = (engine) => makeRule({
+      name: `biblioteca ${engine}`, engine, mode: 'mock', match: { url: '/api/biblioteca', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'replace', content: 'cópia velha', libraryEntryId: 'lib-admin' } },
+    });
+    await setRules([makeLibRule('page')]);
+    await pageLib.reload();
+    await delay(300);
+    const libPage1 = await fetchText(pageLib, '/api/biblioteca');
+    await saveLibrary([libEntry(2)]);
+    await delay(400);
+    const libPage2 = await fetchText(pageLib, '/api/biblioteca');
+    check('page/biblioteca: regra por referência usa body, status e headers da entrada e acompanha a mudança na biblioteca',
+      libPage1.status === 201 && libPage1.header === 'sim' && libPage1.body === '{"role":"admin","v":1}' && libPage2.body === '{"role":"admin","v":2}',
+      JSON.stringify({ libPage1, libPage2 }));
+    await setRules([makeLibRule('cdp')]);
+    await delay(800);
+    const libCdp2 = await fetchText(pageLib, '/api/biblioteca');
+    await saveLibrary([libEntry(3)]);
+    await delay(400);
+    const libCdp3 = await fetchText(pageLib, '/api/biblioteca');
+    check('cdp/biblioteca: regra por referência usa a entrada e acompanha a mudança na biblioteca',
+      libCdp2.status === 201 && libCdp2.header === 'sim' && libCdp2.body.includes('"v":2') && libCdp3.body.includes('"v":3'),
+      JSON.stringify({ libCdp2, libCdp3 }));
+
+    // 2. Tela Respostas: "usada em 1 regra", editar o body no editor de código salva sozinho e a página vê na hora.
+    const libPanel = await browser.newPage();
+    await libPanel.setViewport({ width: 1400, height: 1000 });
+    libPanel.on('pageerror', (e) => codeErrors.push(`biblioteca: ${e.message}`));
+    await libPanel.goto(`chrome-extension://${extensionId}/panel.html?view=library`);
+    await libPanel.waitForSelector('[data-library-entry="lib-admin"]', { timeout: 5000 });
+    await libPanel.click('[data-library-entry="lib-admin"]');
+    await setCodeFieldValue(libPanel, '[data-code-field="library-body"]', '{"role":"admin","v":4}');
+    await delay(1200);
+    const libView = await libPanel.evaluate(() => ({
+      railActive: document.querySelector('.rail-item[data-view="library"]')?.getAttribute('aria-current'),
+      usage: document.querySelector('[data-library-entry="lib-admin"] .library-usage')?.textContent ?? '',
+      detail: document.querySelector('.library-usage-detail')?.dataset.libraryUsage,
+      status: document.querySelector('.library-autosave-status')?.textContent ?? '',
+    }));
+    const libCdp4 = await fetchText(pageLib, '/api/biblioteca');
+    check('UI/biblioteca: tela Respostas no rail, "usada em 1 regra(s)", edição no editor salva sozinha e chega à página',
+      libView.railActive === 'page' && libView.usage.includes('1') && libView.detail === '1' && libView.status === 'Salvo' && libCdp4.body.includes('"v":4'),
+      JSON.stringify({ libView, libCdp4 }));
+    await libPanel.screenshot({ path: path.join(shotDir, 'editor-biblioteca.png') });
+
+    // 3. Editor de regra: lazy load do CodeMirror, digitar, autocompletar {{cp → {{cpf}}, erro de JSON na linha, Esc+Tab sai.
+    const plainRule = makeRule({
+      name: 'editor de código', mode: 'mock', match: { url: '/api/editor-codigo', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'replace', content: '' } },
+    });
+    await setRules([plainRule]);
+    const codePanel = await browser.newPage();
+    await codePanel.setViewport({ width: 1400, height: 1000 });
+    codePanel.on('pageerror', (e) => codeErrors.push(`editor: ${e.message}`));
+    await codePanel.goto(`chrome-extension://${extensionId}/panel.html?view=log`);
+    await delay(400);
+    const isLoadedBeforeField = await codePanel.evaluate(() => !!document.querySelector('script[src="code-editor.js"]') || !!window.webHuttBrCodeEditor);
+    await codePanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${plainRule.id}`);
+    await codePanel.waitForSelector('.editor-steps [data-step="response"]', { timeout: 5000 });
+    await openEditorStep(codePanel, 'response');
+    await waitForCodeField(codePanel, '[data-code-field="body-replace"]');
+    const editorInfo = await codePanel.evaluate(() => {
+      const content = document.querySelector('[data-code-field="body-replace"] .cm-content');
+      return {
+        label: content?.getAttribute('aria-label'), hint: !!document.getElementById(content?.getAttribute('aria-describedby') ?? '-'),
+        lineNumbers: !!document.querySelector('[data-code-field="body-replace"] .cm-lineNumbers'),
+        background: getComputedStyle(document.querySelector('[data-code-field="body-replace"] .cm-editor')).backgroundColor,
+      };
+    });
+    check('UI/editor de código: CodeMirror só carrega quando aparece um campo de código, com nome acessível, numeração e tema da paleta',
+      !isLoadedBeforeField && !!editorInfo.label && editorInfo.hint && editorInfo.lineNumbers && editorInfo.background !== 'rgba(0, 0, 0, 0)',
+      JSON.stringify({ isLoadedBeforeField, editorInfo }));
+    await codePanel.click('[data-code-field="body-replace"] .cm-content');
+    await codePanel.keyboard.type('{"doc": {{cp');
+    await codePanel.waitForSelector('.cm-tooltip-autocomplete li', { timeout: 3000 }).catch(() => undefined);
+    const completions = await codePanel.$$eval('.cm-tooltip-autocomplete li', (items) => items.map((item) => item.textContent));
+    // O CodeMirror ignora o Enter nos primeiros 75 ms da lista (evita aceitar sem querer).
+    await delay(200);
+    await codePanel.keyboard.press('Enter');
+    await delay(100);
+    const completed = await getCodeFieldValue(codePanel, '[data-code-field="body-replace"]');
+    check('UI/editor de código: digitar {{cp sugere {{cpf}} (dados BR) e Enter completa sem chaves sobrando',
+      completions[0]?.startsWith('{{cpf}}') && completed === '{"doc": {{cpf}}}', JSON.stringify({ completions: completions.slice(0, 5), completed }));
+    await setCodeFieldValue(codePanel, '[data-code-field="body-replace"]', '{\n  "a": 1,\n  "b": ,\n  "c": 3\n}');
+    await codePanel.waitForSelector('[data-code-field="body-replace"] .cm-lintRange-error', { timeout: 3000 }).catch(() => undefined);
+    const lint = await codePanel.evaluate(() => {
+      const field = document.querySelector('[data-code-field="body-replace"]');
+      const range = field.querySelector('.cm-lintRange-error');
+      const marker = field.querySelector('.cm-lint-marker-error');
+      const lines = [...field.querySelectorAll('.cm-line')];
+      return {
+        line: range ? lines.indexOf(range.closest('.cm-line')) + 1 : 0, marker: !!marker,
+        badge: document.querySelector('.json-live-badge')?.textContent ?? '',
+      };
+    });
+    check('UI/editor de código: JSON inválido sublinha o erro na linha 3 e marca a linha no gutter', lint.line === 3 && lint.marker && lint.badge.includes('inválido'),
+      JSON.stringify(lint));
+    await codePanel.screenshot({ path: path.join(shotDir, 'editor-codigo-lint.png') });
+    await codePanel.click('[data-code-field="body-replace"] .cm-content');
+    await codePanel.keyboard.press('Tab');
+    const isStillInside = await codePanel.evaluate(() => document.activeElement?.classList.contains('cm-content'));
+    await codePanel.keyboard.press('Escape');
+    await codePanel.keyboard.press('Tab');
+    const focusAfterEscape = await codePanel.evaluate(() => ({
+      inEditor: !!document.activeElement?.closest('.cm-editor'), tag: document.activeElement?.tagName,
+    }));
+    check('UI/editor de código: Tab indenta dentro do editor; Esc e depois Tab sai do campo', isStillInside && !focusAfterEscape.inEditor,
+      JSON.stringify({ isStillInside, focusAfterEscape }));
+
+    // 4. "Salvar na biblioteca" e "Usar por referência" no editor de regra (salva a regra com a referência).
+    await setCodeFieldValue(codePanel, '[data-code-field="body-replace"]', '{"lista": []}');
+    await codePanel.$eval('.library-save-body', (button) => { button.scrollIntoView({ block: 'center' }); button.click(); });
+    await codePanel.waitForSelector('dialog.app-dialog[open] [data-dialog-field="value"]', { timeout: 3000 });
+    await codePanel.type('dialog.app-dialog[open] [data-dialog-field="value"]', 'Lista vazia');
+    await codePanel.click('dialog.app-dialog[open] [data-dialog-action="confirm"]');
+    await delay(300);
+    await codePanel.waitForSelector('dialog.app-dialog[open] [data-dialog-field="value"]', { timeout: 3000 });
+    await codePanel.type('dialog.app-dialog[open] [data-dialog-field="value"]', 'vazio, lista');
+    await codePanel.click('dialog.app-dialog[open] [data-dialog-action="confirm"]');
+    await delay(400);
+    const savedLibrary = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.responseLibrary'))['webhutt.responseLibrary']);
+    const savedEntry = savedLibrary.find((entry) => entry.name === 'Lista vazia');
+    await codePanel.$eval('details.library-menu > summary', (summary) => { summary.scrollIntoView({ block: 'center' }); summary.click(); });
+    await delay(150);
+    await codePanel.$eval(`[data-library-menu-entry="${savedEntry?.id}"] .library-use-reference`, (button) => button.click());
+    await delay(1500);
+    const referenced = await codePanel.evaluate(() => ({
+      banner: document.querySelector('.library-reference-banner')?.textContent ?? '',
+      readOnly: document.querySelector('[data-code-field="body-replace"] .cm-content')?.getAttribute('aria-readonly'),
+    }));
+    const [savedRule] = await getSavedRules();
+    const libFromRule = await fetchText(pageLib, '/api/editor-codigo');
+    check('UI/biblioteca: "Salvar na biblioteca" guarda nome e etiquetas; "Usar por referência" liga a regra (faixa, só leitura) e a página recebe o body',
+      savedEntry?.body === '{"lista": []}' && savedEntry.tags.join(',') === 'vazio,lista' && referenced.banner.includes('Lista vazia') && referenced.readOnly === 'true'
+        && savedRule?.response.body.libraryEntryId === savedEntry.id && libFromRule.body === '{"lista": []}',
+      JSON.stringify({ savedEntry, referenced, savedBody: savedRule?.response.body, libFromRule }));
+    await codePanel.close();
+
+    // 5. Arquivo local sempre atualizado: handle simulado com OPFS (o headless não abre o seletor do sistema).
+    const fileRule = makeRule({
+      name: 'arquivo vivo', mode: 'mock', match: { url: '/api/arquivo-vivo', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'file', name: '', mimeType: '', dataBase64: '' } },
+    });
+    await setRules([fileRule]);
+    // Sem rascunho pendurado da regra anterior (o painel restauraria a edição em vez de abrir esta regra).
+    await worker.evaluate(() => chrome.storage.session.remove('webhutt.editorDraft'));
+    const filePanel = await browser.newPage();
+    await filePanel.setViewport({ width: 1400, height: 1000 });
+    filePanel.on('pageerror', (e) => codeErrors.push(`arquivo: ${e.message}`));
+    await filePanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${fileRule.id}`);
+    const writeOpfsFile = (text) => filePanel.evaluate(async (content) => {
+      const root = await navigator.storage.getDirectory();
+      const handle = await root.getFileHandle('vivo.json', { create: true });
+      const writable = await handle.createWritable();
+      await writable.write(content);
+      await writable.close();
+    }, text);
+    await writeOpfsFile('{"v":1}');
+    // Simula o seletor do sistema devolvendo o arquivo do OPFS (mesmo tipo de handle, permissão sempre concedida).
+    await filePanel.evaluate(() => {
+      window.showOpenFilePicker = async () => [await (await navigator.storage.getDirectory()).getFileHandle('vivo.json')];
+    });
+    await filePanel.waitForSelector('.editor-steps [data-step="response"]', { timeout: 5000 });
+    await openEditorStep(filePanel, 'response');
+    await filePanel.waitForSelector('.live-file-pick', { timeout: 6000 });
+    await filePanel.$eval('.live-file-pick', (button) => { button.scrollIntoView({ block: 'center' }); button.click(); });
+    await delay(1500);
+    const [linkedRule] = await getSavedRules();
+    const liveId = linkedRule?.response.body.liveFileId;
+    await pageLib.reload();
+    await delay(300);
+    const live1 = await fetchText(pageLib, '/api/arquivo-vivo');
+    await writeOpfsFile('{"v":2,"motor":"page"}');
+    const live2 = await fetchText(pageLib, '/api/arquivo-vivo');
+    check('page/arquivo vivo: regra ligada ao arquivo (handle no IndexedDB) e cada requisição lê o conteúdo atual',
+      !!liveId && live1.body === '{"v":1}' && live2.body === '{"v":2,"motor":"page"}', JSON.stringify({ liveId, live1, live2 }));
+    await setRules([{ ...linkedRule, engine: 'cdp' }]);
+    await delay(800);
+    const liveCdp2 = await fetchText(pageLib, '/api/arquivo-vivo');
+    await writeOpfsFile('{"v":3,"motor":"cdp"}');
+    const liveCdp3 = await fetchText(pageLib, '/api/arquivo-vivo');
+    check('cdp/arquivo vivo: o service worker relê o arquivo a cada requisição', liveCdp2.body.includes('"v":2') && liveCdp3.body === '{"v":3,"motor":"cdp"}',
+      JSON.stringify({ liveCdp2, liveCdp3 }));
+    await delay(300);
+    const liveStatus = await filePanel.evaluate(() => ({
+      name: document.querySelector('.live-file-name')?.textContent ?? '',
+      readAt: document.querySelector('.live-file-read-at')?.textContent ?? '',
+      badge: !!document.querySelector('.live-file-badge'),
+    }));
+    check('UI/arquivo vivo: a regra mostra o arquivo, a última leitura e o selo "Sempre atualizado"',
+      liveStatus.name === 'vivo.json' && liveStatus.readAt.includes('lido às') && liveStatus.badge, JSON.stringify(liveStatus));
+    await filePanel.screenshot({ path: path.join(shotDir, 'editor-arquivo-vivo.png') });
+    // Arquivo apagado: a requisição segue com a última cópia lida e a regra mostra o erro.
+    await filePanel.evaluate(async () => (await navigator.storage.getDirectory()).removeEntry('vivo.json'));
+    const liveAfterDelete = await fetchText(pageLib, '/api/arquivo-vivo');
+    await filePanel.waitForSelector('.live-file-error', { timeout: 3000 }).catch(() => undefined);
+    const liveError = await filePanel.evaluate(() => ({
+      kind: document.querySelector('.live-file-status')?.dataset.liveFileError,
+      text: document.querySelector('.live-file-error')?.textContent ?? '',
+    }));
+    check('arquivo vivo: arquivo apagado serve a última cópia lida e a regra mostra "não encontrado"',
+      liveAfterDelete.body === '{"v":3,"motor":"cdp"}' && liveError.kind === 'notFound' && liveError.text.includes('não encontrado'),
+      JSON.stringify({ liveAfterDelete, liveError }));
+    check('editor de código/biblioteca/arquivo vivo: sem erros de JavaScript', codeErrors.length === 0, codeErrors.join(' | '));
+    await filePanel.close();
+    await libPanel.close();
+    await pageLib.close();
+    await worker.evaluate(() => chrome.storage.local.remove(['webhutt.responseLibrary', 'webhutt.liveFiles']));
+    await setRules([]);
+  }
+
+  // ── Roteiros de teste (QA) e IA local: roteiro liga o cenário, abre a página, confere asserção e restaura (motores página e CDP) ──
+  {
+    const routineErrors = [];
+    const routineGroup = { id: crypto.randomUUID(), name: 'Cenário manutenção', enabled: false, collapsed: false, createdAt: Date.now() };
+    const routineRule = (engine) => makeRule({
+      name: `roteiro 503 ${engine}`, engine, mode: 'mock', groupId: routineGroup.id,
+      match: { url: '/api/roteiro-dados', matchType: 'contains', methods: [] },
+      response: { status: 503, headers: [{ name: 'Content-Type', value: 'application/json' }], body: { type: 'replace', content: '{"erro":"manutencao","cpf":"123.456.789-09"}' } },
+    });
+    const routineAssertion = {
+      id: crypto.randomUUID(), name: 'Dados em manutenção', enabled: false, match: { url: '/api/roteiro-dados', matchType: 'contains', methods: [] },
+      checks: [{ type: 'status', statuses: '503' }], createdAt: Date.now(), updatedAt: Date.now(),
+    };
+    const stepId = () => crypto.randomUUID();
+    const pageRoutine = {
+      id: crypto.randomUUID(), name: 'Banner de manutenção', createdAt: Date.now(), updatedAt: Date.now(), steps: [
+        { id: stepId(), type: 'setGroup', groupId: routineGroup.id, groupName: routineGroup.name, enabled: true },
+        { id: stepId(), type: 'openUrl', url: `${origin}/roteiro-page` },
+        { id: stepId(), type: 'waitForRequest', match: { url: '/api/roteiro-dados', matchType: 'contains', method: 'GET' }, timeoutMs: 5000 },
+        { id: stepId(), type: 'checkAssertions', assertionIds: [routineAssertion.id] },
+        { id: stepId(), type: 'expectRequest', match: { url: '/api/nunca', matchType: 'contains', method: '' }, shouldHappen: false },
+        { id: stepId(), type: 'manual', instruction: 'O banner de manutenção aparece?' },
+      ],
+    };
+    const cdpRoutine = {
+      id: crypto.randomUUID(), name: 'Banner (CDP)', createdAt: Date.now(), updatedAt: Date.now(), steps: [
+        { id: stepId(), type: 'setGroup', groupId: routineGroup.id, groupName: routineGroup.name, enabled: true },
+        { id: stepId(), type: 'openUrl', url: `${origin}/roteiro-page?motor=cdp` },
+        { id: stepId(), type: 'wait', ms: 800 },
+        { id: stepId(), type: 'reloadTab' },
+        { id: stepId(), type: 'waitForRequest', match: { url: '/api/roteiro-dados', matchType: 'contains', method: '' }, timeoutMs: 5000 },
+      ],
+    };
+    await worker.evaluate((group, assertion, routines) => Promise.all([
+      chrome.storage.local.set({ 'webhutt.groups': [group], 'webhutt.trafficAssertions': [assertion], 'webhutt.testRoutines': routines }),
+      chrome.storage.local.remove('webhutt.testRoutineRuns'),
+      chrome.storage.session.set({ 'webhutt.listenState': { active: false, engine: 'page', scope: { type: 'global' } } }),
+    ]), routineGroup, routineAssertion, [pageRoutine, cdpRoutine]);
+    await setRules([routineRule('page')]);
+
+    const routinesPanel = await browser.newPage();
+    routinesPanel.on('pageerror', (e) => routineErrors.push(e.message));
+    await routinesPanel.setViewport({ width: 1400, height: 1000 });
+    await routinesPanel.goto(`chrome-extension://${extensionId}/panel.html?view=routines`);
+    await routinesPanel.waitForSelector('#routine-run', { timeout: 5000 });
+    const routinesUi = await routinesPanel.evaluate(() => ({
+      railCurrent: document.querySelector('.app-rail .rail-item[aria-current="page"]')?.dataset.view,
+      items: [...document.querySelectorAll('.routine-item-name')].map((item) => item.textContent),
+      steps: document.querySelectorAll('#routine-steps .routine-step').length,
+      handleLabel: document.querySelector('.routine-step-handle')?.getAttribute('aria-label'),
+    }));
+    check('roteiros: tela no rail (?view=routines) lista os roteiros e o editor mostra os passos com alça acessível',
+      routinesUi.railCurrent === 'routines' && routinesUi.items.join('|') === 'Banner de manutenção|Banner (CDP)' && routinesUi.steps === 6
+        && routinesUi.handleLabel?.includes('Alt+'),
+      JSON.stringify(routinesUi));
+
+    // Teclado: Alt+↓ na alça do passo 5 desce para 6 e Alt+↑ volta (gravado no storage).
+    await routinesPanel.focus('#routine-steps .routine-step:nth-child(5) .routine-step-handle');
+    await routinesPanel.keyboard.down('Alt');
+    await routinesPanel.keyboard.press('ArrowDown');
+    await routinesPanel.keyboard.up('Alt');
+    await delay(600);
+    const afterMove = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.testRoutines'))['webhutt.testRoutines'][0].steps.map((s) => s.type));
+    const focusAfterMove = await routinesPanel.evaluate(() => document.activeElement?.closest('.routine-step')?.querySelector('.routine-step-number')?.textContent);
+    await routinesPanel.focus('#routine-steps .routine-step:nth-child(6) .routine-step-handle');
+    await routinesPanel.keyboard.down('Alt');
+    await routinesPanel.keyboard.press('ArrowUp');
+    await routinesPanel.keyboard.up('Alt');
+    await delay(600);
+    const afterMoveBack = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.testRoutines'))['webhutt.testRoutines'][0].steps.map((s) => s.type));
+    check('roteiros: Alt+↓/↑ reordena o passo, grava e o foco segue o passo',
+      afterMove[4] === 'manual' && afterMove[5] === 'expectRequest' && focusAfterMove === '6' && afterMoveBack[4] === 'expectRequest',
+      JSON.stringify({ afterMove, focusAfterMove, afterMoveBack }));
+
+    // Rodar (motor página): liga o grupo, abre a página, espera a requisição, confere a asserção e pede o passo manual.
+    await routinesPanel.click('#routine-run');
+    await routinesPanel.waitForSelector('[data-focus-key="manual-pass"]', { timeout: 15000 });
+    const duringRun = await routinesPanel.evaluate(() => ({
+      focus: document.activeElement?.dataset.focusKey,
+      instruction: document.getElementById('routine-manual-text')?.textContent,
+      passed: document.querySelectorAll('.routine-results .routine-result.is-passed').length,
+      cancel: !!document.querySelector('[data-focus-key="routine-cancel"]'),
+      showTab: [...document.querySelectorAll('.routine-run-card button')].some((button) => button.textContent.includes('Ver a aba')),
+    }));
+    const groupDuringRun = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.groups'))['webhutt.groups'][0].enabled);
+    const bannerTab = (await browser.pages()).find((p) => p.url().includes('/roteiro-page') && !p.url().includes('motor=cdp'));
+    const bannerVisible = await bannerTab?.evaluate(() => !document.getElementById('banner').hidden);
+    await routinesPanel.screenshot({ path: path.join(screenshotDir, 'roteiro-execucao.png') });
+    check('roteiros/página: progresso passo a passo, grupo ligado durante o roteiro e o passo manual pede Passou/Falhou (foco no Passou)',
+      duringRun.focus === 'manual-pass' && duringRun.instruction === 'O banner de manutenção aparece?' && duringRun.passed === 5
+        && duringRun.cancel && duringRun.showTab && groupDuringRun === true && bannerVisible === true,
+      JSON.stringify({ duringRun, groupDuringRun, bannerVisible }));
+    await routinesPanel.click('[data-focus-key="manual-pass"]');
+    await routinesPanel.waitForFunction(() => !document.querySelector('[data-focus-key="routine-cancel"]'), { timeout: 8000 });
+    await delay(300);
+    const [pageRun] = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.testRoutineRuns'))['webhutt.testRoutineRuns'] ?? []);
+    const restoredState = await worker.evaluate(async () => ({
+      group: (await chrome.storage.local.get('webhutt.groups'))['webhutt.groups'][0].enabled,
+      listen: (await chrome.storage.session.get('webhutt.listenState'))['webhutt.listenState'],
+    }));
+    const afterRunUi = await routinesPanel.evaluate(() => ({
+      status: document.querySelector('.routine-run-card .routine-status')?.textContent.trim(),
+      restored: document.querySelector('.routine-run-card .help')?.textContent,
+      focus: document.activeElement?.dataset.focusKey ?? '',
+      history: document.querySelectorAll('.routine-history-item').length,
+      listBadge: document.querySelector('.routine-item.selected .routine-status')?.textContent.trim(),
+    }));
+    check('roteiros/página: passou, histórico salvo com ✓ por passo e detalhe (503 da regra), grupo e Escuta restaurados',
+      pageRun?.status === 'passed' && pageRun.steps.length === 6 && pageRun.steps.every((item) => item.status === 'passed')
+        && pageRun.steps[2].detail.includes('→ 503') && pageRun.steps[2].detail.includes('token=••••••') && pageRun.steps[3].detail.includes('1 asserção') && pageRun.isStateRestored
+        && restoredState.group === false && restoredState.listen?.active === false
+        && afterRunUi.status === 'Passou' && afterRunUi.restored.includes('voltaram') && afterRunUi.focus.startsWith('run-copy:')
+        && afterRunUi.history === 1 && afterRunUi.listBadge === 'Passou',
+      JSON.stringify({ pageRun, restoredState, afterRunUi }));
+    await routinesPanel.screenshot({ path: path.join(screenshotDir, 'roteiro-resultado.png') });
+
+    // Markdown do resultado (a mesma função do "Copiar Markdown"): baixado como .md.
+    const markdownClient = await routinesPanel.createCDPSession();
+    const routineDownloadDir = await mkdtemp(path.join(tmpdir(), 'webhutt-roteiro-'));
+    await markdownClient.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: routineDownloadDir });
+    await routinesPanel.click(`[data-focus-key="run-download:${pageRun?.id}"]`);
+    let routineMarkdown = '';
+    for (let attempt = 0; attempt < 20 && !routineMarkdown; attempt++) {
+      await delay(150);
+      const file = (await readdir(routineDownloadDir)).find((name) => name.endsWith('.md'));
+      if (file) routineMarkdown = await readFile(path.join(routineDownloadDir, file), 'utf8');
+    }
+    check('roteiros: "Baixar .md" gera o resultado em Markdown (título, tabela com ✅ por passo)',
+      routineMarkdown.includes('## Roteiro de teste: Banner de manutenção — ✅ Passou') && routineMarkdown.includes('| 6 | Manual: O banner de manutenção aparece? | ✅ Passou |'),
+      routineMarkdown.slice(0, 400));
+    await rm(routineDownloadDir, { recursive: true, force: true });
+
+    // Motor CDP: a mesma regra no CDP; o roteiro recarrega a aba depois do debugger entrar.
+    await setRules([routineRule('cdp')]);
+    await routinesPanel.evaluate(() => [...document.querySelectorAll('.routine-item-open')].find((b) => b.textContent.includes('CDP'))?.click());
+    await delay(200);
+    await routinesPanel.click('#routine-run');
+    await routinesPanel.waitForFunction(() => !document.querySelector('[data-focus-key="routine-cancel"]'), { timeout: 20000 });
+    await delay(300);
+    const [cdpRun] = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.testRoutineRuns'))['webhutt.testRoutineRuns'] ?? []);
+    const cdpRestored = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.groups'))['webhutt.groups'][0].enabled);
+    check('roteiros/CDP: com a regra no motor CDP a requisição esperada chega com o 503 do mock e o grupo volta a desligado',
+      cdpRun?.routineName === 'Banner (CDP)' && cdpRun.status === 'passed' && cdpRun.steps[4].detail.includes('→ 503') && cdpRestored === false,
+      JSON.stringify({ cdpRun, cdpRestored }));
+
+    // Cancelar no meio: passo manual cancelado e estado restaurado.
+    await routinesPanel.evaluate(() => [...document.querySelectorAll('.routine-item-open')].find((b) => b.textContent.includes('Banner de manutenção'))?.click());
+    await delay(200);
+    await routinesPanel.click('#routine-run');
+    await routinesPanel.waitForSelector('[data-focus-key="manual-pass"]', { timeout: 15000 });
+    await routinesPanel.click('[data-focus-key="routine-cancel"]');
+    await routinesPanel.waitForFunction(() => !document.querySelector('[data-focus-key="routine-cancel"]'), { timeout: 8000 });
+    await delay(300);
+    const [cancelledRun] = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.testRoutineRuns'))['webhutt.testRoutineRuns'] ?? []);
+    const cancelRestored = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.groups'))['webhutt.groups'][0].enabled);
+    check('roteiros: Cancelar para no passo manual, marca como cancelado e restaura o grupo',
+      cancelledRun?.status === 'cancelled' && cancelledRun.steps.at(-1).status === 'cancelled' && cancelRestored === false,
+      JSON.stringify({ status: cancelledRun?.status, last: cancelledRun?.steps.at(-1), cancelRestored }));
+
+    // Paleta de comandos: "Rodar roteiro: …" registrado.
+    await routinesPanel.keyboard.down('Control');
+    await routinesPanel.keyboard.down('Shift');
+    await routinesPanel.keyboard.press('KeyP');
+    await routinesPanel.keyboard.up('Shift');
+    await routinesPanel.keyboard.up('Control');
+    await delay(300);
+    await routinesPanel.keyboard.type('rodar roteiro');
+    await delay(300);
+    const paletteTitles = await routinesPanel.evaluate(() => [...document.querySelectorAll('[role="option"]')].map((option) => option.textContent));
+    await routinesPanel.keyboard.press('Escape');
+    check('roteiros: a paleta de comandos tem "Rodar roteiro: <nome>"',
+      paletteTitles.some((title) => title.includes('Rodar roteiro: Banner de manutenção')), JSON.stringify(paletteTitles.slice(0, 6)));
+
+    // Exportação geral leva os roteiros.
+    const exportClient = await routinesPanel.createCDPSession();
+    const exportDir = await mkdtemp(path.join(tmpdir(), 'webhutt-roteiro-export-'));
+    await exportClient.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: exportDir });
+    await routinesPanel.evaluate(() => document.getElementById('export-rules')?.click());
+    let exported;
+    for (let attempt = 0; attempt < 20 && !exported; attempt++) {
+      await delay(150);
+      const file = (await readdir(exportDir)).find((name) => name.endsWith('.json'));
+      if (file) exported = JSON.parse(await readFile(path.join(exportDir, file), 'utf8'));
+    }
+    check('roteiros: a exportação geral leva os roteiros (sem o histórico)',
+      exported?.testRoutines?.length === 2 && exported.testRoutines[0].steps.length === 6 && !('testRoutineRuns' in exported),
+      JSON.stringify(exported?.testRoutines?.map((routine) => routine.name)));
+    await rm(exportDir, { recursive: true, force: true });
+    check('roteiros: sem erros de JavaScript', routineErrors.length === 0, routineErrors.join(' | '));
+    await routinesPanel.close();
+    for (const page of await browser.pages()) {
+      if (page.url().includes('/roteiro-page')) await page.close();
+    }
+
+    // IA local sem a Prompt API (Brave): "Explicar esta falha" abre a janela que explica como habilitar.
+    const aiErrors = [];
+    const noAiPanel = await browser.newPage();
+    noAiPanel.on('pageerror', (e) => aiErrors.push(e.message));
+    await noAiPanel.setViewport({ width: 1400, height: 1000 });
+    await noAiPanel.goto(`chrome-extension://${extensionId}/panel.html?view=listen`);
+    await delay(600);
+    const clickRoutineExchange = (page) => page.evaluate(() => [...document.querySelectorAll('#listen-list .listen-item')]
+      .find((item) => item.querySelector('.listen-item-url')?.textContent.includes('/api/roteiro-dados')
+        && item.querySelector('.listen-status-pill')?.textContent.includes('503'))?.click());
+    await clickRoutineExchange(noAiPanel);
+    await noAiPanel.waitForSelector('#listen-detail .local-ai-open', { timeout: 5000 });
+    await noAiPanel.click('#listen-detail .local-ai-open');
+    await noAiPanel.waitForSelector('dialog.local-ai-dialog[open]', { timeout: 3000 });
+    await noAiPanel.waitForFunction(() => document.querySelector('.local-ai-status')?.dataset.state !== 'checking', { timeout: 3000 });
+    const noAi = await noAiPanel.evaluate(() => ({
+      state: document.querySelector('.local-ai-status').dataset.state,
+      howTo: document.querySelector('.local-ai-howto-details').open,
+      runDisabled: document.querySelector('.local-ai-run').disabled,
+      privacy: document.querySelector('.local-ai-privacy').textContent,
+      labelledBy: document.getElementById(document.querySelector('dialog.local-ai-dialog').getAttribute('aria-labelledby'))?.textContent,
+    }));
+    await noAiPanel.screenshot({ path: path.join(screenshotDir, 'roteiro-ia-indisponivel.png') });
+    await noAiPanel.keyboard.press('Escape');
+    await delay(200);
+    const noAiClosed = await noAiPanel.evaluate(() => ({
+      open: !!document.querySelector('dialog.local-ai-dialog'), focus: document.activeElement?.classList.contains('local-ai-open'),
+    }));
+    check('IA local: sem a Prompt API o botão abre a janela com o motivo e "como habilitar"; Esc fecha e o foco volta',
+      ['unsupported', 'unavailable'].includes(noAi.state) && noAi.howTo && noAi.runDisabled && noAi.privacy.includes('Nada sai')
+        && noAi.labelledBy?.includes('Explicar esta falha') && !noAiClosed.open && noAiClosed.focus,
+      JSON.stringify({ noAi, noAiClosed }));
+    await noAiPanel.close();
+
+    // IA falsa (modelo pronto): explica sozinha ao abrir; prompt mascarado; "Criar mock para reproduzir" abre o editor.
+    const fakeAi = () => {
+      window.__aiPrompts = [];
+      globalThis.LanguageModel = {
+        availability: async () => 'available',
+        create: async (options) => ({
+          prompt: async (input) => {
+            window.__aiPrompts.push({ system: options.initialPrompts?.[0]?.content ?? '', input });
+            return /bug report/.test(options.initialPrompts?.[0]?.content ?? '')
+              ? 'SUMMARY: O usuário clicou em Salvar e a página lançou um erro.\nSTEPS:\n1. Abrir a página de sessão\n2. Digitar a senha\n3. Clicar em "Salvar"'
+              : 'EXPLANATION: A API respondeu 503: o serviço está em manutenção.\nSUGGESTION: Tente de novo mais tarde ou confira o status do backend.\nREPRODUCE: yes';
+          },
+          destroy: () => undefined,
+        }),
+      };
+    };
+    const aiPanel = await browser.newPage();
+    aiPanel.on('pageerror', (e) => aiErrors.push(e.message));
+    await aiPanel.setViewport({ width: 1400, height: 1000 });
+    await aiPanel.evaluateOnNewDocument(fakeAi);
+    await aiPanel.goto(`chrome-extension://${extensionId}/panel.html?view=listen`);
+    await delay(600);
+    await clickRoutineExchange(aiPanel);
+    await aiPanel.waitForSelector('#listen-detail .local-ai-open', { timeout: 5000 });
+    await aiPanel.click('#listen-detail .local-ai-open');
+    await aiPanel.waitForSelector('.local-ai-result:not([hidden]) .local-ai-explanation', { timeout: 5000 });
+    const explained = await aiPanel.evaluate(() => ({
+      explanation: document.querySelector('.local-ai-explanation').textContent,
+      suggestion: document.querySelector('.local-ai-suggestion')?.textContent,
+      mockPrimary: document.querySelector('.local-ai-create-mock')?.classList.contains('btn-primary'),
+      prompt: window.__aiPrompts[0]?.input ?? '',
+      focus: document.activeElement?.classList.contains('local-ai-result'),
+    }));
+    await aiPanel.screenshot({ path: path.join(screenshotDir, 'roteiro-ia-explicar-falha.png') });
+    check('IA local/Escuta: "Explicar esta falha" (503) mostra causa e sugestão; o prompt pede pt-BR e vai mascarado (token e CPF)',
+      explained.explanation.includes('manutenção') && explained.suggestion?.includes('status') && explained.mockPrimary && explained.focus
+        && explained.prompt.includes('Answer in Brazilian Portuguese') && explained.prompt.includes('Status: 503')
+        && explained.prompt.includes('token=••••••') && !explained.prompt.includes('abc123') && explained.prompt.includes('123.***.***-09'),
+      JSON.stringify(explained));
+    await aiPanel.click('.local-ai-create-mock');
+    await delay(400);
+    const mockCreated = await aiPanel.evaluate(() => ({
+      dialog: !!document.querySelector('dialog.local-ai-dialog'),
+      rulesVisible: !document.getElementById('rules-view').classList.contains('hidden'),
+      mode: document.querySelector('.mode-options [aria-checked="true"]')?.dataset.mode,
+    }));
+    check('IA local/Escuta: "Criar mock para reproduzir" fecha a janela e abre o editor com um mock',
+      !mockCreated.dialog && mockCreated.rulesVisible && mockCreated.mode === 'mock', JSON.stringify(mockCreated));
+    await aiPanel.close();
+
+    // Sessões: "Resumir sessão" → resumo e passos → "Usar no Relatório de bug" preenche o relatório.
+    const summaryPanel = await browser.newPage();
+    summaryPanel.on('pageerror', (e) => aiErrors.push(e.message));
+    await summaryPanel.setViewport({ width: 1400, height: 1000 });
+    await summaryPanel.evaluateOnNewDocument(fakeAi);
+    await summaryPanel.goto(`chrome-extension://${extensionId}/panel.html?view=sessions`);
+    await delay(600);
+    await summaryPanel.evaluate(() => [...document.querySelectorAll('.session-item')]
+      .find((item) => item.querySelector('.session-item-url')?.textContent.includes('/session-page'))?.click());
+    const hasSummaryButton = await summaryPanel.waitForSelector('#session-ai-summary:not([disabled])', { timeout: 8000 }).then(() => true).catch(() => false);
+    let summarized = {};
+    let reportSteps = '';
+    if (hasSummaryButton) {
+      await summaryPanel.click('#session-ai-summary');
+      await summaryPanel.waitForSelector('.local-ai-result:not([hidden]) .local-ai-steps', { timeout: 5000 });
+      summarized = await summaryPanel.evaluate(() => ({
+        summary: document.querySelector('.local-ai-summary').textContent,
+        steps: [...document.querySelectorAll('.local-ai-steps li')].map((item) => item.textContent),
+        prompt: window.__aiPrompts.at(-1)?.input ?? '',
+      }));
+      await summaryPanel.screenshot({ path: path.join(screenshotDir, 'roteiro-ia-resumir-sessao.png') });
+      const reportTarget = browser.waitForTarget((target) => target.url().includes('/bug-report.html'), { timeout: 8000 }).catch(() => undefined);
+      await summaryPanel.click('.local-ai-to-bug-report');
+      const reportPage = await (await reportTarget)?.page();
+      if (reportPage) {
+        await reportPage.waitForFunction(() => document.getElementById('bug-report-steps')?.value, { timeout: 6000 }).catch(() => undefined);
+        reportSteps = await reportPage.evaluate(() => `${document.getElementById('bug-report-summary')?.value ?? ''}\n${document.getElementById('bug-report-steps')?.value ?? ''}`);
+        await reportPage.close();
+      }
+    }
+    check('IA local/Sessões: "Resumir sessão" dá resumo e passos (prompt em inglês, senha fora) e "Usar no Relatório de bug" preenche o relatório',
+      hasSummaryButton && summarized.steps?.length === 3 && summarized.summary?.includes('Salvar') && summarized.prompt?.includes('User actions:')
+        && !summarized.prompt?.includes('segredo-123') && reportSteps.includes('Digitar a senha') && reportSteps.includes('lançou um erro'),
+      JSON.stringify({ hasSummaryButton, summarized, reportSteps }));
+    check('IA local: sem erros de JavaScript', aiErrors.length === 0, aiErrors.join(' | '));
+    await summaryPanel.close();
+    await worker.evaluate(() => Promise.all([
+      chrome.storage.local.remove(['webhutt.testRoutines', 'webhutt.testRoutineRuns', 'webhutt.trafficAssertions']),
+      chrome.storage.local.set({ 'webhutt.groups': [] }),
+      chrome.storage.session.remove('webhutt.sessionAiSummaries'),
+    ]));
+    await setRules([]);
+  }
+
+  // ── CORS (diagnóstico na Escuta, Corrigir CORS, Bloquear rastreadores) e Testes da página (pseudo-localização, RTL, imagens e fontes) ──
+  {
+    const corsErrors = [];
+    const apiOrigin = origin.replace('127.0.0.1', 'localhost');
+    const corsPage = await browser.newPage();
+    corsPage.on('pageerror', (e) => corsErrors.push(`página: ${e.message}`));
+    await corsPage.goto(`${origin}/pt-page?cors=1`);
+    const corsTabId = await getTabId('/pt-page?cors=1');
+    const corsPanel = await browser.newPage();
+    await corsPanel.setViewport({ width: 1400, height: 900 });
+    corsPanel.on('pageerror', (e) => corsErrors.push(`painel: ${e.message}`));
+    const corsNativeDialogs = [];
+    corsPanel.on('dialog', (dialog) => { corsNativeDialogs.push(dialog.type()); void dialog.dismiss(); });
+    const callApi = (caso, init) => corsPage.evaluate(async (url, options) => {
+      try {
+        const response = await fetch(url, options);
+        return `OK ${response.status} ${JSON.stringify(await response.json())}`;
+      } catch (error) {
+        return `ERR ${error.message}`;
+      }
+    }, `${apiOrigin}/cors/api?caso=${caso}`, init ?? {});
+    const putInit = { method: 'PUT', headers: { 'x-teste': '1', 'content-type': 'application/json' }, body: '{}' };
+    const setListen = (engine) => worker.evaluate((tabId, value) => chrome.storage.session.set({
+      'webhutt.listenState': { active: true, scope: { type: 'tab', tabId }, engine: value, startedAt: Date.now() },
+    }), corsTabId, engine);
+    const readCorsCard = (urlPart, method) => corsPanel.evaluate(async (part, m) => {
+      const item = [...document.querySelectorAll('#listen-list .listen-item')]
+        .find((candidate) => candidate.querySelector('.listen-item-url')?.textContent.includes(part)
+          && (!m || candidate.querySelector('.listen-method')?.textContent.trim() === m));
+      item?.click();
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const card = document.querySelector('#listen-detail .cors-diagnosis-card');
+      return {
+        found: !!item, card: !!card,
+        codes: [...(card?.querySelectorAll('[data-cors-problem]') ?? [])].map((problem) => problem.dataset.corsProblem),
+        aside: card?.querySelector('.listen-card-aside')?.textContent ?? '',
+        text: card?.textContent ?? '',
+        hasLimit: !!card?.querySelector('.cors-engine-limit'),
+        hasFix: !!card?.querySelector('[data-action="cors-fix"]'),
+      };
+    }, urlPart, method ?? '');
+
+    // Motor CDP: o navegador diz o motivo (sem Allow-Origin; preflight com 405) e o preflight aparece na lista.
+    await setListen('cdp');
+    await delay(1200);
+    const cdpSimple = await callApi('cdp-simples');
+    const cdpPut = await callApi('cdp-put', putInit);
+    await delay(800);
+    await corsPanel.goto(`chrome-extension://${extensionId}/panel.html?view=listen`);
+    await delay(900);
+    const cdpSimpleCard = await readCorsCard('caso=cdp-simples', 'GET');
+    const cdpPutCard = await readCorsCard('caso=cdp-put', 'PUT');
+    const preflightCard = await readCorsCard('caso=cdp-put', 'OPTIONS');
+    await corsPanel.screenshot({ path: path.join(screenshotDir, 'cors-diagnostico-cdp.png') });
+    check('CORS (cdp): sem a liberação o fetch falha; o cartão diz "falta Access-Control-Allow-Origin" pelo navegador',
+      cdpSimple.startsWith('ERR') && cdpSimpleCard.card && cdpSimpleCard.codes.includes('missingAllowOrigin')
+        && cdpSimpleCard.aside.includes('navegador') && cdpSimpleCard.hasFix,
+      JSON.stringify({ cdpSimple, cdpSimpleCard: { ...cdpSimpleCard, text: undefined } }));
+    check('CORS (cdp): PUT com header próprio mostra o problema no preflight e por que ele foi pedido; o OPTIONS gravado diz 405',
+      cdpPut.startsWith('ERR') && cdpPutCard.card && cdpPutCard.codes.length > 0 && cdpPutCard.text.includes('no preflight')
+        && cdpPutCard.text.includes('x-teste') && preflightCard.found && preflightCard.codes.includes('preflightStatus') && preflightCard.text.includes('405'),
+      JSON.stringify({ cdpPut, cdpPutCard: cdpPutCard.codes, put: cdpPutCard.text.slice(0, 300), preflightCard: { ...preflightCard, text: preflightCard.text.slice(0, 200) } }));
+
+    // "Criar regra que corrige": abre o Corrigir CORS preenchido; o grupo criado (motor CDP) libera o PUT e o GET.
+    await corsPanel.evaluate(() => document.querySelector('#listen-detail [data-action="cors-fix"]')?.click());
+    await corsPanel.waitForSelector('dialog#cors-fix-dialog[open]', { timeout: 3000 });
+    const fixForm = await corsPanel.evaluate(() => ({
+      target: document.getElementById('cors-fix-target')?.value,
+      preflight: document.getElementById('cors-fix-preflight')?.checked,
+      responses: document.getElementById('cors-fix-responses')?.checked,
+      scope: document.getElementById('cors-fix-scope')?.value,
+      previewRules: document.querySelectorAll('#cors-fix-dialog .scenario-preview-rule').length,
+    }));
+    await corsPanel.screenshot({ path: path.join(screenshotDir, 'cors-corrigir-dialogo.png') });
+    await corsPanel.click('#cors-fix-dialog [data-action="create"]');
+    await delay(1500);
+    const fixRules = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'] ?? []);
+    const fixGroups = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.groups'))['webhutt.groups'] ?? []);
+    const fixedPut = await callApi('cdp-put-corrigido', putInit);
+    const fixedGet = await callApi('cdp-get-corrigido');
+    check('CORS: "Criar regra que corrige" abre o Corrigir CORS com a API, preflight e respostas marcados e o site como escopo',
+      fixForm.target === apiOrigin && fixForm.preflight && fixForm.responses && fixForm.scope === 'domain' && fixForm.previewRules === 2,
+      JSON.stringify(fixForm));
+    check('CORS: o grupo criado (CDP: OPTIONS 204 antes, headers nas respostas) faz o PUT e o GET de outra origem funcionarem',
+      fixRules.length === 2 && fixRules[0].match.methods[0] === 'OPTIONS' && fixRules[0].mode === 'mock' && fixRules[0].response.status === 204
+        && fixRules.every((rule) => rule.engine === 'cdp' && rule.groupId === fixGroups[0]?.id && rule.scope.type === 'domain')
+        && fixedPut === 'OK 200 {"ok":true,"method":"PUT"}' && fixedGet.startsWith('OK 200'),
+      JSON.stringify({ fixedPut, fixedGet, rules: fixRules.map((rule) => [rule.name, rule.mode, rule.match.url, rule.match.methods.join()]) }));
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.groups': [] }));
+
+    // Motor página: só vê o fetch falhar; o cartão explica o limite e ainda oferece a correção.
+    await setListen('page');
+    await delay(1200);
+    const pageFailed = await callApi('pagina-simples');
+    await delay(800);
+    const pageCard = await readCorsCard('caso=pagina-simples', 'GET');
+    check('CORS (página): o fetch de outra origem que falhou mostra "a chamada falhou" e o limite do motor página',
+      pageFailed.startsWith('ERR') && pageCard.card && pageCard.codes.includes('pageEngineFailure') && pageCard.hasLimit && pageCard.hasFix,
+      JSON.stringify({ pageFailed, pageCard: { ...pageCard, text: undefined } }));
+    await worker.evaluate(() => chrome.storage.session.set({ 'webhutt.listenState': { active: false, scope: { type: 'global' }, engine: 'page' } }));
+
+    // Bloquear rastreadores: cartão na galeria de cenários → lista editável → grupo que derruba o rastreador.
+    await corsPanel.goto(`chrome-extension://${extensionId}/panel.html`);
+    await delay(700);
+    await corsPanel.click('#open-scenarios');
+    await corsPanel.waitForSelector('dialog.scenario-gallery-dialog[open] [data-scenario-shortcut="tracker-block"]', { timeout: 3000 });
+    const shortcutCards = await corsPanel.evaluate(() => [...document.querySelectorAll('[data-scenario-shortcut]')].map((card) => card.dataset.scenarioShortcut));
+    await corsPanel.click('[data-scenario-shortcut="tracker-block"]');
+    await corsPanel.waitForSelector('dialog#tracker-block-dialog[open]', { timeout: 3000 });
+    const trackerDefaults = await corsPanel.evaluate(() => ({
+      list: document.getElementById('tracker-block-list')?.value ?? '',
+      focus: document.activeElement?.id,
+      previewRules: document.querySelectorAll('#tracker-block-dialog .scenario-preview-rule').length,
+    }));
+    await corsPanel.screenshot({ path: path.join(screenshotDir, 'cors-rastreadores-dialogo.png') });
+    await corsPanel.evaluate((entry) => {
+      const list = document.getElementById('tracker-block-list');
+      list.value = `${entry}\n# comentário\n`;
+      list.dispatchEvent(new Event('input', { bubbles: true }));
+      const engine = document.getElementById('tracker-block-engine');
+      engine.value = 'page';
+      engine.dispatchEvent(new Event('change', { bubbles: true }));
+      document.getElementById('tracker-block-scope').value = 'global';
+    }, `${apiOrigin.replace('http://', '')}/tracker`);
+    await corsPanel.click('#tracker-block-dialog [data-action="create"]');
+    await delay(1200);
+    const trackerRules = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'] ?? []);
+    const hitsBefore = corsTrackerHits;
+    const trackerCall = await corsPage.evaluate(async (url) => {
+      try {
+        await fetch(url);
+        return 'OK';
+      } catch (error) {
+        return `ERR ${error.message}`;
+      }
+    }, `${apiOrigin}/tracker/pixel?e=1`);
+    check('rastreadores: cartão na galeria abre a lista padrão (GA, GTM, Hotjar…) com prévia; o grupo criado derruba a chamada sem chegar ao servidor',
+      shortcutCards.includes('cors-fix') && shortcutCards.includes('tracker-block') && trackerDefaults.list.includes('googletagmanager.com')
+        && trackerDefaults.list.includes('hotjar.com') && trackerDefaults.focus === 'tracker-block-list' && trackerDefaults.previewRules >= 6
+        && trackerRules.length === 1 && trackerRules[0].mode === 'fail' && trackerRules[0].engine === 'page'
+        && trackerRules[0].match.matchType === 'wildcard' && trackerCall.startsWith('ERR') && corsTrackerHits === hitsBefore,
+      JSON.stringify({ shortcutCards, trackerDefaults: { ...trackerDefaults, list: trackerDefaults.list.split('\n').length }, rules: trackerRules.map((rule) => rule.match.url), trackerCall }));
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.groups': [] }));
+
+    // Paleta: "Corrigir CORS" abre a janela (vazia) com o foco no campo da API.
+    await corsPanel.keyboard.down('Control');
+    await corsPanel.keyboard.down('Shift');
+    await corsPanel.keyboard.press('KeyP');
+    await corsPanel.keyboard.up('Shift');
+    await corsPanel.keyboard.up('Control');
+    await corsPanel.waitForSelector('dialog.command-palette[open]', { timeout: 3000 });
+    await corsPanel.keyboard.type('corrigir cors');
+    await delay(200);
+    await corsPanel.keyboard.press('Enter');
+    const paletteCors = await corsPanel.waitForSelector('dialog#cors-fix-dialog[open]', { timeout: 3000 }).then(() => true).catch(() => false);
+    const paletteFocus = await corsPanel.evaluate(() => document.activeElement?.id);
+    await corsPanel.keyboard.press('Escape');
+    await delay(300);
+    check('paleta: "corrigir cors" abre a janela com o foco no campo da API; Esc fecha',
+      paletteCors && paletteFocus === 'cors-fix-target' && !(await corsPanel.$('dialog#cors-fix-dialog[open]')), JSON.stringify({ paletteCors, paletteFocus }));
+
+    // Testes da página: tela própria; pseudo-localização e RTL ligam na hora e voltam ao desligar.
+    await corsPanel.goto(`chrome-extension://${extensionId}/panel.html?view=pageTests&tab=${corsTabId}`);
+    await delay(700);
+    const pageTestsView = await corsPanel.evaluate(() => ({
+      rail: document.querySelector('.app-rail .rail-item[aria-current="page"]')?.dataset.view,
+      selectedTab: document.getElementById('page-tests-tab')?.value,
+      title: document.querySelector('#page-tests-view h2')?.textContent,
+    }));
+    const readPage = () => corsPage.evaluate(() => ({
+      h1: document.getElementById('h').textContent, p: document.getElementById('p').textContent,
+      input: document.getElementById('campo').value, code: document.getElementById('codigo').textContent,
+      dir: document.documentElement.getAttribute('dir'), indicator: !!document.querySelector('webhuttbr-page-tests'),
+      title: document.title, img: document.getElementById('img').getAttribute('src'),
+      imgLoaded: document.getElementById('img').complete && document.getElementById('img').naturalWidth > 0,
+    }));
+    await corsPanel.click('label[for="page-tests-pseudo"]');
+    await delay(900);
+    const pseudoOn = await readPage();
+    await corsPage.evaluate(() => document.body.append(Object.assign(document.createElement('span'), { id: 'novo', textContent: 'Depois' })));
+    await delay(200);
+    const dynamicText = await corsPage.evaluate(() => document.getElementById('novo').textContent);
+    await corsPanel.click('label[for="page-tests-rtl"]');
+    await delay(900);
+    const rtlOn = await readPage();
+    await corsPage.bringToFront();
+    await corsPage.screenshot({ path: path.join(screenshotDir, 'cors-pseudo-rtl-pagina.png') });
+    await corsPanel.bringToFront();
+    await corsPanel.screenshot({ path: path.join(screenshotDir, 'cors-testes-da-pagina.png') });
+    check('testes da página: tela própria na barra lateral, já na aba pedida',
+      pageTestsView.rail === 'pageTests' && pageTestsView.selectedTab === String(corsTabId) && pageTestsView.title === 'Testes da página', JSON.stringify(pageTestsView));
+    check('pseudo-localização: "Salvar" → "[Šåļṽåŕ~~~~]" na hora, texto novo também; campo, código e <title> intactos; indicador na página',
+      pseudoOn.h1 === '[Šåļṽåŕ~~~~]' && pseudoOn.p.startsWith('[Öļá~~]') && pseudoOn.p.includes('42') && pseudoOn.input === 'Campo'
+        && pseudoOn.code === 'codigo' && pseudoOn.title === 'testes da página' && pseudoOn.indicator && dynamicText.startsWith('[Ðéþöîš'),
+      JSON.stringify({ pseudoOn, dynamicText }));
+    check('RTL: dir="rtl" no <html> sem recarregar', rtlOn.dir === 'rtl' && rtlOn.h1 === '[Šåļṽåŕ~~~~]', JSON.stringify(rtlOn));
+    await corsPanel.click('label[for="page-tests-pseudo"]');
+    await delay(700);
+    await corsPanel.click('label[for="page-tests-rtl"]');
+    await delay(900);
+    const textsOff = await readPage();
+    check('pseudo-localização e RTL: desligar devolve os textos e a direção originais (sem recarregar); sem indicador',
+      textsOff.h1 === 'Salvar' && textsOff.p === 'Olá mundo 42' && textsOff.dir === null && !textsOff.indicator, JSON.stringify(textsOff));
+
+    // Imagens: placeholder com as dimensões (na hora) e volta; quebradas e fontes pelo bloqueio do navegador (ao recarregar).
+    await corsPanel.click('[data-image-mode="placeholder"]');
+    await delay(900);
+    const placeholder = await readPage();
+    const placeholderSvg = decodeURIComponent(placeholder.img?.split(',')[1] ?? '');
+    await corsPanel.click('[data-image-mode="normal"]');
+    await delay(900);
+    const imageBack = await readPage();
+    check('imagens: placeholder vira um SVG com as dimensões (64×48) na hora e o src original volta ao desligar',
+      placeholder.img?.startsWith('data:image/svg+xml') && placeholderSvg.includes('64×48') && imageBack.img === '/pt/img.svg',
+      JSON.stringify({ img: placeholder.img?.slice(0, 40), svg: placeholderSvg.slice(0, 120), back: imageBack.img }));
+    const fontHitsBefore = corsPageFontHits;
+    await corsPanel.click('[data-image-mode="broken"]');
+    await delay(400);
+    await corsPanel.click('label[for="page-tests-fonts"]');
+    await delay(900);
+    await corsPage.reload();
+    await delay(1200);
+    const broken = await readPage();
+    const brokenState = {
+      broken, fontHits: corsPageFontHits - fontHitsBefore,
+      dnr: await worker.evaluate(async () => (await chrome.declarativeNetRequest.getSessionRules()).filter((rule) => rule.id >= 7_340_000 && rule.id < 7_350_000)),
+      activeRow: await corsPanel.evaluate(() => document.querySelector('#page-tests-view .time-travel-list')?.textContent ?? ''),
+      railCount: await corsPanel.evaluate(() => document.querySelector('.app-rail .rail-item[data-view="pageTests"]')?.dataset.count),
+    };
+    check('imagens quebradas e fontes: bloqueio só na aba (DNR); a imagem falha e a fonte nem chega ao servidor; aba listada e contada',
+      !broken.imgLoaded && brokenState.fontHits === 0 && brokenState.dnr.length === 1 && brokenState.dnr[0].condition.tabIds[0] === corsTabId
+        && brokenState.dnr[0].condition.resourceTypes.join() === 'image,font' && broken.indicator
+        && brokenState.activeRow.includes('Imagens quebradas') && brokenState.railCount === '1',
+      JSON.stringify({ ...brokenState, broken: { img: broken.imgLoaded, indicator: broken.indicator } }));
+
+    // Atrasar imagens: grupo com regra CDP presa à aba (regex pela extensão).
+    await corsPanel.click('#page-tests-delay-create');
+    await delay(1200);
+    const delayRules = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'] ?? []);
+    check('atrasar imagens: cria regra do motor CDP presa à aba, com atraso e regex de imagem',
+      delayRules.length === 1 && delayRules[0].engine === 'cdp' && delayRules[0].scope.type === 'tab' && delayRules[0].scope.tabId === corsTabId
+        && delayRules[0].delayMs === 3000 && delayRules[0].match.matchType === 'regex' && new RegExp(delayRules[0].match.url).test(`${origin}/a/b.png?v=1`),
+      JSON.stringify(delayRules.map((rule) => [rule.engine, rule.scope, rule.delayMs, rule.match.url])));
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.groups': [] }));
+
+    // Desligar tudo: sem bloqueio, a imagem e a fonte voltam ao recarregar.
+    await corsPanel.goto(`chrome-extension://${extensionId}/panel.html?view=pageTests&tab=${corsTabId}`);
+    await delay(700);
+    await corsPanel.click('#page-tests-off');
+    await delay(900);
+    await corsPage.reload();
+    await delay(1200);
+    const allOff = await readPage();
+    const offState = {
+      img: allOff.imgLoaded, indicator: allOff.indicator, fontHits: corsPageFontHits - fontHitsBefore,
+      dnr: await worker.evaluate(async () => (await chrome.declarativeNetRequest.getSessionRules()).filter((rule) => rule.id >= 7_340_000 && rule.id < 7_350_000).length),
+      stored: await worker.evaluate(async () => (await chrome.storage.session.get('webhutt.pageTestsByTab'))['webhutt.pageTestsByTab']),
+    };
+    check('testes da página: "Desligar tudo" tira o bloqueio e o indicador (imagem e fonte carregam de novo)',
+      offState.img && !offState.indicator && offState.fontHits >= 1 && offState.dnr === 0 && Object.keys(offState.stored ?? {}).length === 0,
+      JSON.stringify(offState));
+    check('CORS e testes da página: sem erros de JavaScript nem janelas nativas', corsErrors.length === 0 && corsNativeDialogs.length === 0,
+      [...corsErrors, ...corsNativeDialogs].join(' | '));
+    await corsPanel.close();
+    await corsPage.close();
   }
 
   // ── Modo caos (semente, dois motores, some ao desligar), "ligar por X min" e notificação de asserção ──
@@ -6115,7 +8476,8 @@ try {
   const fromCapture = await ui.evaluate(() => ({
     url: document.querySelector('.pm-url')?.value,
     pattern: document.querySelector('.pm-intercept input')?.value,
-    body: [...document.querySelectorAll('.editor textarea')].map((t) => t.value).join('\n'),
+    body: [...document.querySelectorAll('.editor textarea'), ...document.querySelectorAll('.editor [data-code-field]')]
+      .map((t) => t.webHuttBrCodeField?.getValue() ?? t.value).join('\n'),
   }));
   check('UI: regra criada da escuta já vem preenchida', fromCapture.url?.includes('origem=escuta')
     && fromCapture.pattern === `${origin}/api/data` && fromCapture.body.includes('"Ana"'), JSON.stringify(fromCapture).slice(0, 200));
@@ -6249,7 +8611,7 @@ try {
     saved: (await chrome.storage.local.get('webhutt.language'))['webhutt.language'],
   }));
   check('idioma: painel troca para inglês na hora e salva a escolha', panelInEnglish.lang === 'en' && panelInEnglish.saved === 'en'
-    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Collections|Sessions|Personas|Log|Time|Chaos|Settings|Help' && panelInEnglish.search === 'Search rules or run a command…'
+    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Collections|Recordings|Responses|Sessions|Personas|Log|Time|Proxy|Scripts|Page|Chaos|Settings|Help' && panelInEnglish.search === 'Search rules or run a command…'
     && panelInEnglish.credit?.includes('with ♥ from Starley - Mestre Jedi') && panelInEnglish.settingsTitle === 'Settings',
     JSON.stringify(panelInEnglish));
   const popupInEnglish = await popupForLanguage.evaluate(() => ({

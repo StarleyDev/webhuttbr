@@ -7,7 +7,7 @@ import { getRuleValidationErrors } from '../rule-validation';
 import { createEmptyRule, createGroup } from '../storage';
 import type { ApiCollection, Rule, RuleGroup } from '../types';
 
-export type ExternalImportFormat = 'requestly' | 'modheader' | 'charles' | 'postman' | 'openapi';
+export type ExternalImportFormat = 'requestly' | 'modheader' | 'charles' | 'postman' | 'openapi' | 'insomnia';
 
 /**
  * Por que um item do arquivo não virou regra (ou virou só em parte). É um código, não um texto:
@@ -28,7 +28,16 @@ export type ImportSkipReason =
   | 'pageFilter' // filtro pela página/aba/recurso (fica de fora; a regra vale para todas)
   | 'invalidRule' // regra montada não passou na validação
   | 'noSuccessResponse' // operação OpenAPI sem resposta 2xx/default (entrou com 200 e sem body)
-  | 'externalRef'; // $ref para outro arquivo (o exemplo gerado ficou sem essa parte)
+  | 'externalRef' // $ref para outro arquivo (o exemplo gerado ficou sem essa parte)
+  | 'formDataFile' // campo de arquivo num form-data (Postman/Insomnia): os campos de texto entram
+  | 'unsupportedBody' // body binário/arquivo (Postman/Insomnia)
+  | 'unsupportedAuth' // autenticação sem equivalente (OAuth, Digest, AWS…)
+  | 'basicAuthVariable' // Basic auth com variável de ambiente: não dá para codificar sem o valor
+  | 'scripts' // scripts de pré-requisição/teste (Postman)
+  | 'unsupportedVariable' // variável dinâmica ({{$guid}}) ou com nome inválido
+  | 'nestedVariable' // variável com objeto aninhado (Insomnia)
+  | 'subEnvironment' // sub-ambiente do Insomnia (cadastre em Configurações → Ambientes)
+  | 'templateTag'; // template tag do Insomnia ({% response … %}, {% faker … %})
 
 export interface ImportSkippedItem {
   /** Nome do item no app de origem (regra, perfil, conjunto, requisição). */

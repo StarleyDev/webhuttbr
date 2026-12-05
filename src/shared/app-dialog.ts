@@ -198,3 +198,13 @@ export function showAlertDialog(options: AlertDialogOptions): Promise<void> {
     });
   });
 }
+
+/**
+ * Janela com conteúdo próprio (lista, caixas de seleção) e os botões de sempre, na mesma fila e
+ * com o mesmo teclado/foco das outras. Resolve true só se o usuário confirmou.
+ */
+export function showContentDialog(options: {
+  title: string; body: Node[]; confirmLabel: string; cancelLabel?: string; tone: AppDialogTone; initialFocus?: HTMLElement;
+}): Promise<boolean> {
+  return enqueueDialog(() => openAppDialog({ ...options, cancelLabel: options.cancelLabel ?? t('common.cancel') }));
+}

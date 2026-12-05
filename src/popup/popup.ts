@@ -44,6 +44,7 @@ import {
 import { describeTimeTravel } from '../shared/time-travel';
 import { getTimeTravelForTab, saveTimeTravelForTab } from '../shared/time-travel-store';
 import type { BreakpointPause, CdpErrorInfo, CdpStatus, CapturedExchange, ListenState, Rule, RuleGroup, RuntimeMessage } from '../shared/types';
+import { initProxyNotice } from './proxy-notice';
 
 let currentTab: chrome.tabs.Tab | undefined;
 /** Máscara LGPD ligada: a URL da aba e as do feed aparecem mascaradas. */
@@ -813,6 +814,7 @@ async function initPopup(): Promise<void> {
   watchBreakpointPauses();
   watchCapturedExchanges();
   watchSessionChannel();
+  initProxyNotice();
   watchChaosNotice(getElementById('chaos-notice'), () => currentTab);
   await renderPopupContent();
   // Idioma trocado nas Configurações com o popup aberto: redesenha no idioma novo.

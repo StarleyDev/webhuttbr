@@ -45,7 +45,18 @@ describe('permissões opcionais', () => {
     expect(await hasOptionalPermission('offscreen')).toBe(true);
     expect(fake.permissions.contains).toHaveBeenCalledTimes(1);
     expect(getCachedOptionalPermission('offscreen')).toBe(true);
-    expect(await getOptionalPermissionStates()).toEqual({ offscreen: true, userScripts: false, cookies: false, alarms: false, notifications: false });
+    expect(await getOptionalPermissionStates()).toEqual({ offscreen: true, userScripts: false, cookies: false, webRequestAuthProvider: false, alarms: false, notifications: false });
+  });
+
+  it('senha do proxy: pede, confere e revoga webRequest junto com webRequestAuthProvider', async () => {
+    const fake = stubChromePermissions(['webRequestAuthProvider']);
+    // Só uma das duas concedida: não conta como concedida.
+    expect(await hasOptionalPermission('webRequestAuthProvider')).toBe(false);
+    expect(fake.permissions.contains).toHaveBeenCalledWith({ permissions: ['webRequest', 'webRequestAuthProvider'] });
+    expect(await requestOptionalPermission('webRequestAuthProvider')).toBe(true);
+    expect(fake.permissions.request).toHaveBeenCalledWith({ permissions: ['webRequest', 'webRequestAuthProvider'] });
+    expect(await removeOptionalPermission('webRequestAuthProvider')).toBe(true);
+    expect(fake.permissions.remove).toHaveBeenCalledWith({ permissions: ['webRequest', 'webRequestAuthProvider'] });
   });
 
   it('a leitura inicial não conta como mudança para os ouvintes', async () => {

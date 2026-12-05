@@ -114,6 +114,7 @@ export default {
       '<strong>Regras, grupos e configurações</strong> (paleta, idioma, largura da lista): no armazenamento local da extensão (<code>chrome.storage.local</code>), até você apagar ou remover a extensão.',
       '<strong>Requisições gravadas</strong> (Escuta): no IndexedDB da extensão, até 2000 requisições e 1 MB por body, até você limpar ou remover a extensão.',
       '<strong>O log de respostas alteradas e o estado da escuta</strong>: no armazenamento da sessão (<code>chrome.storage.session</code>), apagado quando o navegador fecha.',
+      '<strong>Sincronização opcional</strong>, só se você ligar: "Sincronizar entre computadores" copia regras, grupos, ambientes (sem variáveis secretas) e a paleta para o <code>chrome.storage.sync</code>, que o navegador sincroniza pela sua própria conta do navegador (Google, Brave Sync); "Pasta do projeto" grava tudo como arquivos JSON numa pasta que você escolhe. Nenhum dos dois passa por servidor do WebHuttBr.',
       '<strong>Um cURL salvo numa regra</strong> pode incluir os headers Cookie e Authorization que você colou. Ele fica dentro da extensão e nunca é entregue às páginas que você visita.',
     ] },
     { title: 'Requisições de rede', paragraphs: ['A extensão só faz uma requisição por conta própria quando você clica em <strong>Enviar</strong> num card de requisição, para o endereço que você digitou, com os headers que você informou. Ela não contata nenhum servidor do WebHuttBr — não existe nenhum.'] },
@@ -127,4 +128,17 @@ export default {
     { title: 'Exportação', paragraphs: ['<strong>Exportar</strong> salva suas regras num arquivo JSON no seu computador. O cURL salvo numa regra pode levar credenciais, então revise o arquivo antes de compartilhar.'] },
     { title: 'Contato', paragraphs: ['Dúvidas ou preocupações: abra uma issue em <a href="{issues}">github.com/StarleyDev/webhuttbr</a>.'] },
   ],
+
+  // Página /importar (link de cenário compartilhado)
+  importMetaTitle: 'Importar cenário — WebHuttBr',
+  importMetaDescription: 'Abra um cenário de regras do WebHuttBr compartilhado por link.',
+  importTitle: 'Importar um cenário do WebHuttBr',
+  importLede: 'Alguém compartilhou com você um grupo de regras do WebHuttBr. O cenário vem dentro do próprio link, depois do <code>#</code>.',
+  importButton: 'Abrir no WebHuttBr',
+  importButtonHint: 'O painel da extensão abre e mostra cada regra que vem no link. Nada é importado sem a sua confirmação, e as regras entram num grupo desligado.',
+  importMissingTitle: 'Instale o WebHuttBr para importar',
+  importMissingText: 'Não encontramos a extensão neste navegador. Instale o WebHuttBr (Chrome ou Brave 116+) e depois abra este mesmo link de novo.',
+  importMissingInstall: 'Como instalar',
+  importNoPayload: 'Este link não tem um cenário. Peça o link de novo a quem compartilhou (ele pode ter sido cortado).',
+  importPrivacy: 'A parte depois do <code>#</code> não é enviada a nenhum servidor: esta página nem lê o cenário. Só a extensão, no seu navegador, decodifica e mostra o que vem.',
 };

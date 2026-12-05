@@ -23,6 +23,15 @@ const SKIP_REASON_KEYS: Record<ImportSkipReason, TranslationKey> = {
   invalidRule: 'importer.skipInvalidRule',
   noSuccessResponse: 'importer.skipNoSuccessResponse',
   externalRef: 'importer.skipExternalRef',
+  formDataFile: 'importer.skipFormDataFile',
+  unsupportedBody: 'importer.skipUnsupportedBody',
+  unsupportedAuth: 'importer.skipUnsupportedAuth',
+  basicAuthVariable: 'importer.skipBasicAuthVariable',
+  scripts: 'importer.skipScripts',
+  unsupportedVariable: 'importer.skipUnsupportedVariable',
+  nestedVariable: 'importer.skipNestedVariable',
+  subEnvironment: 'importer.skipSubEnvironment',
+  templateTag: 'importer.skipTemplateTag',
 };
 
 export function getSkipReasonText(reason: ImportSkipReason): string {

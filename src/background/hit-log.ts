@@ -4,6 +4,7 @@ import type { HitLogEntry } from '../shared/types';
 import { addRuleUsageHit } from './rule-usage-recorder';
 import { isChaosRuleId } from '../shared/chaos-roll';
 import { addChaosHitToStats } from './chaos-stats';
+import { isMapRemoteRuleId } from '../shared/map-remote';
 
 /** Contagem de regras aplicadas por aba desde a última navegação (vai no badge). */
 const hitCountByTab = new Map<number, number>();
@@ -113,9 +114,10 @@ function getHitWriteWaitMs(now: number): number {
 export function saveRuleHit(entry: HitLogEntry): void {
   hitCountByTab.set(entry.tabId, (hitCountByTab.get(entry.tabId) ?? 0) + 1);
   void setBadgeForTab(entry.tabId);
-  // Acerto do modo caos não é de uma regra salva: vai para o contador do caos, não para o uso das regras.
+  // Acerto do modo caos ou do Map Remote não é de uma regra salva: não entra no uso das regras
+  // (o do caos vai para o contador do caos).
   if (isChaosRuleId(entry.ruleId)) addChaosHitToStats(entry);
-  else addRuleUsageHit(entry.ruleId, entry.at);
+  else if (!isMapRemoteRuleId(entry.ruleId)) addRuleUsageHit(entry.ruleId, entry.at);
   queuedHits.push(entry);
   if (isHitWriteQueued) return;
   isHitWriteQueued = true;

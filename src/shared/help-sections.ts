@@ -50,6 +50,10 @@ export const HELP_SECTIONS: HelpSection[] = [
     itemKeys: ['help.brDataVariables', 'help.brDataLabels', 'help.brDataGenerators', 'help.brDataAi'],
   },
   {
+    id: 'code-editor-library', icon: 'library-big', tone: 'incoming', titleKey: 'help.codeLibraryTitle', paragraphKeys: ['help.codeLibraryText'],
+    itemKeys: ['help.codeEditorItem', 'help.codeEditorKeys', 'help.libraryItem', 'help.libraryReferenceItem', 'help.liveFileItem', 'help.liveFilePermissionItem'],
+  },
+  {
     id: 'editor', icon: 'circle-check', tone: 'outgoing', titleKey: 'help.editorTitle', paragraphKeys: ['help.editorText'],
     itemKeys: ['help.editorLayout', 'help.editorPanes', 'help.editorAutoSave', 'help.editorSave', 'help.editorSend', 'help.editorSearch', 'help.editorEscape', 'help.editorDialogs', 'help.editorKeyboard', 'help.editorHistory', 'help.editorTrash'],
   },
@@ -60,6 +64,18 @@ export const HELP_SECTIONS: HelpSection[] = [
   {
     id: 'time-travel', icon: 'hourglass', tone: 'ref', titleKey: 'help.timeTravelTitle', paragraphKeys: ['help.timeTravelText'],
     itemKeys: ['help.timeTravelWhere', 'help.timeTravelClock', 'help.timeTravelZone', 'help.timeTravelEngines'],
+  },
+  {
+    id: 'proxy', icon: 'network', tone: 'ref', titleKey: 'help.proxyTitle', paragraphKeys: ['help.proxyText'],
+    itemKeys: ['help.proxyModes', 'help.proxyAuth', 'help.proxyTest', 'help.proxyMapRemote'],
+  },
+  {
+    id: 'page-tests', icon: 'scan-eye', tone: 'ref', titleKey: 'help.pageTestsTitle', paragraphKeys: ['help.pageTestsText'],
+    itemKeys: ['help.pageTestsPseudo', 'help.pageTestsMedia'],
+  },
+  {
+    id: 'cors', icon: 'wand', tone: 'outgoing', titleKey: 'help.corsTitle', paragraphKeys: ['help.corsText'],
+    itemKeys: ['help.corsDiagnosis', 'help.corsFix', 'help.corsTrackers'],
   },
   {
     id: 'chaos', icon: 'zap', tone: 'guard', titleKey: 'help.chaosTitle', paragraphKeys: ['help.chaosText'],
@@ -93,12 +109,24 @@ export const HELP_SECTIONS: HelpSection[] = [
     itemKeys: ['help.listenStart', 'help.listenCreate', 'help.listenLimits', 'help.listenAssertions', 'help.listenAssertionNotify', 'help.listenContract', 'help.listenTypes', 'help.listenStreams', 'help.listenProtobuf'],
   },
   {
+    id: 'recordings', icon: 'archive', tone: 'outgoing', titleKey: 'help.recordingsTitle', paragraphKeys: ['help.recordingsText'],
+    itemKeys: ['help.recordingsReplay', 'help.recordingsCompare', 'help.recordingsEnvironments'],
+  },
+  {
     id: 'sessions', icon: 'video', tone: 'incoming', titleKey: 'help.sessionsTitle', paragraphKeys: ['help.sessionsText'],
     itemKeys: ['help.sessionsStart', 'help.sessionsPlayer', 'help.sessionsExport', 'help.sessionsPrivacy', 'help.sessionsLimits'],
   },
   {
     id: 'bug-report', icon: 'bug', tone: 'guard', titleKey: 'help.bugReportTitle', paragraphKeys: ['help.bugReportText'],
     itemKeys: ['help.bugReportContents', 'help.bugReportOutputs', 'help.bugReportPrivacy'],
+  },
+  {
+    id: 'routines', icon: 'list-checks', tone: 'outgoing', titleKey: 'help.routinesTitle', paragraphKeys: ['help.routinesText'],
+    itemKeys: ['help.routinesSteps', 'help.routinesRequests', 'help.routinesRun', 'help.routinesRestore', 'help.routinesExport'],
+  },
+  {
+    id: 'local-ai', icon: 'sparkles', tone: 'outgoing', titleKey: 'help.localAiTitle', paragraphKeys: ['help.localAiText'],
+    itemKeys: ['help.localAiExplain', 'help.localAiSummary', 'help.localAiPrivacy', 'help.localAiEnable'],
   },
   {
     id: 'traffic-search', icon: 'text-search', tone: 'incoming', titleKey: 'help.trafficSearchTitle', paragraphKeys: ['help.trafficSearchText'],
@@ -112,12 +140,20 @@ export const HELP_SECTIONS: HelpSection[] = [
     itemKeys: ['help.featureFlagsProviders', 'help.featureFlagsUse', 'help.featureFlagsLimits'],
   },
   {
+    id: 'devtools', icon: 'activity', tone: 'incoming', titleKey: 'help.devtoolsTitle', paragraphKeys: ['help.devtoolsText'],
+    itemKeys: ['help.devtoolsPanel', 'help.devtoolsAnalytics', 'help.devtoolsJwt'],
+  },
+  {
     id: 'request', icon: 'clipboard-paste', tone: 'incoming', titleKey: 'help.requestTitle', paragraphKeys: ['help.requestText'],
     itemKeys: ['help.requestCurl', 'help.requestSend', 'help.requestTest', 'help.requestCurlToRule', 'help.requestCopyAs'],
   },
   {
     id: 'collections', icon: 'folder', tone: 'ref', titleKey: 'help.collectionsTitle', paragraphKeys: ['help.collectionsText'],
     itemKeys: ['help.collectionsEdit', 'help.collectionsSave', 'help.collectionsRule', 'help.collectionsFiles'],
+  },
+  {
+    id: 'export-share', icon: 'share', tone: 'outgoing', titleKey: 'help.exportShareTitle', paragraphKeys: ['help.exportShareText'],
+    itemKeys: ['help.exportShareTestCode', 'help.exportShareTestCodeLimits', 'help.exportShareLink', 'help.exportShareLinkImport', 'help.exportShareCollections'],
   },
   {
     // No painel, a lista vem de chrome.commands.getAll (as teclas que o usuário definiu); no site, as sugeridas.
@@ -130,6 +166,10 @@ export const HELP_SECTIONS: HelpSection[] = [
   },
   {
     id: 'popup', icon: 'panel', tone: 'ref', titleKey: 'help.popupTitle', paragraphKeys: ['help.popupText'],
+  },
+  {
+    id: 'sync', icon: 'share', tone: 'outgoing', titleKey: 'help.syncTitle', paragraphKeys: ['help.syncText'],
+    itemKeys: ['help.syncFolder', 'help.syncPullPush', 'help.syncAuto', 'help.syncBrowser', 'help.syncSecrets'],
   },
   {
     id: 'data', icon: 'file-json', tone: 'outgoing', titleKey: 'help.dataTitle', paragraphKeys: [],

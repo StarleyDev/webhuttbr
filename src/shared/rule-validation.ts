@@ -55,7 +55,8 @@ function getBodyActionErrors(body: BodyAction): string[] {
     }
   }
   if (body.type === 'file') {
-    if (!body.dataBase64) errors.push(t('validation.fileBodyRequired'));
+    // Arquivo local vazio no disco é válido (o conteúdo vem do arquivo a cada requisição).
+    if (!body.dataBase64 && !body.liveFileId) errors.push(t('validation.fileBodyRequired'));
     else if (getBase64ByteLength(body.dataBase64) > FILE_BODY_MAX_BYTES) {
       errors.push(t('validation.fileBodyTooLarge', { max: FILE_BODY_MAX_BYTES / (1024 * 1024) }));
     }
@@ -96,6 +97,8 @@ function getRequestChangesErrors(rule: Rule, changes: RequestChanges): string[] 
   if (changes.body.type === 'file') errors.push(t('validation.fileBodyRequestUnsupported'));
   // O mock de GraphQL monta a resposta inteira: não vale no body da requisição.
   if (changes.body.type === 'graphqlSchema') errors.push(t('validation.graphqlSchemaOnlyMock'));
+  // Biblioteca de respostas por referência: só no body da resposta (no da requisição, cole como cópia).
+  if (changes.body.type === 'replace' && changes.body.libraryEntryId) errors.push(t('validation.libraryOnlyResponse'));
   return [...errors, ...getBodyActionErrors(changes.body)];
 }
 
@@ -229,6 +232,11 @@ function convertToHeaderEntries(value: unknown): HeaderEntry[] | undefined {
   return entries.length === value.length ? entries.map((h) => ({ name: h.name, value: h.value })) : undefined;
 }
 
+/** Id de entrada da biblioteca ou de arquivo local: texto curto sem espaços. */
+function isLibraryOrFileId(value: unknown): value is string {
+  return typeof value === 'string' && /^[\w-]{1,100}$/.test(value);
+}
+
 function convertToBodyAction(value: unknown): BodyAction | undefined {
   if (value === undefined) return { type: 'none' };
   if (!isRecord(value)) return undefined;
@@ -236,15 +244,21 @@ function convertToBodyAction(value: unknown): BodyAction | undefined {
     case 'none':
       return { type: 'none' };
     case 'replace':
-      return isString(value.content) ? { type: 'replace', content: value.content } : undefined;
+      if (!isString(value.content)) return undefined;
+      // Referência à biblioteca de respostas: id em texto (a entrada vem junto no export).
+      return isLibraryOrFileId(value.libraryEntryId)
+        ? { type: 'replace', content: value.content, libraryEntryId: value.libraryEntryId }
+        : { type: 'replace', content: value.content };
     case 'regex':
       return isString(value.pattern) && isString(value.replacement)
         ? { type: 'regex', pattern: value.pattern, flags: isString(value.flags) ? value.flags : 'g', replacement: value.replacement }
         : undefined;
     case 'file':
-      return isString(value.name) && isString(value.mimeType) && isString(value.dataBase64) && isBase64Text(value.dataBase64)
-        ? { type: 'file', name: value.name, mimeType: value.mimeType, dataBase64: value.dataBase64 }
-        : undefined;
+      if (!(isString(value.name) && isString(value.mimeType) && isString(value.dataBase64) && isBase64Text(value.dataBase64))) return undefined;
+      // Arquivo local sempre atualizado: o handle não vem no export (fica a cópia até escolher o arquivo de novo).
+      return isLibraryOrFileId(value.liveFileId)
+        ? { type: 'file', name: value.name, mimeType: value.mimeType, dataBase64: value.dataBase64, liveFileId: value.liveFileId }
+        : { type: 'file', name: value.name, mimeType: value.mimeType, dataBase64: value.dataBase64 };
     case 'jsonPatch': {
       if (!Array.isArray(value.operations)) return undefined;
       const operations = value.operations.filter((op): op is JsonPatchOperation =>

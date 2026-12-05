@@ -11,12 +11,15 @@
     "storage",
     "debugger",
     "declarativeNetRequestWithHostAccess",
-    "scripting"
+    "scripting",
+    "proxy"
   ],
   "optional_permissions": [
     "offscreen",
     "userScripts",
     "cookies",
+    "webRequest",
+    "webRequestAuthProvider",
     "alarms",
     "notifications"
   ],
@@ -60,6 +63,7 @@
       "description": "__MSG_commandToggleLastGroup__"
     }
   },
+  "devtools_page": "devtools.html",
   "options_ui": {
     "page": "panel.html",
     "open_in_tab": true
@@ -94,6 +98,16 @@
       "all_frames": true,
       "match_about_blank": true,
       "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://web.huttbr.com/importar*",
+        "https://web.huttbr.com/pt-BR/importar*"
+      ],
+      "js": [
+        "content-share-import.js"
+      ],
+      "run_at": "document_idle"
     }
   ]
 }

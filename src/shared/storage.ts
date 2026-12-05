@@ -47,6 +47,22 @@ export const STORAGE_KEYS = {
   timeTravelCdpScripts: 'webhutt.timeTravelCdpScripts', // session — Record<string, string> (id do script do Page.addScriptToEvaluateOnNewDocument, por id da aba)
   paneWidths: 'webhutt.paneWidths', // local — PaneWidths (largura de cada painel lateral arrastável, por id do painel; ver pane-widths.ts)
   railCollapsed: 'webhutt.railCollapsed', // local — true (barra lateral de ícones recolhida, só ícones; ausente = expandida)
+  projectFolderSettings: 'webhutt.projectFolderSettings', // local — ProjectFolderSettings (opções da pasta do projeto .webhutt/; o handle fica no IndexedDB)
+  projectFolderBase: 'webhutt.projectFolderBase', // local — Record<chave da entidade, hash> (estado da última sincronização com a pasta do projeto)
+  browserSyncSettings: 'webhutt.browserSyncSettings', // local — BrowserSyncSettings (sincronizar entre computadores pelo chrome.storage.sync; ausente = desligado)
+  browserSyncBase: 'webhutt.browserSyncBase', // local — BrowserSyncBase (hash e data de cada entidade na última sincronização pelo chrome.storage.sync)
+  browserSyncStatus: 'webhutt.browserSyncStatus', // local — BrowserSyncStatus (indicador: sincronizado, pendente, erro, cota)
+  proxyConfig: 'webhutt.proxyConfig', // local — ProxyConfig (perfis, regras de roteamento, regra padrão, exceções e modo do proxy; ver proxy-config.ts)
+  proxyCredentials: 'webhutt.proxyCredentials', // local — ProxyCredentialsByProfile (usuário e senha dos perfis HTTP/HTTPS, por id do perfil)
+  proxyLastError: 'webhutt.proxyLastError', // session — ProxyLastError (último erro do proxy avisado pelo navegador; só o service worker grava)
+  mapRemotes: 'webhutt.mapRemotes', // local — MapRemote[] (Map Remote: host de origem → servidor de destino, na ordem da lista; ver map-remote.ts)
+  sharedScenarioImport: 'webhutt.sharedScenarioImport', // session — string (fragmento do link de cenário compartilhado esperando a confirmação no painel; só o service worker grava)
+  responseLibrary: 'webhutt.responseLibrary', // local — ResponseLibraryEntry[] (biblioteca de respostas reutilizáveis, na ordem da lista)
+  liveFiles: 'webhutt.liveFiles', // local — Record<id do arquivo, LiveFileStatus> (arquivos locais sempre atualizados: última leitura e erro; só o service worker grava)
+  testRoutines: 'webhutt.testRoutines', // local — TestRoutine[] (roteiros de teste, na ordem da lista; ver test-routines.ts)
+  testRoutineRuns: 'webhutt.testRoutineRuns', // local — RoutineRun[] (histórico das execuções dos roteiros, a mais recente primeiro)
+  sessionAiSummaries: 'webhutt.sessionAiSummaries', // session — Record<id da sessão gravada, SessionAiSummary> (resumo da IA local, lido pelo Relatório de bug)
+  pageTestsByTab: 'webhutt.pageTestsByTab', // session — PageTestsByTab (Testes da página ligados, por id da aba; sai quando a aba fecha)
   chaosConfig: 'webhutt.chaosConfig', // local — ChaosConfig (modo caos: ligado, onde, motor e os % do sorteio; ver chaos.ts)
   chaosStats: 'webhutt.chaosStats', // session — ChaosStats (quantas chamadas o caos alterou desde que ligou, por tipo; só o service worker grava, o painel zera)
   autoDisableTimers: 'webhutt.autoDisableTimers', // local — AutoDisableTimers (prazo do "ligar por X min" de regras, grupos e do caos; ver auto-disable.ts)
@@ -689,5 +705,21 @@ export async function saveProtoTypeBinding(urlPath: string, binding: ProtoTypeBi
     if (binding.requestType || binding.responseType) bindings[urlPath] = binding;
     else delete bindings[urlPath];
     await chrome.storage.local.set({ [STORAGE_KEYS.protoTypeBindings]: bindings });
+  });
+}
+
+/**
+ * Troca regras e grupos juntos sob a mesma trava de `updateRules`/`updateGroups` (sincronização:
+ * um grupo que chega de fora traz as regras dele). `change` recebe o estado atual e devolve o novo.
+ */
+export function replaceRulesAndGroups(
+  change: (state: { rules: Rule[]; groups: RuleGroup[] }) => { rules: Rule[]; groups: RuleGroup[] },
+): Promise<{ rules: Rule[]; groups: RuleGroup[] }> {
+  return runWithRulesLock(async () => {
+    const [rules, groups] = await Promise.all([getRules(), getGroups()]);
+    const next = change({ rules, groups });
+    if (next.groups !== groups) await writeGroups(next.groups);
+    if (next.rules !== rules) await writeRules(next.rules);
+    return next;
   });
 }

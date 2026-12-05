@@ -5,7 +5,7 @@
 import { runInDialogQueue } from '../shared/app-dialog';
 import { createElement, moveFocusBetweenItems } from '../shared/dom';
 import { t, type TranslationKey } from '../shared/i18n';
-import { createIcon } from '../shared/icons';
+import { createIcon, type IconName, type IconTone } from '../shared/icons';
 import { createRuleBehaviorBadges } from '../shared/rule-badges';
 import { getRuleValidationErrors } from '../shared/rule-validation';
 import {
@@ -46,6 +46,28 @@ function renderScenarioPreview(template: ScenarioTemplate, input: ScenarioInput)
       createElement('div', { class: 'small muted mono scenario-preview-match' }, `${matchLabel}: ${url || '—'}`),
     )),
   );
+}
+
+/**
+ * Atalho da galeria que abre a própria janela (Corrigir CORS, Bloquear rastreadores): aparece como
+ * cartão depois dos cenários; escolher fecha a galeria e chama `open`.
+ */
+export interface ScenarioShortcut {
+  id: string;
+  icon: IconName;
+  tone?: IconTone;
+  titleKey: TranslationKey;
+  descriptionKey: TranslationKey;
+  open: () => void;
+}
+
+const scenarioShortcuts: ScenarioShortcut[] = [];
+
+/** Acrescenta (ou troca, pelo mesmo id) um atalho na galeria. */
+export function registerScenarioShortcut(shortcut: ScenarioShortcut): void {
+  const index = scenarioShortcuts.findIndex((item) => item.id === shortcut.id);
+  if (index >= 0) scenarioShortcuts[index] = shortcut;
+  else scenarioShortcuts.push(shortcut);
 }
 
 /** Galeria aberta ou esperando na fila das janelas (evita abrir duas). */
@@ -171,6 +193,24 @@ function renderScenarioGallery(options: ScenarioGalleryOptions, onClosed: () => 
       ),
     );
     card.addEventListener('click', () => selectTemplate(template));
+    return card;
+  }));
+
+  grid.append(...scenarioShortcuts.map((shortcut) => {
+    const card = createElement('button', {
+      class: 'scenario-card scenario-shortcut-card', type: 'button', 'data-scenario-shortcut': shortcut.id,
+    },
+      createElement('span', { class: 'scenario-card-icon' }, createIcon(shortcut.icon, { size: 16, tone: shortcut.tone })),
+      createElement('span', { class: 'scenario-card-text' },
+        createElement('span', { class: 'scenario-card-title' }, t(shortcut.titleKey)),
+        createElement('span', { class: 'scenario-card-description' }, t(shortcut.descriptionKey)),
+      ),
+    );
+    // A janela do atalho entra na fila depois que a galeria sair dela.
+    card.addEventListener('click', () => {
+      dialog.close();
+      void closed.then(() => shortcut.open());
+    });
     return card;
   }));
 

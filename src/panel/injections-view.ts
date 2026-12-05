@@ -20,6 +20,7 @@ import { isUserScriptsApiAvailable } from '../shared/user-scripts-api';
 import type { InjectionKind, InjectionRunAt, PageInjection, RuleGroup, RuntimeMessage, UrlMatchType } from '../shared/types';
 import { renderPermissionNotice } from './permission-notice';
 import { registerCommandProvider, showPanelView } from './command-registry';
+import { renderCodeField } from './code-field';
 
 export interface InjectionsViewOptions {
   getGroups: () => RuleGroup[];
@@ -495,12 +496,13 @@ function renderInjectionEditor(): void {
 
   const code = createElement('div', { class: 'card stack' },
     createElement('h3', {}, current.kind === 'js' ? t('injection.codeTitleJs') : t('injection.codeTitleCss')),
-    createElement('textarea', {
-      class: 'mono injection-code', rows: 16, spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off',
+    renderCodeField({
+      name: 'injection', className: 'injection-code', language: current.kind === 'js' ? 'javascript' : 'css',
+      value: current.code, minLines: 16, maxLines: 40,
+      ariaLabel: current.kind === 'js' ? t('injection.codeTitleJs') : t('injection.codeTitleCss'),
       placeholder: current.kind === 'js' ? t('injection.codePlaceholderJs') : t('injection.codePlaceholderCss'),
-      value: current.code,
-      oninput: (e: Event) => { current.code = (e.target as HTMLTextAreaElement).value; markDraftDirty(); },
-    }),
+      onChange: (value) => { current.code = value; markDraftDirty(); },
+    }).element,
   );
 
   const actions = createElement('div', { class: 'sticky-actions editor-actions' },
