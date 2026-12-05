@@ -597,7 +597,12 @@ export interface CapturedExchangeBodies {
   requestBody?: string;
   responseBody?: string;
   /** Só em conexão WebSocket/SSE: mensagens recebidas e enviadas, na ordem. */
-  streamMessages?: CapturedStreamMessage[];
+  streamMessages?: CapturedStreamMessage[];  /**
+   * Só em gRPC-web/Protobuf (Content-Type reconhecido em `protobuf-content-type.ts`): bytes do body
+   * em base64, até `CAPTURE_BODY_LIMIT` bytes. O body em texto não serve (bytes não são UTF-8).
+   */
+  requestBodyBase64?: string;
+  responseBodyBase64?: string;
 }
 
 /** Troca capturada pelo motor página, enviada pelo content script. */
@@ -776,4 +781,24 @@ export interface AssertionResult {
   assertionName: string;
   checks: AssertionCheckResult[];
   failedCount: number;
+}
+
+// ───────────────────────────── Protobuf / gRPC-web na escuta ─────────────────────────────
+
+/** Arquivo .proto importado no inspetor da escuta (`STORAGE_KEYS.protoFiles`). */
+export interface ProtoFile {
+  id: string;
+  /** Nome do arquivo como o usuário escolheu (os `import` casam por ele). */
+  name: string;
+  content: string;
+  importedAt: number;
+}
+
+/**
+ * Tipos escolhidos à mão para uma chamada, pelo caminho da URL (`STORAGE_KEYS.protoTypeBindings`).
+ * Vazio = deduzido pelo caminho `/pacote.Servico/Metodo` ou decodificação crua.
+ */
+export interface ProtoTypeBinding {
+  requestType?: string;
+  responseType?: string;
 }

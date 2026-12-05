@@ -3,7 +3,7 @@ import {
   addRuleVersion, insertRuleAtPosition, isTrashedRuleExpired, removeRulesFromHistory, type RuleHistory, type TrashedRule,
 } from './rule-history';
 import { removeRulesFromUsage, type RuleUsage } from './rule-usage';
-import type { ApiCollection, Appearance, CdpStatus, EditorDraft, Environment, GraphqlSchema, PrivacySettings, Language, PanelLayout, HitLogEntry, ListenState, PageInjection, Rule, RuleGroup, Settings, TrafficAssertion } from './types';
+import type { ApiCollection, Appearance, CdpStatus, EditorDraft, Environment, GraphqlSchema, PrivacySettings, Language, PanelLayout, HitLogEntry, ListenState, PageInjection, ProtoFile, ProtoTypeBinding, Rule, RuleGroup, Settings, TrafficAssertion } from './types';
 
 /**
  * Chaves de storage — cada uma guarda um único tipo de dado.
@@ -34,6 +34,8 @@ export const STORAGE_KEYS = {
   welcomeDismissed: 'webhutt.welcomeDismissed', // local — true (a boas-vindas da instalação já foi fechada; ausente = ainda não)
   releaseNotesVersion: 'webhutt.releaseNotesVersion', // local — string (versão com a faixa "Novidades" pendente; ausente = nenhuma)
   trafficAssertions: 'webhutt.trafficAssertions', // local — TrafficAssertion[] (asserções da escuta, na ordem da lista)
+  protoFiles: 'webhutt.protoFiles', // local — ProtoFile[] (arquivos .proto importados no inspetor Protobuf da escuta)
+  protoTypeBindings: 'webhutt.protoTypeBindings', // local — Record<string, ProtoTypeBinding> (tipos escolhidos por caminho de URL)
 } as const;
 
 export const DEFAULT_LISTEN_STATE: ListenState = { active: false, scope: { type: 'global' }, engine: 'page' };
@@ -610,4 +612,40 @@ export async function saveTrafficAssertion(assertion: TrafficAssertion): Promise
 
 export async function removeTrafficAssertion(assertionId: string): Promise<void> {
   await updateTrafficAssertions((assertions) => assertions.filter((a) => a.id !== assertionId));
+}
+
+// ───────────────────────────── Protobuf da escuta ─────────────────────────────
+
+export async function getProtoFiles(): Promise<ProtoFile[]> {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.protoFiles);
+  return (data[STORAGE_KEYS.protoFiles] as ProtoFile[] | undefined) ?? [];
+}
+
+/** Trava dos .proto: dois painéis importando ao mesmo tempo não apagam um ao outro. */
+const PROTO_FILES_LOCK = 'webhutt.protoFiles';
+
+/** Lê os .proto atuais, aplica a alteração e grava, sob a trava. Devolve a lista gravada. */
+export async function updateProtoFiles(changeFiles: (files: ProtoFile[]) => ProtoFile[]): Promise<ProtoFile[]> {
+  let next: ProtoFile[] = [];
+  await navigator.locks.request(PROTO_FILES_LOCK, async () => {
+    const current = await getProtoFiles();
+    next = changeFiles(current);
+    if (next !== current) await chrome.storage.local.set({ [STORAGE_KEYS.protoFiles]: next });
+  });
+  return next;
+}
+
+export async function getProtoTypeBindings(): Promise<Record<string, ProtoTypeBinding>> {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.protoTypeBindings);
+  return (data[STORAGE_KEYS.protoTypeBindings] as Record<string, ProtoTypeBinding> | undefined) ?? {};
+}
+
+/** Grava os tipos de um caminho; os dois vazios = remove a escolha (volta a deduzir). */
+export async function saveProtoTypeBinding(urlPath: string, binding: ProtoTypeBinding): Promise<void> {
+  await navigator.locks.request(STORAGE_KEYS.protoTypeBindings, async () => {
+    const bindings = { ...(await getProtoTypeBindings()) };
+    if (binding.requestType || binding.responseType) bindings[urlPath] = binding;
+    else delete bindings[urlPath];
+    await chrome.storage.local.set({ [STORAGE_KEYS.protoTypeBindings]: bindings });
+  });
 }

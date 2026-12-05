@@ -2044,3 +2044,28 @@ input[type='checkbox']:focus-visible, input[type='radio']:focus-visible {
 /* ───── desempenho da lista de regras ───── */
 /* Com centenas de regras, só as linhas visíveis passam por layout e pintura (as outras guardam a altura). */
 .rule-row { content-visibility: auto; contain-intrinsic-size: auto 66px; }
+
+/* ───── Escuta: inspetor Protobuf / gRPC-web (src/panel/protobuf-inspector.ts) ───── */
+.protobuf-type-row { display: flex; flex-wrap: wrap; gap: 12px; }
+.protobuf-type-field { flex: 1 1 220px; min-width: 0; }
+.protobuf-type-field select { width: 100%; }
+.protobuf-files-row { align-items: center; gap: 10px; }
+.protobuf-file-input { display: none; }
+.protobuf-file-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.protobuf-file-item {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; border-radius: 999px;
+  border: 1px solid var(--design-line); background: var(--bg);
+}
+.protobuf-file-item .icon-button { width: 22px; height: 22px; }
+.protobuf-warnings { display: flex; flex-direction: column; gap: 2px; }
+.protobuf-section { gap: 8px; }
+.protobuf-message { gap: 6px; }
+.protobuf-message-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.protobuf-message-head .badge { text-transform: none; letter-spacing: 0; }
+.protobuf-message-head .badge[data-protobuf-mode="typed"] { color: var(--accent-text); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+.protobuf-grpc-message { color: var(--text-muted); overflow-wrap: anywhere; }
+dialog.app-dialog.protobuf-mock-dialog { width: min(640px, calc(100vw - 32px)); }
+.protobuf-mock-json { width: 100%; min-height: 220px; resize: vertical; font: 12px/1.5 var(--mono); }
+.protobuf-mock-status-row { gap: 10px; align-items: flex-end; }
+.protobuf-mock-status-row input[type="number"] { width: 90px; }
+.protobuf-mock-status-row input[type="text"] { width: 100%; }

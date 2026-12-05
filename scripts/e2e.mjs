@@ -17,6 +17,29 @@ function check(name, condition, detail = '') {
   console.log(`${condition ? '✅' : '❌'} ${name}${detail ? ` — ${detail}` : ''}`);
 }
 
+// Protobuf escrito à mão (sem dependência) para o servidor de gRPC-web.
+const pbVarint = (value) => {
+  const out = [];
+  let rest = BigInt(value);
+  while (rest >= 0x80n) { out.push(Number(rest & 0x7fn) | 0x80); rest >>= 7n; }
+  out.push(Number(rest));
+  return Buffer.from(out);
+};
+const pbField = (number, wireType, payload) =>
+  Buffer.concat([pbVarint(number * 8 + wireType), wireType === 2 ? Buffer.concat([pbVarint(payload.length), payload]) : payload]);
+const pbString = (number, text) => pbField(number, 2, Buffer.from(text));
+const pbInt = (number, value) => pbField(number, 0, pbVarint(value));
+const grpcFrame = (flag, payload) => {
+  const header = Buffer.alloc(5);
+  header[0] = flag;
+  header.writeUInt32BE(payload.length, 1);
+  return Buffer.concat([header, payload]);
+};
+// shop.v1.Product { id = 1; name = 2; price = 3 (Money { cents = 1; currency = 2 }); status = 7 }
+const pbProduct = (id, name, cents, currency, status) =>
+  Buffer.concat([pbString(1, id), pbString(2, name), pbField(3, 2, Buffer.concat([pbInt(1, cents), pbInt(2, currency)])), pbInt(7, status)]);
+let grpcServerHits = 0;
+
 // Conexões que chegaram ao servidor de verdade (o mock criado da escuta não pode conectar).
 let wsRealConnections = 0;
 let sseRealConnections = 0;
@@ -77,6 +100,27 @@ const server = http.createServer((req, res) => {
   } else if (url.pathname === '/static/app.js') {
     res.writeHead(200, { 'content-type': 'application/javascript' });
     res.end('window.__appVersion = "producao";');
+  } else if (url.pathname === '/grpc/shop.v1.ProductService/ListProducts') {
+    // gRPC-web binário: duas mensagens (ListProductsResponse com um produto cada) e os trailers.
+    grpcServerHits++;
+    req.resume();
+    req.on('end', () => {
+      res.writeHead(200, { 'content-type': 'application/grpc-web+proto' });
+      res.end(Buffer.concat([
+        grpcFrame(0, pbField(1, 2, pbProduct('p1', 'Café', 1990, 1, 2))),
+        grpcFrame(0, pbField(1, 2, pbProduct('p2', 'Chá', 500, 2, 1))),
+        grpcFrame(0x80, Buffer.from('grpc-status: 0\r\ngrpc-message: ok\r\n')),
+      ]));
+    });
+  } else if (url.pathname === '/grpc/shop.v1.ProductService/GetProduct') {
+    // gRPC-web texto: base64 em dois blocos (mensagem e trailers), grpc-status 5.
+    grpcServerHits++;
+    req.resume();
+    req.on('end', () => {
+      res.writeHead(200, { 'content-type': 'application/grpc-web-text+proto' });
+      res.end(grpcFrame(0, pbProduct('p1', 'Café', 1990, 1, 2)).toString('base64')
+        + grpcFrame(0x80, Buffer.from('grpc-status: 5\r\ngrpc-message: n%C3%A3o achou\r\n')).toString('base64'));
+    });
   } else {
     res.writeHead(404);
     res.end('not found');
@@ -3085,6 +3129,237 @@ try {
     await dialogPanel.close();
     await worker.evaluate(() => chrome.storage.local.remove('webhutt.groups'));
     await setRules([]);
+  }
+
+  // ── gRPC-web e Protobuf na Escuta: cru, com .proto importado, nos dois motores, filtro e "Criar mock" ──
+  {
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.remove(['webhutt.protoFiles', 'webhutt.protoTypeBindings']));
+    const shopProtoPath = path.join(userDataDir, 'shop.proto');
+    const commonProtoPath = path.join(userDataDir, 'common.proto');
+    await writeFile(commonProtoPath, 'syntax = "proto3";\npackage shop.common;\nenum Currency { CURRENCY_UNSPECIFIED = 0; BRL = 1; USD = 2; }\nmessage Money { int64 cents = 1; Currency currency = 2; }\n');
+    await writeFile(shopProtoPath, 'syntax = "proto3";\npackage shop.v1;\nimport "common.proto";\n'
+      + 'message Product { string id = 1; string name = 2; shop.common.Money price = 3; Status status = 7;\n'
+      + '  enum Status { STATUS_UNSPECIFIED = 0; AVAILABLE = 1; SOLD_OUT = 2; } }\n'
+      + 'message GetProductRequest { string id = 1; }\nmessage ListProductsResponse { repeated Product products = 1; }\n'
+      + 'service ProductService {\n  rpc GetProduct (GetProductRequest) returns (Product);\n  rpc ListProducts (GetProductRequest) returns (stream ListProductsResponse);\n}\n');
+
+    const grpcPage = await browser.newPage();
+    const grpcPageErrors = [];
+    grpcPage.on('pageerror', (e) => grpcPageErrors.push(e.message));
+    await grpcPage.goto(`${origin}/page?aba=grpc`);
+    const grpcTabId = await getTabId('aba=grpc');
+    // Chamadas como um cliente gRPC-web: fetch binário (ListProducts) e XHR em texto/base64 (GetProduct).
+    const callGrpc = (motor) => grpcPage.evaluate(async (m) => {
+      const request = new Uint8Array([0, 0, 0, 0, 4, 0x0a, 0x02, 0x70, 0x31]); // frame de GetProductRequest { id: "p1" }
+      const list = await fetch(`/grpc/shop.v1.ProductService/ListProducts?motor=${m}`, {
+        method: 'POST', body: request, headers: { 'content-type': 'application/grpc-web+proto', 'x-grpc-web': '1' },
+      }).then((r) => r.arrayBuffer());
+      const text = await new Promise((resolve) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', `/grpc/shop.v1.ProductService/GetProduct?motor=${m}`);
+        xhr.setRequestHeader('content-type', 'application/grpc-web-text');
+        xhr.onloadend = () => resolve(xhr.responseText);
+        xhr.send('AAAAAAQKAnAx');
+      });
+      await fetch(`/api/data?motor=${m}`).then((r) => r.text());
+      return { listBytes: list.byteLength, text };
+    }, motor);
+    const clearCaptureDb = (target) => target.evaluate(() => new Promise((resolve) => {
+      const open = indexedDB.open('webhutt-capture');
+      open.onupgradeneeded = () => open.transaction.abort();
+      open.onerror = () => resolve();
+      open.onsuccess = () => {
+        const tx = open.result.transaction(['exchanges', 'bodies'], 'readwrite');
+        tx.objectStore('exchanges').clear();
+        tx.objectStore('bodies').clear();
+        tx.oncomplete = () => { open.result.close(); resolve(); };
+      };
+    }));
+    const readCaptureDb = (target) => target.evaluate(() => new Promise((resolve) => {
+      const open = indexedDB.open('webhutt-capture');
+      open.onsuccess = () => {
+        const tx = open.result.transaction(['exchanges', 'bodies']);
+        const all = tx.objectStore('exchanges').getAll();
+        const bodies = tx.objectStore('bodies').getAll();
+        tx.oncomplete = () => { open.result.close(); resolve({ exchanges: all.result, bodies: bodies.result }); };
+      };
+    }));
+
+    const grpcPanel = await browser.newPage();
+    await grpcPanel.setViewport({ width: 1400, height: 1100 });
+    const grpcPanelErrors = [];
+    grpcPanel.on('pageerror', (e) => grpcPanelErrors.push(e.message));
+    await grpcPanel.goto(`chrome-extension://${extensionId}/panel.html?view=listen`);
+    await clearCaptureDb(grpcPanel);
+
+    // Motor página
+    await worker.evaluate((tabId) => chrome.storage.session.set({
+      'webhutt.listenState': { active: true, engine: 'page', scope: { type: 'tab', tabId }, startedAt: Date.now() },
+    }), grpcTabId);
+    await delay(400);
+    const pageCalls = await callGrpc('pagina');
+    check('gRPC/página: a página recebe as respostas gRPC-web normalmente com a escuta ligada',
+      pageCalls.listBytes > 40 && pageCalls.text.startsWith('AAAA'), JSON.stringify(pageCalls));
+    await delay(700);
+    const pageGrpcDb = await readCaptureDb(grpcPanel);
+    const pageListCapture = pageGrpcDb.exchanges.find((e) => e.source === 'page' && e.request.url.includes('ListProducts'));
+    const pageListBodies = pageGrpcDb.bodies.find((b) => b.id === pageListCapture?.id);
+    const pageTextCapture = pageGrpcDb.exchanges.find((e) => e.source === 'page' && e.request.url.includes('GetProduct'));
+    const pageTextBodies = pageGrpcDb.bodies.find((b) => b.id === pageTextCapture?.id);
+    check('gRPC/página: bytes da requisição e da resposta guardados em base64 (fetch binário e XHR texto)',
+      pageListBodies?.requestBodyBase64 === 'AAAAAAQKAnAx' && pageListBodies?.responseBodyBase64?.length > 50
+        && pageTextBodies?.requestBodyBase64 === btoa('AAAAAAQKAnAx') && pageTextBodies?.responseBodyBase64?.length > 20,
+      JSON.stringify({ list: pageListBodies && Object.keys(pageListBodies), text: pageTextBodies && Object.keys(pageTextBodies) }));
+
+    const clickGrpcItem = (part) => grpcPanel.evaluate((p) => {
+      [...document.querySelectorAll('#listen-list .listen-item')].find((item) => item.querySelector('.listen-item-url')?.textContent.includes(p))?.click();
+    }, part);
+    const readProtobufCard = () => grpcPanel.evaluate(() => {
+      const card = document.querySelector('[data-protobuf-card]');
+      return {
+        exists: !!card,
+        response: [...(card?.querySelectorAll('[data-protobuf-json="response"]') ?? [])].map((pre) => pre.textContent),
+        request: [...(card?.querySelectorAll('[data-protobuf-json="request"]') ?? [])].map((pre) => pre.textContent),
+        modes: [...(card?.querySelectorAll('[data-protobuf-mode]') ?? [])].map((badge) => badge.textContent),
+        status: card?.querySelector('[data-grpc-status]')?.dataset.grpcStatus,
+        message: card?.querySelector('.protobuf-grpc-message')?.textContent ?? '',
+      };
+    });
+    await grpcPanel.reload();
+    await delay(700);
+    await clickGrpcItem('ListProducts?motor=pagina');
+    await delay(500);
+    const rawCard = await readProtobufCard();
+    check('gRPC/inspetor cru: duas mensagens por frame, campos pelo número/wire type e grpc-status dos trailers',
+      rawCard.response.length === 2 && rawCard.response[0].includes('"1:message"') && rawCard.response[0].includes('"2:string": "Café"')
+        && rawCard.response[1].includes('"2:string": "Chá"') && rawCard.request[0]?.includes('"1:string": "p1"') && rawCard.status === '0'
+        && rawCard.modes.every((mode) => mode === 'cru'),
+      JSON.stringify(rawCard));
+
+    // Importa os dois .proto (um importa o outro) pelo botão do cartão.
+    const protoInput = await grpcPanel.$('[data-protobuf-import-input]');
+    await protoInput.uploadFile(shopProtoPath, commonProtoPath);
+    await delay(700);
+    const typedCard = await readProtobufCard();
+    const storedProtos = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.protoFiles'))['webhutt.protoFiles']);
+    check('gRPC/.proto: importados na chave própria; tipos deduzidos pelo caminho /pacote.Servico/Metodo',
+      storedProtos?.map((file) => file.name).sort().join(',') === 'common.proto,shop.proto'
+        && typedCard.modes.includes('shop.v1.ListProductsResponse') && typedCard.modes.includes('shop.v1.GetProductRequest'),
+      JSON.stringify(typedCard.modes));
+    check('gRPC/.proto: JSON com nomes dos campos, enums (de outro arquivo) e int64 como string',
+      typedCard.response[0]?.includes('"name": "Café"') && typedCard.response[0].includes('"status": "SOLD_OUT"')
+        && typedCard.response[0].includes('"currency": "BRL"') && typedCard.response[0].includes('"cents": "1990"')
+        && typedCard.response[1]?.includes('"status": "AVAILABLE"') && typedCard.request[0]?.includes('"id": "p1"'),
+      JSON.stringify(typedCard.response));
+    await grpcPanel.screenshot({ path: path.join(screenshotDir, 'escuta-grpc.png') });
+    if (process.env.GRPC_SHOT_DIR) await grpcPanel.screenshot({ path: path.join(process.env.GRPC_SHOT_DIR, 'grpc-protobuf-inspetor.png') });
+
+    await clickGrpcItem('GetProduct?motor=pagina');
+    await delay(500);
+    const textCard = await readProtobufCard();
+    check('gRPC/texto: grpc-web-text (base64 em blocos) decodificado; grpc-status 5 com a mensagem',
+      textCard.response[0]?.includes('"name": "Café"') && textCard.status === '5' && textCard.message.includes('não achou'),
+      JSON.stringify(textCard));
+
+    // Escolha manual de tipo: "Cru" volta à forma crua e fica salva por caminho.
+    await grpcPanel.select('[data-protobuf-type="response"]', '__raw__');
+    await delay(500);
+    const forcedRaw = await readProtobufCard();
+    const bindings = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.protoTypeBindings'))['webhutt.protoTypeBindings']);
+    check('gRPC/tipos: seletor "Cru" força a forma crua e grava na chave própria',
+      forcedRaw.response[0]?.includes('"2:string": "Café"') && bindings?.['/grpc/shop.v1.ProductService/GetProduct']?.responseType === '__raw__',
+      JSON.stringify({ response: forcedRaw.response[0]?.slice(0, 80), bindings }));
+    await grpcPanel.select('[data-protobuf-type="response"]', '');
+    await delay(300);
+
+    // Filtro "gRPC / Protobuf": só as duas chamadas gRPC (o /api/data fica de fora).
+    await grpcPanel.select('#listen-type-filter', 'grpc');
+    await delay(300);
+    const grpcFiltered = await grpcPanel.evaluate(() => [...document.querySelectorAll('#listen-list .listen-item .listen-item-url')].map((el) => el.textContent));
+    check('gRPC/filtro: o tipo "gRPC / Protobuf" mostra só as chamadas gRPC-web',
+      grpcFiltered.length === 2 && grpcFiltered.every((url) => url.includes('/grpc/')), JSON.stringify(grpcFiltered));
+    await grpcPanel.select('#listen-type-filter', 'all');
+
+    // Motor CDP (escuta completa)
+    await worker.evaluate((tabId) => chrome.storage.session.set({
+      'webhutt.listenState': { active: true, engine: 'cdp', scope: { type: 'tab', tabId }, startedAt: Date.now() },
+    }), grpcTabId);
+    await delay(900);
+    await callGrpc('cdp');
+    await delay(900);
+    const cdpGrpcDb = await readCaptureDb(grpcPanel);
+    const cdpListCapture = cdpGrpcDb.exchanges.find((e) => e.source === 'cdp' && e.request.url.includes('ListProducts?motor=cdp'));
+    const cdpListBodies = cdpGrpcDb.bodies.find((b) => b.id === cdpListCapture?.id);
+    const cdpTextCapture = cdpGrpcDb.exchanges.find((e) => e.source === 'cdp' && e.request.url.includes('GetProduct?motor=cdp'));
+    const cdpTextBodies = cdpGrpcDb.bodies.find((b) => b.id === cdpTextCapture?.id);
+    check('gRPC/CDP: bytes da requisição e da resposta guardados em base64',
+      cdpListBodies?.requestBodyBase64 === 'AAAAAAQKAnAx' && cdpListBodies?.responseBodyBase64 === pageListBodies?.responseBodyBase64
+        && cdpTextBodies?.responseBodyBase64 === pageTextBodies?.responseBodyBase64,
+      JSON.stringify({ list: cdpListBodies && { req: cdpListBodies.requestBodyBase64, res: cdpListBodies.responseBodyBase64?.slice(0, 20) }, text: !!cdpTextBodies?.responseBodyBase64 }));
+    await worker.evaluate(() => chrome.storage.session.set({ 'webhutt.listenState': { active: false, engine: 'page', scope: { type: 'global' } } }));
+    await grpcPanel.reload();
+    await delay(700);
+    await clickGrpcItem('ListProducts?motor=cdp');
+    await delay(500);
+    const cdpCard = await readProtobufCard();
+    check('gRPC/CDP: inspetor mostra as mensagens com o .proto importado',
+      cdpCard.response.length === 2 && cdpCard.response[0].includes('"name": "Café"') && cdpCard.request[0]?.includes('"id": "p1"') && cdpCard.status === '0',
+      JSON.stringify(cdpCard));
+
+    // "Criar mock desta chamada": edita o JSON, reencoda com frames e trailers e o mock responde sem o servidor.
+    await clickGrpcItem('ListProducts?motor=pagina');
+    await delay(500);
+    await grpcPanel.click('[data-action="create-grpc-mock"]');
+    await grpcPanel.waitForSelector('dialog.protobuf-mock-dialog[open]', { timeout: 3000 });
+    await delay(300);
+    if (process.env.GRPC_SHOT_DIR) await grpcPanel.screenshot({ path: path.join(process.env.GRPC_SHOT_DIR, 'grpc-protobuf-mock.png') });
+    const mockDialog = await grpcPanel.evaluate(() => {
+      const textarea = document.querySelector('[data-protobuf-mock="json"]');
+      const original = textarea.value;
+      textarea.value = original.replace('"Café"', '"Mocado"');
+      textarea.dispatchEvent(new Event('input'));
+      return { focused: document.activeElement === textarea, hasCafe: original.includes('"Café"'), status: document.querySelector('[data-protobuf-mock="status"]').value };
+    });
+    await grpcPanel.click('.protobuf-mock-dialog [data-dialog-action="confirm"]');
+    await delay(500);
+    const [saveGrpcMock] = await grpcPanel.$$('xpath/.//div[contains(@class,"sticky-actions")]//button[contains(., "Criar regra")]');
+    await saveGrpcMock?.click();
+    await delay(600);
+    const grpcRules = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'] ?? []);
+    const grpcMockRule = grpcRules.find((rule) => rule.match.url.includes('ListProducts'));
+    check('gRPC/mock: janela abre com o JSON das mensagens (foco no campo) e cria mock com arquivo binário',
+      mockDialog.focused && mockDialog.hasCafe && mockDialog.status === '0' && grpcMockRule?.mode === 'mock'
+        && grpcMockRule.response.body.type === 'file' && grpcMockRule.response.body.mimeType === 'application/grpc-web+proto',
+      JSON.stringify({ mockDialog, rule: grpcMockRule && { mode: grpcMockRule.mode, body: { ...grpcMockRule.response.body, dataBase64: undefined } } }));
+    const hitsBeforeMock = grpcServerHits;
+    await grpcPage.reload();
+    await delay(500);
+    const mocked = await grpcPage.evaluate(async () => {
+      const buffer = await fetch('/grpc/shop.v1.ProductService/ListProducts?motor=mock', {
+        method: 'POST', body: new Uint8Array([0, 0, 0, 0, 0]), headers: { 'content-type': 'application/grpc-web+proto' },
+      }).then((r) => r.arrayBuffer());
+      const bytes = new Uint8Array(buffer);
+      const view = new DataView(buffer);
+      const frames = [];
+      for (let offset = 0; offset + 5 <= bytes.length;) {
+        const length = view.getUint32(offset + 1);
+        frames.push({ flag: bytes[offset], text: new TextDecoder().decode(bytes.subarray(offset + 5, offset + 5 + length)) });
+        offset += 5 + length;
+      }
+      return frames;
+    });
+    check('gRPC/mock: a página recebe os frames reencodados (JSON editado) e os trailers, sem ir ao servidor',
+      mocked.length === 3 && mocked[0].text.includes('Mocado') && mocked[1].text.includes('Chá') && mocked[2].flag === 0x80
+        && mocked[2].text.includes('grpc-status: 0') && grpcServerHits === hitsBeforeMock,
+      JSON.stringify({ mocked, hits: grpcServerHits, hitsBeforeMock }));
+
+    check('gRPC/painel e página: sem erros de JavaScript', grpcPanelErrors.length === 0 && grpcPageErrors.length === 0,
+      [...grpcPanelErrors, ...grpcPageErrors].join(' | '));
+    await grpcPanel.close();
+    await grpcPage.close();
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.remove(['webhutt.protoFiles', 'webhutt.protoTypeBindings']));
   }
 
   // HAR do DevTools → mocks num grupo novo desligado; editor com lista longa rola depois de 6 linhas.

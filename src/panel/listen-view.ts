@@ -37,6 +37,8 @@ import {
 import { createMaskedDataNotice, getMaskedToastSuffix, isSensitiveDataMaskEnabled } from './privacy-mask';
 import type { OpenTabOption } from './rule-editor';
 import { openSaveToCollectionDialog } from './save-to-collection-dialog';
+import { isProtobufExchange } from '../shared/protobuf-exchange';
+import { renderProtobufInspectorCard } from './protobuf-inspector';
 
 export interface ListenViewOptions {
   getOpenTabs: () => OpenTabOption[];
@@ -54,7 +56,9 @@ export interface ListenViewOptions {
  * Filtros de tipo; os tipos vêm do CDP (document, script…) ou do motor página (fetch, xhr).
  * `matchesUrl` filtra pela URL em vez do tipo (GraphQL).
  */
-const TYPE_FILTERS: Record<string, { labelKey: TranslationKey; types: string[] | null; matchesUrl?: (url: string) => boolean }> = {
+const TYPE_FILTERS: Record<string, {
+  labelKey: TranslationKey; types: string[] | null; matchesUrl?: (url: string) => boolean; matchesExchange?: (exchange: CapturedExchange) => boolean;
+}> = {
   all: { labelKey: 'listen.typeAll', types: null },
   api: { labelKey: 'listen.typeApi', types: ['fetch', 'xhr'] },
   graphql: { labelKey: 'listen.typeGraphql', types: null, matchesUrl: isGraphqlUrl },
@@ -64,6 +68,7 @@ const TYPE_FILTERS: Record<string, { labelKey: TranslationKey; types: string[] |
   image: { labelKey: 'listen.typeImage', types: ['image'] },
   stream: { labelKey: 'listen.typeStream', types: ['websocket', 'eventsource'] },
   other: { labelKey: 'listen.typeOther', types: [] },
+  grpc: { labelKey: 'listen.typeGrpc', types: null, matchesExchange: isProtobufExchange },
 };
 /** Faixas de status; `failed` = sem resposta (erro de rede, bloqueada, cancelada). */
 const STATUS_FILTERS: Record<string, { labelKey: TranslationKey; matches: (exchange: CapturedExchange) => boolean }> = {
@@ -202,6 +207,7 @@ function getExchangesMatchingSearchAndSelects(): CapturedExchange[] {
       return false;
     }
     if (typeFilter.matchesUrl && !typeFilter.matchesUrl(exchange.request.url)) return false;
+    if (typeFilter.matchesExchange && !typeFilter.matchesExchange(exchange)) return false;
     if (typeFilter.types) {
       const type = exchange.resourceType;
       const matchesType = typeFilter.types.length === 0 ? !KNOWN_TYPES.has(type) : typeFilter.types.includes(type);
@@ -551,6 +557,9 @@ function renderResponseBodyView(exchange: CapturedExchange, bodies: CapturedExch
   if (!response) {
     return createElement('div', { class: 'status-error small' }, exchange.error ? getExchangeErrorText(exchange.error) : t('listen.noResponse'));
   }
+  if (response.isBinary && bodies?.responseBodyBase64 !== undefined) {
+    return createElement('div', { class: 'muted small' }, t('protobuf.binaryBodyInCard', { type: response.mimeType }));
+  }
   if (response.isBinary) {
     return createElement('div', { class: 'muted small' }, t('listen.binaryBody', { type: response.mimeType || t('listen.noContentType') }));
   }
@@ -663,7 +672,11 @@ async function renderExchangeDetail(): Promise<void> {
     bodies?.requestBody !== undefined && createElement('pre', { class: 'code listen-code' }, formatBodyForDisplay(bodies.requestBody)),
   );
 
-  container.replaceChildren(summaryCard, ...renderAssertionResultsCard(exchange), responseCard, requestCard);
+  const protobufCards = renderProtobufInspectorCard(exchange, bodies, {
+    getScopeForNewRule: () => getScopeForNewRule(exchange),
+    onCreateRule: (partial) => options.onCreateRule({ ...partial, groupId: targetGroupId || undefined }),
+  });
+  container.replaceChildren(summaryCard, ...renderAssertionResultsCard(exchange), ...protobufCards, responseCard, requestCard);
 }
 
 /** Cartão "Asserções" do inspetor: cada check com ✓/✕ e o motivo da falha. */

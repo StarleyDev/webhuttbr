@@ -38,6 +38,7 @@ import {
   captureXhrExchange,
   convertHeadersToEntries,
   describeRequestBody,
+  readProtobufRequestBodyBase64,
 } from './page-capture';
 import { installConsoleCapture } from './page-console-capture';
 import { installStreamInterception } from './page-stream-engine';
@@ -458,11 +459,13 @@ export function installPageEngine(): void {
     } else if (input instanceof Request && method !== 'GET' && method !== 'HEAD') {
       body = input.clone().text().catch(() => undefined);
     }
+    const headers = convertHeadersToEntries(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     return {
       url,
       method,
-      headers: convertHeadersToEntries(init?.headers ?? (input instanceof Request ? input.headers : undefined)),
+      headers,
       body,
+      bodyBase64: readProtobufRequestBodyBase64(headers, init?.body ?? (input instanceof Request ? input : undefined)),
       resourceType: 'fetch',
       startedAt: Date.now(),
     };
@@ -618,6 +621,7 @@ export function installPageEngine(): void {
       method: state.method,
       headers: [...state.headers],
       body: describeRequestBody(body),
+      bodyBase64: readProtobufRequestBodyBase64(state.headers, body),
       resourceType: 'xhr',
       startedAt: Date.now(),
     };
