@@ -31,6 +31,17 @@
     "vitest": "^2.1.0"
   },
   "dependencies": {
-    "lucide": "^1.87.0"
+    "lucide": "^1.87.0",
+    "rrweb": "2.2.2",
+    "rrweb-player": "2.2.2"
+  },
+  "overrides": {
+    "rrweb": "2.2.2",
+    "rrweb-snapshot": "2.2.2",
+    "rrdom": "2.2.2",
+    "@rrweb/types": "2.2.2",
+    "@rrweb/utils": "2.2.2",
+    "@rrweb/replay": "2.2.2",
+    "@rrweb/packer": "2.2.2"
   }
 }

@@ -13,6 +13,8 @@ export const BRIDGE_EVENTS = {
   ruleHit: `${prefix}:rule-hit`,
   /** MAIN → ISOLATED: troca de fetch/XHR gravada pelo modo escuta. */
   exchangeCaptured: `${prefix}:exchange-captured`,
+  /** MAIN → ISOLATED: mensagem do console ou erro não tratado, durante a gravação de sessão. */
+  consoleCaptured: `${prefix}:console-captured`,
 } as const;
 
 interface OriginalBridgeApis {

@@ -1,12 +1,16 @@
 import { buildPageRulesPayload } from '../shared/page-rules';
 import { DEFAULT_LISTEN_STATE, STORAGE_KEYS, getRules, saveListenState, updateRules } from '../shared/storage';
 import type { ListenState, PageRulesPayload, Rule, RuntimeMessage } from '../shared/types';
-import { getCachedListenState, savePageCapture, setCachedListenState } from './capture-recorder';
+import { addStoredExchangeListener, getCachedListenState, savePageCapture, setCachedListenState } from './capture-recorder';
 import { getCurrentCdpStatus, reconcileCdpAttachments, resumeCdpEngine } from './cdp-engine';
 import { executeCurlRequest } from './curl-executor';
 import { openPanelWithTarget } from './panel-opener';
 import { resetHitCountForTab, saveRuleHit, setGlobalBadgeForSettings } from './hit-log';
 import { addRulesChangeListener, getCachedRules, getCachedSettings } from './rules-cache';
+import {
+  getSessionRecordingTargetForFrame, injectSessionRecorderIntoFrame, saveCdpExchangeToSession, saveSessionBatchFromTab,
+  startSessionRecording, stopSessionRecording, stopSessionRecordingOnClosedTab,
+} from './session-recorder';
 
 // storage.session (log com URLs de todas as abas, estado do debugger) fica só para as páginas da
 // extensão. Os content scripts recebem o estado da escuta por mensagem (listenStateChanged).
@@ -76,6 +80,28 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       if (tabId !== undefined) void savePageCapture(tabId, message.capture);
       return false;
     }
+    case 'startSessionRecording':
+      return respondWith(startSessionRecording(message.tabId));
+    case 'stopSessionRecording': {
+      // O content script só para a própria aba (limite de duração); popup e painel param a que estiver gravando.
+      const isFromContentScript = !sender.url?.startsWith(chrome.runtime.getURL(''));
+      return respondWith(stopSessionRecording(message.reason ?? 'user', isFromContentScript ? sender.tab?.id ?? -1 : undefined));
+    }
+    case 'getSessionRecordingForSender': {
+      const tabId = sender.tab?.id;
+      if (tabId === undefined) return false;
+      return respondWith(getSessionRecordingTargetForFrame(tabId, sender.frameId));
+    }
+    case 'injectSessionRecorder': {
+      const tabId = sender.tab?.id;
+      if (tabId === undefined) return false;
+      return respondWith(injectSessionRecorderIntoFrame(tabId, sender.frameId));
+    }
+    case 'saveSessionBatch': {
+      const tabId = sender.tab?.id;
+      if (tabId !== undefined && sender.frameId === 0) void saveSessionBatchFromTab(tabId, message.sessionId, message.batch);
+      return false;
+    }
   }
 });
 
@@ -112,7 +138,10 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   resetHitCountForTab(tabId);
   void detachRulesFromClosedTabs(tabId);
   void stopListeningOnClosedTab(tabId);
+  void stopSessionRecordingOnClosedTab(tabId);
 });
+
+addStoredExchangeListener((exchange, bodies) => void saveCdpExchangeToSession(exchange, bodies));
 
 chrome.runtime.onStartup.addListener(() => {
   void detachRulesFromClosedTabs().then(reconcileCdpAttachments);

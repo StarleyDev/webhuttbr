@@ -37,6 +37,14 @@
     <div id="cdp-status" class="engine-line"></div>
     <div id="cdp-error" class="small status-error hidden"></div>
     <div id="page-engine-status" class="small"></div>
+    <!-- Gravar sessão (vídeo do DOM + rede + console), separada da Escuta: popup.ts -->
+    <div class="popup-session-row">
+      <button class="btn session-button" id="session-toggle" type="button"></button>
+      <div class="grow popup-session-text">
+        <div id="session-status" class="listen-status"></div>
+        <a href="#" id="open-sessions" class="popup-recordings-link"></a>
+      </div>
+    </div>
   </section>
 
   <section class="popup-section">

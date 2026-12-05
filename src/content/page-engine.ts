@@ -32,6 +32,7 @@ import {
   convertHeadersToEntries,
   describeRequestBody,
 } from './page-capture';
+import { installConsoleCapture } from './page-console-capture';
 
 interface OriginalNetworkApis {
   fetch: typeof window.fetch;
@@ -85,6 +86,8 @@ export function installPageEngine(): void {
     const payload = parseBridgeEventDetail<PageRulesPayload>(event);
     if (!payload) return;
     rulesPayload = payload;
+    // Console só é trocado quando uma gravação de sessão começa nesta aba (e fica só repassando depois).
+    if (payload.recordSession) installConsoleCapture(isRecordingSession);
     markRulesReady();
   });
   dispatchBridgeEvent(BRIDGE_EVENTS.rulesRequested);
@@ -127,9 +130,14 @@ export function installPageEngine(): void {
     return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
   }
 
-  /** Modo escuta ativo nesta aba (só vale depois que as regras chegaram). */
+  /** Gravação de sessão nesta aba (frame principal). */
+  function isRecordingSession(): boolean {
+    return rulesPayload?.recordSession === true;
+  }
+
+  /** Modo escuta ou gravação de sessão ativos nesta aba (só vale depois que as regras chegaram). */
   function isCaptureActive(): boolean {
-    return rulesPayload?.capture === true;
+    return rulesPayload?.capture === true || isRecordingSession();
   }
 
   function resolveUrl(url: string | URL): string {

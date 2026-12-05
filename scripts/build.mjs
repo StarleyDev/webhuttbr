@@ -14,6 +14,10 @@ const entryPoints = {
   'content-main': 'src/content/main.ts',
   popup: 'src/popup/popup.ts',
   panel: 'src/panel/panel.ts',
+  // Gravação de sessão: o gravador (rrweb) só é injetado na aba durante a gravação, e o player
+  // (rrweb-player) só é carregado pelo painel na aba Sessões e embutido no HTML exportado.
+  'session-recorder': 'src/content/session-recorder.ts',
+  'session-player': 'src/session-player/standalone.ts',
 };
 
 /** @type {esbuild.BuildOptions} */
@@ -56,6 +60,9 @@ async function copyStaticFiles() {
   // A extensão empacotada leva a licença e os avisos de terceiros (Lucide) junto.
   await cp('LICENSE', path.join(outdir, 'LICENSE'));
   await cp('NOTICE', path.join(outdir, 'NOTICE'));
+  // CSS do rrweb-player (controles e cursor do vídeo da sessão), sem CDN.
+  await mkdir(path.join(outdir, 'vendor'), { recursive: true });
+  await cp('node_modules/rrweb-player/dist/style.css', path.join(outdir, 'vendor', 'rrweb-player.css'));
   await addVersionToIconUrls();
 }
 

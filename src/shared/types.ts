@@ -1,3 +1,5 @@
+import type { SessionBatch, SessionRecordingTarget, SessionStopReason } from './session-recording';
+
 /** Onde a regra vale: em todas as abas ou só numa aba específica. */
 export type RuleScope =
   | { type: 'global' }
@@ -290,7 +292,21 @@ export type RuntimeMessage =
   /** Popup → service worker: abrir o painel (ou focar o já aberto) mostrando o destino. */
   | { type: 'openPanelWithTarget'; query: Record<string, string> }
   /** Service worker → painel já aberto: mostrar uma regra, criar regra ou trocar de aba (sem recarregar). */
-  | { type: 'showPanelTarget'; targetTabId: number; query: Record<string, string> };
+  | { type: 'showPanelTarget'; targetTabId: number; query: Record<string, string> }
+  /** Popup → service worker: começar a gravar a sessão da aba (para a que estiver gravando). */
+  | { type: 'startSessionRecording'; tabId: number }
+  /** Popup/painel/content script → service worker: parar a gravação da sessão (sem motivo = o usuário parou). */
+  | { type: 'stopSessionRecording'; reason?: SessionStopReason }
+  /** Content script (frame principal) → service worker: esta aba está gravando sessão? Responde SessionRecordingTarget | null. */
+  | { type: 'getSessionRecordingForSender' }
+  /** Content script → service worker: injetar o gravador do DOM (rrweb) só agora, que a gravação começou. */
+  | { type: 'injectSessionRecorder' }
+  /** Content script → service worker: lote de eventos da sessão (DOM, rede e console). */
+  | { type: 'saveSessionBatch'; sessionId: string; batch: SessionBatch }
+  /** Service worker → content script: a gravação de sessão desta aba começou (target) ou parou (null). */
+  | { type: 'sessionRecordingChanged'; target: SessionRecordingTarget | null }
+  /** Service worker → content script: pare de gravar e devolva o último lote (SessionBatch). */
+  | { type: 'stopSessionRecordingInTab' };
 
 /**
  * O que o motor página recebe de cada regra. Vai para o mundo da página (o JS do site
@@ -310,6 +326,8 @@ export interface PageRulesPayload {
   rules: PageEngineRule[];
   /** Escuta ativa pelo motor página nesta aba: o MAIN grava as trocas de fetch/XHR. */
   capture: boolean;
+  /** Gravação de sessão nesta aba (só o frame principal): o MAIN grava fetch/XHR e o console. */
+  recordSession?: boolean;
 }
 
 export interface CdpStatus {

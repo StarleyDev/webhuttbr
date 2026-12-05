@@ -87,6 +87,7 @@ Tudo abaixo está pronto, testado de ponta a ponta num navegador de verdade, e n
 | **Direto num cenário** | Escolha o grupo onde as novas regras entram, e um cenário de teste inteiro sai de uma gravação. |
 | **Copiar como cURL** | Qualquer requisição gravada, pronta para o terminal ou para um colega. |
 | **Filtrar e exportar** | Por texto, tipo (inclusive **GraphQL**, marcado com o selo GQL), faixa de status ou só as alteradas por regra; o que está na tela sai como **HAR**, que abre no DevTools e volta pelo Importar. A aba mostra quantas requisições foram gravadas. |
+| **Gravar sessão para bug report** | *Gravar sessão* no popup filma a aba — vídeo do DOM (rrweb) com as requisições e o console — e a aba **Sessões** reproduz tudo com as duas listas sincronizadas na linha do tempo; exporte em JSON ou num **HTML com o player**, que abre em qualquer navegador. Senha nunca é gravada, e a Máscara LGPD também cobre os campos de texto, CPF e tokens. |
 
 ### Um card de requisição, estilo Postman
 

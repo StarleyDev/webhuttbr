@@ -13,6 +13,10 @@ import {
 } from '../shared/popup-model';
 import { getRuleHazards } from '../shared/rule-hazards';
 import { maskSensitiveText } from '../shared/sensitive-data';
+import { SESSION_CHANNEL_NAME, getSessionMetas, type SessionChannelMessage } from '../shared/session-db';
+import {
+  SESSION_MAX_BYTES, SESSION_MAX_DURATION_MS, isSessionNearLimit, type SessionMeta, type SessionRecordingState,
+} from '../shared/session-recording';
 import {
   STORAGE_KEYS,
   getActiveEnvironmentId,
@@ -22,6 +26,7 @@ import {
   getListenState,
   getPrivacySettings,
   getRules,
+  getSessionRecordingState,
   getSettings,
   saveActiveEnvironmentId,
   saveListenState,
@@ -42,6 +47,10 @@ let listenState: ListenState | undefined;
 let capturedTotalCount = 0;
 let capturedSessionCount = 0;
 let listenClockTimer: number | undefined;
+/** Gravação de sessão em andamento e a sessão mais recente desta aba (aviso de limite). */
+let sessionRecording: SessionRecordingState | undefined;
+let latestTabSession: SessionMeta | undefined;
+let sessionClockTimer: number | undefined;
 
 /** Página que aceita extensões (http, https, file)? chrome://, Web Store e afins não. */
 function isCurrentTabAllowed(): boolean {
@@ -178,6 +187,7 @@ function renderTabSummary(): void {
   tabIdPill.classList.toggle('hidden', currentTab?.id === undefined || !isAllowed);
 
   getElementById<HTMLButtonElement>('listen-toggle').disabled = !isAllowed;
+  getElementById<HTMLButtonElement>('session-toggle').disabled = !isAllowed && !sessionRecording;
   getElementById<HTMLButtonElement>('new-tab-rule').disabled = !isAllowed;
   getElementById('reload-without-cache').classList.toggle('hidden', !isAllowed);
 }
@@ -329,6 +339,82 @@ async function switchListening(): Promise<void> {
     scope: { type: 'tab', tabId: currentTab.id, tabTitle: currentTab.title, tabUrl: currentTab.url },
     startedAt: Date.now(),
   });
+}
+
+// ───────────── Gravar sessão ─────────────
+
+function formatSessionSize(bytes: number): string {
+  return bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(0)} kB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** Botão "Gravar sessão" / "Parar (mm:ss)" e a linha de estado (o relógio chama de novo a cada segundo). */
+function renderSessionControls(): void {
+  const button = getElementById<HTMLButtonElement>('session-toggle');
+  const status = getElementById('session-status');
+  const recording = sessionRecording;
+  const isThisTab = !!recording && recording.tabId === currentTab?.id;
+  const elapsedMs = recording ? Date.now() - recording.startedAt : 0;
+  button.replaceChildren(
+    createIcon(recording ? 'square' : 'video', { size: 14 }),
+    ` ${recording ? t('popup.sessionStopWithTime', { time: formatElapsedClock(elapsedMs) }) : t('popup.sessionRecord')}`,
+  );
+  button.classList.toggle('is-recording', !!recording);
+  button.disabled = !recording && !isCurrentTabAllowed();
+  const sizeBytes = recording && latestTabSession?.id === recording.sessionId ? latestTabSession.sizeBytes : 0;
+  const isNearLimit = !!recording && isSessionNearLimit(elapsedMs, sizeBytes);
+  status.className = `listen-status${isThisTab ? ' is-capturing mono' : ''}${isNearLimit ? ' is-near-limit' : ''}`;
+  if (recording && !isThisTab) {
+    status.textContent = t('popup.sessionOtherTab', { tabId: recording.tabId });
+  } else if (recording) {
+    status.textContent = isNearLimit
+      ? t('popup.sessionNearLimit', { max: formatElapsedClock(SESSION_MAX_DURATION_MS), size: formatSessionSize(SESSION_MAX_BYTES) })
+      : t('popup.sessionRecordingStatus', { max: formatElapsedClock(SESSION_MAX_DURATION_MS), size: formatSessionSize(sizeBytes) });
+  } else if (latestTabSession?.stopReason === 'duration' || latestTabSession?.stopReason === 'size') {
+    // A última sessão desta aba parou sozinha no limite: avisa (some quando começar outra).
+    status.className = 'listen-status is-near-limit';
+    status.textContent = t(latestTabSession.stopReason === 'duration' ? 'popup.sessionStoppedDuration' : 'popup.sessionStoppedSize');
+  } else {
+    status.textContent = t('popup.sessionHint');
+  }
+  getElementById('open-sessions').replaceChildren(
+    createIcon('video', { size: 12 }), createElement('span', { class: 'popup-recordings-text' }, t('popup.viewSessions')),
+  );
+}
+
+async function refreshSessionRecording(): Promise<void> {
+  sessionRecording = await getSessionRecordingState();
+  const metas = await getSessionMetas().catch((): SessionMeta[] => []);
+  latestTabSession = metas.find((meta) => meta.tabId === currentTab?.id);
+  renderSessionControls();
+  window.clearInterval(sessionClockTimer);
+  sessionClockTimer = sessionRecording ? window.setInterval(renderSessionControls, 1000) : undefined;
+}
+
+/** Tamanho da sessão em gravação chega pelo canal do service worker. */
+function watchSessionChannel(): void {
+  const channel = new BroadcastChannel(SESSION_CHANNEL_NAME);
+  channel.onmessage = (event: MessageEvent<SessionChannelMessage>) => {
+    if (event.data.type === 'sessionUpdated' && event.data.meta.tabId === currentTab?.id) {
+      latestTabSession = event.data.meta;
+      renderSessionControls();
+    } else if (event.data.type === 'sessionsRemoved') {
+      void refreshSessionRecording();
+    }
+  };
+}
+
+async function switchSessionRecording(): Promise<void> {
+  const message: RuntimeMessage = sessionRecording
+    ? { type: 'stopSessionRecording' }
+    : { type: 'startSessionRecording', tabId: currentTab?.id ?? -1 };
+  if (!sessionRecording && (currentTab?.id === undefined || !isCurrentTabAllowed())) return;
+  const button = getElementById<HTMLButtonElement>('session-toggle');
+  button.disabled = true;
+  try {
+    await chrome.runtime.sendMessage(message);
+  } finally {
+    await refreshSessionRecording();
+  }
 }
 
 // ───────────── Regras desta aba ─────────────
@@ -490,7 +576,7 @@ async function renderHits(): Promise<void> {
 async function renderPopupContent(): Promise<void> {
   renderTabSummary();
   await Promise.all([
-    renderGlobalToggle(), renderEnvironmentPill(), refreshListenState(), renderRulesByGroup(), renderHits(),
+    renderGlobalToggle(), renderEnvironmentPill(), refreshListenState(), refreshSessionRecording(), renderRulesByGroup(), renderHits(),
     renderCdpStatus(), renderPageEngineStatus(), renderHazardBanner(),
   ]);
 }
@@ -506,6 +592,11 @@ function addPopupEventListeners(): void {
   getElementById('open-help').addEventListener('click', () => void openPanel({ view: 'help' }));
   getElementById('reload-without-cache').addEventListener('click', () => void reloadTabWithoutCache());
   getElementById('listen-toggle').addEventListener('click', () => void switchListening());
+  getElementById('session-toggle').addEventListener('click', () => void switchSessionRecording());
+  getElementById('open-sessions').addEventListener('click', (e) => {
+    e.preventDefault();
+    void openPanel({ view: 'sessions' });
+  });
   getElementById('open-listen').addEventListener('click', (e) => {
     e.preventDefault();
     void openPanel({ view: 'listen' });
@@ -539,6 +630,7 @@ function watchStorageChanges(): void {
       });
     }
     if (has(STORAGE_KEYS.listenState)) void refreshListenState();
+    if (has(STORAGE_KEYS.sessionRecording)) void refreshSessionRecording();
     if (has(STORAGE_KEYS.hitLog)) void renderHits();
     if (has(STORAGE_KEYS.cdpStatus)) void renderCdpStatus();
   });
@@ -559,6 +651,7 @@ async function initPopup(): Promise<void> {
   addPopupEventListeners();
   watchStorageChanges();
   watchCapturedExchanges();
+  watchSessionChannel();
   await renderPopupContent();
   // Idioma trocado nas Configurações com o popup aberto: redesenha no idioma novo.
   watchLanguageChanges(() => {

@@ -41,6 +41,7 @@ import { getRuleHazards, type RuleHazard } from '../shared/rule-hazards';
 import { maskRuleCurl, maskSensitiveText } from '../shared/sensitive-data';
 import { openGroupVariablesDialog } from './group-variables-dialog';
 import { initListenView, redrawListenView, refreshListenControls } from './listen-view';
+import { initSessionsView, redrawSessionsView, setSessionsViewVisible } from './sessions-view';
 import {
   createMaskedDataNotice, getMaskedToastSuffix, initPrivacyMask, isSensitiveDataMaskEnabled, toggleSensitiveDataMask, watchSensitiveDataMaskChanges,
 } from './privacy-mask';
@@ -57,7 +58,7 @@ const EXPORT_FORMAT = 'webhutt-rules';
 const EXPORT_VERSION = 2;
 const NO_GROUP_KEY = '';
 
-type PanelView = 'rules' | 'listen' | 'log' | 'settings' | 'help';
+type PanelView = 'rules' | 'listen' | 'log' | 'settings' | 'help' | 'sessions';
 
 /** Colunas da tabela do log (guarda a chave, não o texto: o idioma pode mudar com o painel aberto). */
 const LOG_COLUMN_KEYS: TranslationKey[] = [
@@ -927,6 +928,8 @@ function switchView(view: PanelView): void {
   getElementById('log-view').classList.toggle('hidden', view !== 'log');
   getElementById('settings-view').classList.toggle('hidden', view !== 'settings');
   getElementById('help-view').classList.toggle('hidden', view !== 'help');
+  getElementById('sessions-view').classList.toggle('hidden', view !== 'sessions');
+  setSessionsViewVisible(view === 'sessions');
   if (view === 'log') void renderLog();
   const params = new URLSearchParams(location.search);
   if (view === 'rules') params.delete('view');
@@ -1070,7 +1073,7 @@ function showPanelTarget(params: URLSearchParams, options: { isInitialLoad: bool
   const ruleId = params.get('rule');
   const newForTab = params.get('newForTab');
   const view = params.get('view');
-  if (view === 'listen' || view === 'log' || view === 'settings' || view === 'help') {
+  if (view === 'listen' || view === 'log' || view === 'settings' || view === 'help' || view === 'sessions') {
     switchView(view);
     if (options.isInitialLoad) renderEmptyEditor();
     return;
@@ -1106,6 +1109,7 @@ function redrawPanelInCurrentLanguage(): void {
   void refreshLogTabCount();
   if (!getElementById('log-view').classList.contains('hidden')) void renderLog();
   redrawListenView();
+  redrawSessionsView();
   void renderSettingsView();
   renderHelpView();
 }
@@ -1129,6 +1133,7 @@ async function toggleSensitiveDataMaskFromPanel(): Promise<void> {
 function redrawSensitiveDataViews(): void {
   renderPrivacyToggle();
   redrawListenView();
+  redrawSessionsView();
   if (!getElementById('log-view').classList.contains('hidden')) void renderLog();
 }
 
@@ -1235,6 +1240,7 @@ async function initPanel(): Promise<void> {
     },
     onExchangeCountChanged: setListenTabCount,
   });
+  await initSessionsView();
   void refreshLogTabCount();
   void getListenState().then((state) => setListenTabRecording(state.active));
   // Menu "⋯" do grupo: fecha com clique fora ou Esc.
