@@ -183,6 +183,10 @@ async function captureLanguage(language) {
     const swTarget = await browser.waitForTarget((t) => t.type() === 'service_worker' && t.url().endsWith('/background.js'), { timeout: 10000 });
     const worker = await swTarget.worker();
     const extensionId = new URL(swTarget.url()).host;
+    // O worker aparece antes de terminar de carregar: espera a API chrome existir antes do primeiro evaluate.
+    for (let attempt = 0; attempt < 50 && !(await worker.evaluate(() => typeof chrome !== 'undefined' && !!chrome.storage?.local).catch(() => false)); attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
     const { groups, rules, outOfStockId } = buildDemoData(language);
     await worker.evaluate((data) => chrome.storage.local.set(data), {
       'webhutt.language': language, 'webhutt.groups': groups, 'webhutt.rules': rules,

@@ -254,6 +254,10 @@ try {
   );
   const worker = await swTarget.worker();
   const extensionId = new URL(swTarget.url()).host;
+  // O worker aparece antes de terminar de carregar: espera a API chrome existir antes do primeiro evaluate.
+  for (let attempt = 0; attempt < 50 && !(await worker.evaluate(() => typeof chrome !== 'undefined' && !!chrome.storage?.local).catch(() => false)); attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
   // As páginas da extensão no headless dizem en-US mesmo com --lang: fixa o português,
   // que é o idioma dos textos conferidos abaixo (a seção 16 testa a troca para inglês).
   await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.language': 'pt-BR' }));
