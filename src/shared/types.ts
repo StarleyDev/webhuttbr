@@ -52,7 +52,13 @@ export type BodyAction =
   | { type: 'none' }
   | { type: 'replace'; content: string }
   | { type: 'jsonPatch'; operations: JsonPatchOperation[] }
-  | { type: 'regex'; pattern: string; flags: string; replacement: string };
+  | { type: 'regex'; pattern: string; flags: string; replacement: string }
+  /**
+   * Corpo de uma função `async (request, response, context) => …` que devolve o novo body (ou
+   * `{ status, headers, body }`). Roda na sandbox da extensão (sem rede, DOM do site ou chrome.*).
+   * Só no body da resposta (e nos passos da sequência), não no body da requisição.
+   */
+  | { type: 'script'; code: string };
 
 /** Operação sobre uma lista nome/valor (headers ou query da requisição). */
 export interface NameValueOperation {
@@ -293,6 +299,8 @@ export interface HitChange {
   finalBody?: string;
   /** Algum dos bodies passou do limite e foi cortado. */
   isTruncated?: boolean;
+  /** Erro ou tempo esgotado do código JS da regra (a resposta seguiu como estava). */
+  scriptError?: string;
 }
 
 export interface CurlExecutionResult {
@@ -327,7 +335,49 @@ export type RuntimeMessage =
   /** Popup → service worker: abrir o painel (ou focar o já aberto) mostrando o destino. */
   | { type: 'openPanelWithTarget'; query: Record<string, string> }
   /** Service worker → painel já aberto: mostrar uma regra, criar regra ou trocar de aba (sem recarregar). */
-  | { type: 'showPanelTarget'; targetTabId: number; query: Record<string, string> };
+  | { type: 'showPanelTarget'; targetTabId: number; query: Record<string, string> }
+  /** Content script → service worker: rodar o código JS da regra do motor página (o código não passa pela página). */
+  | { type: 'runRuleScript'; run: RuleScriptRunRequest }
+  /** Service worker → documento offscreen: rodar o código na sandbox. */
+  | { type: 'runScriptInOffscreen'; code: string; args: ScriptArguments; timeoutMs: number };
+
+/**
+ * Pedido do motor página para rodar o código JS de uma regra. Leva o id da regra e a chamada
+ * (para achar o passo da sequência), nunca o código: o service worker lê o código das regras salvas.
+ */
+export interface RuleScriptRunRequest {
+  ruleId: string;
+  hitCount: number;
+  request: { url: string; method: string; headers: HeaderEntry[]; bodyText?: string };
+  /** Ausente no mock (não houve resposta do servidor). */
+  response?: { status: number; headers: HeaderEntry[]; bodyText: string };
+}
+
+/** Argumentos da função do usuário (`request`, `response`, `context`). Só dados: atravessam postMessage. */
+export interface ScriptArguments {
+  request: { url: string; method: string; headers: Record<string, string>; body: string; json: unknown };
+  response: { status: number; headers: Record<string, string>; body: string; json: unknown };
+  context: { hit: number; env: Record<string, string>; vars: Record<string, string> };
+}
+
+/**
+ * O que a sandbox devolve: o valor de retorno serializado (string fica string; o resto vai em JSON)
+ * ou o erro. `isTimeout` = o código passou do tempo e foi interrompido.
+ */
+export type ScriptOutcome =
+  | { ok: true; kind: 'undefined' }
+  | { ok: true; kind: 'string' | 'json'; text: string }
+  | { ok: false; error: string; isTimeout?: boolean };
+
+/** Resposta final do código: body novo (ausente = manter) e, opcionalmente, status e headers. */
+export interface ScriptResult {
+  body?: string;
+  status?: number;
+  headers?: HeaderEntry[];
+}
+
+/** Resposta do service worker ao `runRuleScript`. */
+export type RuleScriptRunResponse = { ok: true; result: ScriptResult } | { ok: false; error: string };
 
 /**
  * O que o motor página recebe de cada regra. Vai para o mundo da página (o JS do site

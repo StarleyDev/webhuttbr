@@ -68,7 +68,7 @@ export function hasRequestChanges(changes: RequestChanges | undefined): changes 
     changes.redirectUrl.trim() !== ''
     || changes.headers.some((op) => op.name.trim())
     || changes.queryParams.some((op) => op.name.trim())
-    || changes.body.type !== 'none'
+    || (changes.body.type !== 'none' && changes.body.type !== 'script')
   );
 }
 
@@ -140,7 +140,8 @@ export function applyRequestChanges(
   const url = applyQueryOperations(buildRedirectUrl(rule.match, changes.redirectUrl, request.url), changes.queryParams);
   let headers = applyNameValueOperations(request.headers, changes.headers, true);
   let bodyText: string | undefined;
-  if (changes.body.type !== 'none') {
+  // Código JS só vale no body da resposta (a validação recusa no da requisição).
+  if (changes.body.type !== 'none' && changes.body.type !== 'script') {
     bodyText = applyBodyAction(request.bodyText ?? '', changes.body);
     // O tamanho mudou: quem envia recalcula.
     headers = headers.filter((h) => h.name.toLowerCase() !== 'content-length');

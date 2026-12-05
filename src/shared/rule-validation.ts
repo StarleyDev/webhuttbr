@@ -39,6 +39,7 @@ function getBodyActionErrors(body: BodyAction): string[] {
     }
   }
   if (body.type === 'jsonPatch' && body.operations.length === 0) errors.push(t('validation.jsonPatchRequired'));
+  if (body.type === 'script' && !body.code.trim()) errors.push(t('validation.scriptRequired'));
   return errors;
 }
 
@@ -58,6 +59,8 @@ function getRequestChangesErrors(rule: Rule, changes: RequestChanges): string[] 
   if (changes.headers.some((op) => op.name.trim() && !HEADER_NAME_PATTERN.test(op.name.trim()))) {
     errors.push(t('validation.requestHeaderNameInvalid'));
   }
+  // Código JS precisa da resposta (e roda de forma assíncrona): só no body da resposta.
+  if (changes.body.type === 'script') errors.push(t('validation.scriptOnlyResponse'));
   return [...errors, ...getBodyActionErrors(changes.body)];
 }
 
@@ -196,6 +199,8 @@ function convertToBodyAction(value: unknown): BodyAction | undefined {
         isRecord(op) && (op.op === 'set' || op.op === 'remove') && isString(op.path) && (op.value === undefined || isString(op.value)));
       return operations.length === value.operations.length ? { type: 'jsonPatch', operations } : undefined;
     }
+    case 'script':
+      return isString(value.code) ? { type: 'script', code: value.code } : undefined;
     default:
       return undefined;
   }

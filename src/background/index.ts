@@ -4,6 +4,7 @@ import type { ListenState, PageRulesPayload, Rule, RuntimeMessage } from '../sha
 import { getCachedListenState, savePageCapture, setCachedListenState } from './capture-recorder';
 import { getCurrentCdpStatus, reconcileCdpAttachments, resumeCdpEngine } from './cdp-engine';
 import { executeCurlRequest } from './curl-executor';
+import { runRuleScriptForTab } from './script-runner';
 import { openPanelWithTarget } from './panel-opener';
 import { resetHitCountForTab, saveRuleHit, setGlobalBadgeForSettings } from './hit-log';
 import { addRulesChangeListener, getCachedRules, getCachedSettings } from './rules-cache';
@@ -73,6 +74,11 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       return respondWith(resumeCdpEngine().then(getCurrentCdpStatus));
     case 'openPanelWithTarget':
       return respondWith(openPanelWithTarget(message.query));
+    case 'runRuleScript': {
+      const tabId = sender.tab?.id;
+      if (tabId === undefined) return false;
+      return respondWith(runRuleScriptForTab(tabId, message.run));
+    }
     case 'saveCapturedExchange': {
       const tabId = sender.tab?.id;
       if (tabId !== undefined) void savePageCapture(tabId, message.capture);

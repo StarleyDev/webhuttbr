@@ -824,6 +824,9 @@ function isHitMasked(hit: HitLogEntry): boolean {
  */
 function renderHitChange(change: HitChange, finalStatus: number): HTMLElement {
   const parts: HTMLElement[] = [];
+  if (change.scriptError) {
+    parts.push(createElement('div', { class: 'status-error small log-script-error' }, t('log.scriptError', { error: change.scriptError })));
+  }
   if (change.originalStatus !== undefined && change.originalStatus !== finalStatus) {
     parts.push(createElement('div', { class: 'small' }, t('log.statusChanged', { from: change.originalStatus, to: finalStatus })));
   }

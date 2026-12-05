@@ -22,8 +22,11 @@ import {
 } from '../shared/request-transform';
 import { isResponseStatusAccepted, resolveRuleForHit } from '../shared/response-sequence';
 import { isStreamRuleForProtocol } from '../shared/stream-mock';
+import { SCRIPT_TIMEOUT_MS, mergeScriptHeaders } from '../shared/script-basics';
 import { renderRuleTemplates } from '../shared/template';
-import type { HeaderEntry, HitChange, HitLogEntry, PageRulesPayload, PageEngineRule } from '../shared/types';
+import type {
+  HeaderEntry, HitChange, HitLogEntry, PageRulesPayload, PageEngineRule, RuleScriptRunRequest, RuleScriptRunResponse, ScriptResult,
+} from '../shared/types';
 import { BRIDGE_EVENTS, dispatchBridgeEvent, parseBridgeEventDetail } from './bridge-events';
 import {
   type CapturedRequestInfo,
@@ -93,6 +96,50 @@ export function installPageEngine(): void {
     markRulesReady();
   });
   dispatchBridgeEvent(BRIDGE_EVENTS.rulesRequested);
+
+  // ───────────────────────────── código JS da regra ─────────────────────────────
+
+  /** Folga além do tempo do código: ida e volta pelo content script, service worker e offscreen. */
+  const SCRIPT_BRIDGE_GRACE_MS = 5000;
+  const pendingScriptRuns = new Map<string, (response: RuleScriptRunResponse) => void>();
+
+  document.addEventListener(BRIDGE_EVENTS.scriptRunCompleted, (event) => {
+    const detail = parseBridgeEventDetail<{ id: string; response: RuleScriptRunResponse }>(event);
+    if (!detail?.response) return;
+    pendingScriptRuns.get(detail.id)?.(detail.response);
+    pendingScriptRuns.delete(detail.id);
+  });
+
+  /**
+   * Pede ao service worker (pelo content script ISOLATED) para rodar o código da regra na sandbox.
+   * Vai só o id da regra e os dados da chamada: o código nunca passa por este mundo.
+   */
+  function requestRuleScriptRun(run: RuleScriptRunRequest): Promise<ScriptResult> {
+    return new Promise((resolve, reject) => {
+      const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+      const timer = setTimeout(() => {
+        pendingScriptRuns.delete(id);
+        reject(new Error(`timeout (${SCRIPT_TIMEOUT_MS} ms)`));
+      }, SCRIPT_TIMEOUT_MS + SCRIPT_BRIDGE_GRACE_MS);
+      pendingScriptRuns.set(id, (response) => {
+        clearTimeout(timer);
+        if (response.ok) resolve(response.result);
+        else reject(new Error(response.error));
+      });
+      dispatchBridgeEvent(BRIDGE_EVENTS.scriptRunRequested, { id, run });
+    });
+  }
+
+  /** Roda o código; erro ou tempo esgotado vira `error` (quem chama segue com a resposta original). */
+  async function runRuleScriptSafely(rule: PageEngineRule, run: RuleScriptRunRequest): Promise<{ result?: ScriptResult; error?: string }> {
+    try {
+      return { result: await requestRuleScriptRun(run) };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn(`[WebHuttBr] Código JS da regra "${rule.name}" falhou em ${run.request.url}; seguindo com a resposta original:`, message);
+      return { error: message };
+    }
+  }
 
   /** Conta as aplicações de cada regra (limite "só nas N primeiras"); zera ao recarregar a página. */
   const hitCounter = new RuleHitCounter();
@@ -220,21 +267,30 @@ export function installPageEngine(): void {
   async function buildRuleResponse(
     rule: PageEngineRule,
     request: PageRequest,
+    hitCount: number,
     sendRequest: (changed: ChangedRequest | undefined) => Promise<Response>,
   ): Promise<RuleResponse> {
     if (rule.mode === 'fail') return failRequestWithRule(rule, request.signal);
     await waitForDelay(rule.delayMs);
+    const scriptRequest = { url: request.url, method: request.method, headers: request.headers, bodyText: request.bodyText };
 
     if (rule.mode === 'mock') {
-      const body = buildMockBody(rule.response.body);
-      const status = rule.response.status ?? 200;
+      let body = '';
+      let script: { result?: ScriptResult; error?: string } = {};
+      if (rule.response.body.type === 'script') {
+        script = await runRuleScriptSafely(rule, { ruleId: rule.id, hitCount, request: scriptRequest });
+        body = script.result?.body ?? '';
+      } else {
+        body = buildMockBody(rule.response.body);
+      }
+      const status = script.result?.status ?? rule.response.status ?? 200;
       return {
         status,
         statusText: getStatusText(status),
-        headers: mergeResponseHeaders([], rule, { bodyChanged: true, finalBody: body }),
+        headers: mergeScriptHeaders(mergeResponseHeaders([], rule, { bodyChanged: true, finalBody: body }), script.result?.headers),
         body: textEncoder.encode(body).buffer as ArrayBuffer,
         responseUrl: request.url,
-        change: buildHitChange({ finalBody: body }),
+        change: { ...buildHitChange({ finalBody: body }), ...(script.error ? { scriptError: script.error } : {}) },
       };
     }
 
@@ -270,23 +326,38 @@ export function installPageEngine(): void {
 
     const originalText = await response.text();
     let finalText = originalText;
-    try {
-      finalText = applyBodyAction(originalText, rule.response.body);
-    } catch (error) {
-      console.warn(`[WebHuttBr] Regra "${rule.name}" não aplicada no body de ${response.url}:`, error);
+    let script: { result?: ScriptResult; error?: string } = {};
+    if (rule.response.body.type === 'script') {
+      script = await runRuleScriptSafely(rule, {
+        ruleId: rule.id, hitCount, request: scriptRequest,
+        response: { status: response.status, headers: originalHeaders, bodyText: originalText },
+      });
+      finalText = script.result?.body ?? originalText;
+    } else {
+      try {
+        finalText = applyBodyAction(originalText, rule.response.body);
+      } catch (error) {
+        console.warn(`[WebHuttBr] Regra "${rule.name}" não aplicada no body de ${response.url}:`, error);
+      }
     }
+    const scriptStatus = script.result?.status;
     return {
-      status, statusText,
-      headers: mergeResponseHeaders(originalHeaders, rule, { bodyChanged: true }),
+      status: scriptStatus ?? status,
+      statusText: scriptStatus !== undefined ? getStatusText(scriptStatus) : statusText,
+      headers: mergeScriptHeaders(mergeResponseHeaders(originalHeaders, rule, { bodyChanged: true }), script.result?.headers),
       body: textEncoder.encode(finalText).buffer as ArrayBuffer,
       responseUrl,
-      change: buildHitChange({ originalStatus: response.status, redirectedTo, originalBody: originalText, finalBody: finalText }),
+      change: {
+        ...buildHitChange({ originalStatus: response.status, redirectedTo, originalBody: originalText, finalBody: finalText }),
+        ...(script.error ? { scriptError: script.error } : {}),
+      },
     };
   }
 
   /** A regra precisa do body da requisição depois de escolhida? (variáveis ou ação sobre o body) */
   function isRuleUsingRequestBody(rule: PageEngineRule): boolean {
-    return !!rule.templatesEnabled || (rule.mode === 'modify' && !!rule.request && rule.request.body.type !== 'none');
+    const isScriptUsed = rule.response.body.type === 'script' || !!rule.sequence?.steps.some((step) => step.body.type === 'script');
+    return !!rule.templatesEnabled || isScriptUsed || (rule.mode === 'modify' && !!rule.request && rule.request.body.type !== 'none');
   }
 
   /** Regra como vale nesta chamada: o passo da sequência e as variáveis {{…}} trocadas. */
@@ -411,7 +482,7 @@ export function installPageEngine(): void {
     let preparedRule = rule;
     try {
       preparedRule = prepareRuleForRequest(rule, request, hitCount);
-      result = await buildRuleResponse(preparedRule, request, (changed) => fetchWithRequestChanges(input, init, changed));
+      result = await buildRuleResponse(preparedRule, request, hitCount, (changed) => fetchWithRequestChanges(input, init, changed));
       const body = NULL_BODY_STATUSES.has(result.status) ? null : (result.body ?? result.originalResponse?.body ?? null);
       // Status fora de 200–599 ou header inválido na regra fazem o construtor lançar.
       response = new Response(body, {
@@ -576,7 +647,7 @@ export function installPageEngine(): void {
     let preparedRule = rule;
     try {
       preparedRule = prepareRuleForRequest(rule, request, hitCount);
-      result = await buildRuleResponse(preparedRule, request, (changed) => {
+      result = await buildRuleResponse(preparedRule, request, hitCount, (changed) => {
         const hasBody = state.method !== 'GET' && state.method !== 'HEAD';
         return originalFetch(changed?.url ?? state.url, {
           method: state.method,

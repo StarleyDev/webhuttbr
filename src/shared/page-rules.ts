@@ -1,5 +1,6 @@
 import { isRuleApplicableToTab } from './match';
 import { getStreamMockForPageEngine } from './stream-mock';
+import { hideScriptCode } from './script-basics';
 import type { Environment, ListenState, PageEngineRule, PageRulesPayload, Rule, RuleGroup, Settings } from './types';
 
 /**
@@ -31,12 +32,16 @@ export function applyGroupStateToRules(rules: Rule[], groups: RuleGroup[], activ
 export function convertRuleToPageEngineRule(rule: Rule): PageEngineRule {
   const { id, name, enabled, scope, engine, match, mode, response, delayMs, updatedAt } = rule;
   return {
-    id, name, enabled, scope, engine, match, mode, response, delayMs, updatedAt,
+    id, name, enabled, scope, engine, match, mode, delayMs, updatedAt,
+    // O código JS fica de fora: roda na sandbox da extensão, e o JS do site não deve lê-lo.
+    response: { ...response, body: hideScriptCode(response.body) },
     // Opcionais só quando usados: o que não vai junto não fica visível para o JS da página.
     ...(rule.mode === 'fail' && rule.failureReason ? { failureReason: rule.failureReason } : {}),
     ...(rule.mode === 'modify' && rule.request ? { request: rule.request } : {}),
     ...(rule.templatesEnabled ? { templatesEnabled: true } : {}),
-    ...(rule.mode !== 'stream' && rule.sequence?.steps.length ? { sequence: rule.sequence } : {}),
+    ...(rule.mode !== 'stream' && rule.sequence?.steps.length
+      ? { sequence: { ...rule.sequence, steps: rule.sequence.steps.map((step) => ({ ...step, body: hideScriptCode(step.body) })) } }
+      : {}),
     ...(rule.mode === 'stream' && rule.stream ? { stream: getStreamMockForPageEngine(rule.stream) } : {}),
     // Variáveis do grupo só vão para a página quando a regra usa variáveis.
     ...(rule.templatesEnabled && rule.groupVariables?.length ? { groupVariables: rule.groupVariables } : {}),

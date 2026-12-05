@@ -1,6 +1,8 @@
 import { applyGroupStateToRules, buildPageRulesPayload, isListeningOnTab } from '../shared/page-rules';
 import { DEFAULT_LISTEN_STATE, STORAGE_KEYS, getActiveEnvironment, getGroups, getRules, getSettings } from '../shared/storage';
-import type { HitLogEntry, PageCapturePayload, PageRulesPayload, RuntimeMessage } from '../shared/types';
+import type {
+  HitLogEntry, PageCapturePayload, PageRulesPayload, RuleScriptRunRequest, RuleScriptRunResponse, RuntimeMessage,
+} from '../shared/types';
 import { BRIDGE_EVENTS, dispatchBridgeEvent, isAlreadyInjected, parseBridgeEventDetail } from './bridge-events';
 
 /**
@@ -65,6 +67,19 @@ function installContentBridge(): void {
     if (!lastPayload?.capture) return;
     const capture = parseBridgeEventDetail<PageCapturePayload>(event);
     if (capture) sendMessageToExtension({ type: 'saveCapturedExchange', capture });
+  });
+
+  /** Código JS de regra: o MAIN pede, o service worker roda na sandbox e o resultado volta ao MAIN. */
+  document.addEventListener(BRIDGE_EVENTS.scriptRunRequested, (event) => {
+    const detail = parseBridgeEventDetail<{ id: string; run: RuleScriptRunRequest }>(event);
+    if (!detail || typeof detail.id !== 'string' || !detail.run) return;
+    const message: RuntimeMessage = { type: 'runRuleScript', run: detail.run };
+    void (chrome.runtime.sendMessage(message) as Promise<RuleScriptRunResponse | undefined>)
+      .catch((error: unknown) => ({ ok: false as const, error: String(error) }))
+      .then((response) => {
+        const result: RuleScriptRunResponse = response ?? { ok: false, error: 'no response' };
+        dispatchBridgeEvent(BRIDGE_EVENTS.scriptRunCompleted, { id: detail.id, response: result });
+      });
   });
 
   /** Pede ao service worker o payload completo; sem ele (worker indisponível), tenta de novo na próxima mudança. */
