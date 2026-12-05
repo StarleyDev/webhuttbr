@@ -4,6 +4,7 @@
  * host (o do contrato ou qualquer um). Um contrato grande não vira centenas de regras sem
  * confirmação: acima de OPENAPI_PRESELECT_LIMIT operações, a lista começa sem nenhuma marcada.
  */
+import { runInAppDialogQueue } from '../shared/app-dialog';
 import { createElement } from '../shared/dom';
 import { t } from '../shared/i18n';
 import type { OpenApiDocumentInfo, OpenApiHostMode } from '../shared/importers';
@@ -16,8 +17,15 @@ export interface OpenApiImportChoice {
   hostMode: OpenApiHostMode;
 }
 
-/** Abre a janela; resolve com a escolha, ou undefined se o usuário cancelar. */
+/**
+ * Abre a janela (na fila das janelas próprias: nunca junto com outra); resolve com a escolha, ou
+ * undefined se o usuário cancelar (botão ou Esc).
+ */
 export function openOpenApiImportDialog(info: OpenApiDocumentInfo): Promise<OpenApiImportChoice | undefined> {
+  return runInAppDialogQueue(() => createOpenApiImportDialog(info));
+}
+
+function createOpenApiImportDialog(info: OpenApiDocumentInfo): Promise<OpenApiImportChoice | undefined> {
   return new Promise((resolve) => {
     const selected = new Set(info.operations.length <= OPENAPI_PRESELECT_LIMIT ? info.operations.map((op) => op.key) : []);
     let hostMode: OpenApiHostMode = info.serverUrl ? 'server' : 'any';

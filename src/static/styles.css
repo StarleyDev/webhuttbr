@@ -1700,3 +1700,24 @@ dialog.openapi-import-dialog::backdrop { background: rgb(0 0 0 / 50%); }
 .openapi-operation-path { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .openapi-operation-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 .openapi-operation-tag { text-transform: none; letter-spacing: 0; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+
+/* ───── Janelas próprias (confirmar / pedir texto / aviso; src/shared/app-dialog.ts) ───── */
+dialog.app-dialog {
+  width: min(400px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto;
+  padding: 0; border: 1px solid var(--border); border-radius: var(--radius-lg);
+  background: var(--bg-elevated); color: var(--text);
+  box-shadow: 0 25px 50px -12px rgb(0 0 0 / 55%);
+}
+dialog.app-dialog::backdrop { background: rgb(0 0 0 / 55%); }
+dialog.app-dialog[open] { animation: app-dialog-in .12s ease-out; }
+@keyframes app-dialog-in { from { opacity: 0; transform: translateY(4px) scale(.98); } }
+@media (prefers-reduced-motion: reduce) { dialog.app-dialog[open] { animation: none; } }
+.app-dialog-card { display: flex; flex-direction: column; gap: 10px; padding: 18px 18px 16px; }
+.app-dialog .app-dialog-title { margin: 0; font-size: 14px; font-weight: 700; line-height: 20px; color: var(--text); text-transform: none; letter-spacing: 0; }
+.app-dialog-message { margin: 0; font-size: 12px; line-height: 1.55; color: var(--text-muted); overflow-wrap: anywhere; }
+.app-dialog-field input { width: 100%; }
+.app-dialog-error:empty { display: none; }
+.app-dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.app-dialog .app-dialog-actions .btn { min-width: 84px; padding: 7px 14px; }
+.app-dialog .app-dialog-actions .btn-danger { background: rgb(239 68 68 / .1); border-color: rgb(239 68 68 / .3); color: #f87171; font-weight: 600; }
+.app-dialog .app-dialog-actions .btn-danger:hover { background: rgb(239 68 68 / .2); border-color: rgb(239 68 68 / .3); }

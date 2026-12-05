@@ -769,7 +769,12 @@ try {
     const tabPopup = await browser.newPage();
     const tabPopupErrors = [];
     tabPopup.on('pageerror', (e) => tabPopupErrors.push(e.message));
-    tabPopup.on('dialog', (dialog) => void dialog.accept());
+    // Nenhuma janela nativa: o "Zerar" pergunta na janela própria da extensão.
+    const tabPopupNativeDialogs = [];
+    tabPopup.on('dialog', (dialog) => {
+      tabPopupNativeDialogs.push(dialog.type());
+      void dialog.dismiss();
+    });
     await tabPopup.setViewport({ width: 376, height: 900 });
     await tabPopup.goto(`chrome-extension://${extensionId}/popup.html`);
     await pageB.bringToFront();
@@ -785,10 +790,26 @@ try {
       && hazardState.tabId === `#${tabB}` && hazardState.badge === '+2500ms', JSON.stringify(hazardState));
     await tabPopup.screenshot({ path: path.join(screenshotDir, 'popup-aviso.png'), fullPage: true });
 
-    // O Chrome segura o confirm() de aba em segundo plano: traz o popup para a frente (a "aba atual"
-    // já foi lida ao abrir, então continua sendo a aba B).
+    // A "aba atual" já foi lida ao abrir, então continua sendo a aba B com o popup na frente.
     await tabPopup.bringToFront();
     await tabPopup.click('#clear-high-delays');
+    await tabPopup.waitForSelector('dialog.app-dialog[open]', { timeout: 3000 });
+    const popupDialogLayout = await tabPopup.evaluate(() => {
+      const rect = document.querySelector('dialog.app-dialog').getBoundingClientRect();
+      return {
+        left: Math.round(rect.left), right: Math.round(rect.right), width: Math.round(rect.width),
+        title: document.querySelector('.app-dialog-title')?.textContent,
+        message: document.querySelector('.app-dialog-message')?.textContent,
+        buttons: [...document.querySelectorAll('.app-dialog-actions .btn')].map((b) => b.textContent),
+      };
+    });
+    check('popup: "Zerar" pergunta na janela própria, que cabe em 376 px',
+      popupDialogLayout.left >= 0 && popupDialogLayout.right <= 376 && popupDialogLayout.width >= 300
+        && popupDialogLayout.title === 'Zerar atrasos altos' && popupDialogLayout.message.includes('1 regra')
+        && popupDialogLayout.buttons.join('|') === 'Cancelar|Zerar', JSON.stringify(popupDialogLayout));
+    await delay(200); // fim da animação de entrada
+    await tabPopup.screenshot({ path: path.join(screenshotDir, 'popup-janela-zerar.png') });
+    await tabPopup.click('[data-dialog-action="confirm"]');
     await delay(500);
     const [clearedRule] = await readStoredRules();
     check('popup: "Zerar" zera os atrasos ≥1 s da regra e dos passos da sequência', clearedRule.delayMs === 0
@@ -826,6 +847,7 @@ try {
       JSON.stringify(popupLayout));
     await tabPopup.screenshot({ path: path.join(screenshotDir, 'popup.png'), fullPage: true });
     check('popup: sem erros de JavaScript no redesenho', tabPopupErrors.length === 0, tabPopupErrors.join(' | '));
+    check('popup: nenhuma janela nativa do navegador', tabPopupNativeDialogs.length === 0, tabPopupNativeDialogs.join(', '));
     // Por último: o popup se fecha sozinho depois de abrir o painel.
     // "+ Regra na aba" abre o painel (editor completo) com uma regra nova presa a esta aba.
     const tabRulePanelTarget = browser.waitForTarget((target) => target.url().includes('panel.html')
@@ -1489,7 +1511,11 @@ try {
     await importPanel.setViewport({ width: 1400, height: 900 });
     const importErrors = [];
     importPanel.on('pageerror', (e) => importErrors.push(e.message));
-    importPanel.on('dialog', (dialog) => void dialog.accept(dialog.type() === 'prompt' ? 'Minha API' : undefined));
+    const importNativeDialogs = [];
+    importPanel.on('dialog', (dialog) => {
+      importNativeDialogs.push(dialog.type());
+      void dialog.dismiss();
+    });
     await importPanel.goto(`chrome-extension://${extensionId}/panel.html`);
     await delay(300);
     await (await importPanel.$('#import-file')).uploadFile(requestlyPath);
@@ -1529,6 +1555,10 @@ try {
     // Coleções: cria coleção, requisição, Enviar e confere a resposta.
     await importPanel.click('.view-tabs .btn[data-view="collections"]');
     await importPanel.click('#new-collection');
+    // Nome da coleção na janela própria: o campo já vem com o nome padrão selecionado.
+    await importPanel.waitForSelector('dialog.app-dialog [data-dialog-field="value"]', { timeout: 3000 });
+    await importPanel.keyboard.type('Minha API');
+    await importPanel.click('dialog.app-dialog [data-dialog-action="confirm"]');
     await importPanel.waitForSelector('.collection-card [data-action="add-request"]', { timeout: 3000 });
     await importPanel.click('.collection-card [data-action="add-request"]');
     await importPanel.waitForSelector('#collection-editor .pm-url', { timeout: 3000 });
@@ -1564,6 +1594,7 @@ try {
     const afterSave = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.apiCollections'))['webhutt.apiCollections']);
     check('regra: "Salvar na coleção…" guarda a requisição na coleção escolhida', afterSave?.[0]?.requests.length === 2, JSON.stringify(afterSave?.[0]?.requests.map((r) => r.name)));
     check('importar/coleções: sem erros de JavaScript', importErrors.length === 0, importErrors.join(' | '));
+    check('importar/coleções: nenhuma janela nativa do navegador', importNativeDialogs.length === 0, importNativeDialogs.join(', '));
     await importPanel.close();
     await worker.evaluate(() => chrome.storage.local.remove('webhutt.apiCollections'));
     await worker.evaluate(() => chrome.storage.session.remove('webhutt.editorDraft'));
@@ -1934,6 +1965,8 @@ try {
     await openApiPanel.setViewport({ width: 1400, height: 900 });
     const openApiErrors = [];
     openApiPanel.on('pageerror', (e) => openApiErrors.push(e.message));
+    const openApiNativeDialogs = [];
+    openApiPanel.on('dialog', (dialog) => { openApiNativeDialogs.push(dialog.type()); void dialog.dismiss(); });
     await openApiPanel.goto(`chrome-extension://${extensionId}/panel.html`);
     await delay(300);
     await (await openApiPanel.$('#import-file')).uploadFile(openApiPath);
@@ -1984,10 +2017,126 @@ try {
       JSON.stringify(petResponse));
     check('OpenAPI importado: /pets/1/fotos não casa (um segmento por parâmetro) e GET /pets devolve lista com 2 itens',
       nestedStatus === 404 && Array.isArray(listResponse) && listResponse.length === 2, JSON.stringify({ nestedStatus, listResponse }));
-    check('OpenAPI: painel sem erros de JavaScript', openApiErrors.length === 0, openApiErrors.join(' | '));
+    check('OpenAPI: painel sem erros de JavaScript e sem janela nativa', openApiErrors.length === 0 && openApiNativeDialogs.length === 0,
+      JSON.stringify({ openApiErrors, openApiNativeDialogs }));
     await setRules([]);
     await worker.evaluate(() => chrome.storage.local.remove('webhutt.groups'));
     await openApiPanel.close();
+  }
+
+  // ── Janelas próprias: excluir regra e criar grupo perguntam no visual da extensão (sem confirm/prompt nativos) ──
+  {
+    const dialogRule = makeRule({ name: 'Regra da janela', match: { url: '/api/janela', matchType: 'contains', methods: ['GET'] } });
+    await setRules([dialogRule]);
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.groups'));
+    await worker.evaluate(() => chrome.storage.session.remove('webhutt.editorDraft'));
+    const dialogPanel = await browser.newPage();
+    await dialogPanel.setViewport({ width: 1400, height: 900 });
+    const dialogErrors = [];
+    dialogPanel.on('pageerror', (e) => dialogErrors.push(e.message));
+    const nativeDialogs = [];
+    dialogPanel.on('dialog', (dialog) => {
+      nativeDialogs.push(dialog.type());
+      void dialog.dismiss();
+    });
+    await dialogPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${dialogRule.id}`);
+    await delay(400);
+    const readStoredRuleIds = () => worker.evaluate(async () => ((await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'] ?? []).map((r) => r.id));
+    const readStoredGroupNames = () => worker.evaluate(async () => ((await chrome.storage.local.get('webhutt.groups'))['webhutt.groups'] ?? []).map((g) => g.name));
+    // Clique de verdade (mouse): o botão fica com o foco, que deve voltar para ele quando a janela fechar.
+    const clickDeleteRule = async () => {
+      await dialogPanel.evaluate(() => {
+        const button = [...document.querySelectorAll('#editor-container .btn-danger')].find((b) => b.textContent.trim() === 'Excluir');
+        button.dataset.e2e = 'delete-rule';
+        button.scrollIntoView({ block: 'center' });
+      });
+      await dialogPanel.click('[data-e2e="delete-rule"]');
+    };
+    const readDialogState = () => dialogPanel.evaluate(() => {
+      const dialogs = document.querySelectorAll('dialog.app-dialog');
+      const dialog = dialogs[0];
+      return {
+        count: dialogs.length,
+        open: !!dialog?.open,
+        title: dialog?.querySelector('.app-dialog-title')?.textContent ?? '',
+        message: dialog?.querySelector('.app-dialog-message')?.textContent ?? '',
+        error: dialog?.querySelector('.app-dialog-error')?.textContent ?? '',
+        confirmClass: dialog?.querySelector('[data-dialog-action="confirm"]')?.className ?? '',
+        confirmLabel: dialog?.querySelector('[data-dialog-action="confirm"]')?.textContent ?? '',
+        focus: document.activeElement?.dataset.dialogAction ?? document.activeElement?.dataset.dialogField ?? document.activeElement?.dataset.e2e ?? '',
+      };
+    });
+
+    // Excluir: janela própria, tom de perigo, foco em Cancelar; Esc cancela e devolve o foco ao botão.
+    await clickDeleteRule();
+    await dialogPanel.waitForSelector('dialog.app-dialog[open]', { timeout: 3000 });
+    const deleteDialog = await readDialogState();
+    await delay(200); // fim da animação de entrada
+    await dialogPanel.screenshot({ path: path.join(screenshotDir, 'janela-excluir-regra.png') });
+    check('janela: excluir regra pergunta na janela própria (perigo, foco em Cancelar)',
+      deleteDialog.open && deleteDialog.count === 1 && deleteDialog.title === 'Excluir regra'
+        && deleteDialog.message === 'Excluir a regra "Regra da janela"?' && deleteDialog.confirmClass.includes('btn-danger')
+        && deleteDialog.confirmLabel === 'Excluir' && deleteDialog.focus === 'cancel', JSON.stringify(deleteDialog));
+    await dialogPanel.keyboard.press('Escape');
+    await delay(300);
+    const afterEscape = { dialog: await readDialogState(), ruleIds: await readStoredRuleIds() };
+    check('janela: Esc cancela (regra continua) e o foco volta ao botão Excluir',
+      afterEscape.dialog.count === 0 && afterEscape.ruleIds.includes(dialogRule.id) && afterEscape.dialog.focus === 'delete-rule',
+      JSON.stringify(afterEscape));
+    await clickDeleteRule();
+    await dialogPanel.waitForSelector('dialog.app-dialog[open]', { timeout: 3000 });
+    await dialogPanel.keyboard.press('Enter');
+    await delay(500);
+    const afterEnter = { dialog: await readDialogState(), ruleIds: await readStoredRuleIds() };
+    check('janela: Enter confirma (regra excluída)', afterEnter.dialog.count === 0 && !afterEnter.ruleIds.includes(dialogRule.id),
+      JSON.stringify(afterEnter));
+
+    // Novo grupo: foco no campo; vazio não passa; Enter cria; Esc não cria.
+    await dialogPanel.click('#new-group');
+    await dialogPanel.waitForSelector('dialog.app-dialog[open] [data-dialog-field="value"]', { timeout: 3000 });
+    const promptOpened = await readDialogState();
+    await dialogPanel.keyboard.press('Enter');
+    await delay(200);
+    const emptyAttempt = { dialog: await readDialogState(), groups: await readStoredGroupNames() };
+    await dialogPanel.screenshot({ path: path.join(screenshotDir, 'janela-novo-grupo.png') });
+    check('janela: prompt abre com foco no campo e não aceita nome vazio',
+      promptOpened.focus === 'value' && promptOpened.title === 'Novo grupo' && promptOpened.confirmLabel === 'Criar grupo'
+        && emptyAttempt.dialog.open && emptyAttempt.dialog.error === 'Preencha este campo.' && emptyAttempt.groups.length === 0,
+      JSON.stringify({ promptOpened, emptyAttempt }));
+    await dialogPanel.keyboard.type('  Grupo da janela ');
+    await dialogPanel.keyboard.press('Enter');
+    await delay(400);
+    const afterCreate = { dialog: await readDialogState(), groups: await readStoredGroupNames() };
+    check('janela: Enter no prompt cria o grupo com o nome sem espaços nas pontas',
+      afterCreate.dialog.count === 0 && JSON.stringify(afterCreate.groups) === '["Grupo da janela"]', JSON.stringify(afterCreate));
+    await dialogPanel.click('#new-group');
+    await dialogPanel.waitForSelector('dialog.app-dialog[open] [data-dialog-field="value"]', { timeout: 3000 });
+    await dialogPanel.keyboard.type('Não criar');
+    await dialogPanel.keyboard.press('Escape');
+    await delay(300);
+    check('janela: Esc no prompt não cria o grupo', (await readStoredGroupNames()).length === 1 && (await readDialogState()).count === 0);
+
+    // Fila: dois pedidos seguidos abrem uma janela por vez.
+    await dialogPanel.evaluate(() => {
+      document.getElementById('new-group').click();
+      document.getElementById('new-group').click();
+    });
+    await dialogPanel.waitForSelector('dialog.app-dialog[open]', { timeout: 3000 });
+    await delay(150);
+    const firstInQueue = await readDialogState();
+    await dialogPanel.click('dialog.app-dialog [data-dialog-action="cancel"]');
+    await dialogPanel.waitForSelector('dialog.app-dialog[open]', { timeout: 3000 });
+    const secondInQueue = await readDialogState();
+    await dialogPanel.click('dialog.app-dialog [data-dialog-action="cancel"]');
+    await delay(200);
+    check('janela: nunca duas abertas ao mesmo tempo (a segunda espera na fila)',
+      firstInQueue.count === 1 && secondInQueue.count === 1 && secondInQueue.open && (await readDialogState()).count === 0,
+      JSON.stringify({ firstInQueue, secondInQueue }));
+    check('janela: nenhuma janela nativa e sem erros de JavaScript', nativeDialogs.length === 0 && dialogErrors.length === 0,
+      JSON.stringify({ nativeDialogs, dialogErrors }));
+    await dialogPanel.close();
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.groups'));
+    await setRules([]);
   }
 
   // HAR do DevTools → mocks num grupo novo desligado; editor com lista longa rola depois de 6 linhas.

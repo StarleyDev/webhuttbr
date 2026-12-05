@@ -1,6 +1,7 @@
 import { getDomainPatternFromUrl, getWildcardDomainPattern } from '../shared/domain-scope';
 import { createElement } from '../shared/dom';
 import { createIcon } from '../shared/icons';
+import { showPromptDialog } from '../shared/app-dialog';
 import { t, type TranslationKey } from '../shared/i18n';
 import { NETWORK_FAILURE_REASONS } from '../shared/rule-validation';
 import { createEmptyStreamMock } from '../shared/stream-mock';
@@ -277,7 +278,9 @@ function renderGroupEditor(draft: Rule, options: RuleEditorOptions, commitDraftC
     onchange: async (e: Event) => {
       const value = (e.target as HTMLSelectElement).value;
       if (value === NEW_GROUP_VALUE) {
-        const name = prompt(t('editor.promptNewGroup'))?.trim();
+        const name = await showPromptDialog({
+          title: t('dialog.newGroupTitle'), label: t('editor.promptNewGroup'), confirmLabel: t('dialog.createGroup'),
+        });
         if (name) draft.groupId = (await options.onCreateGroup(name)).id;
       } else {
         draft.groupId = value || undefined;
