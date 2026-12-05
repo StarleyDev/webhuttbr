@@ -6,12 +6,14 @@ import { encodeBytesToBase64 } from '../shared/base64';
 import { switchBodyActionType } from '../shared/body-action-switch';
 import { createElement } from '../shared/dom';
 import { FILE_BODY_MAX_BYTES, type FileBodyAction, formatByteSize, getBase64ByteLength, getFileBodyContentType } from '../shared/file-body';
+import { showConfirmDialog } from '../shared/app-dialog';
 import { getCurrentLanguage, t } from '../shared/i18n';
 import { createIcon } from '../shared/icons';
 import { type ScriptArgumentsInput, SCRIPT_EXAMPLE, SCRIPT_TIMEOUT_MS } from '../shared/script-action';
 import { getCachedOptionalPermission, requestOptionalPermission } from '../shared/optional-permissions';
 import { isJsonTextIgnoringTemplates, TEMPLATE_VARIABLES } from '../shared/template';
 import type { BodyAction, ScriptResult } from '../shared/types';
+import { renderGraphqlSchemaEditor } from './graphql-schema-editor';
 import { renderJsonPathPicker } from './json-path-picker';
 import { renderPermissionNotice } from './permission-notice';
 import { type ListEditorCallbacks, renderJsonPatchEditor } from './list-editors';
@@ -47,6 +49,8 @@ export interface BodyActionEditorOptions extends ListEditorCallbacks {
   getScriptTestInput?: () => ScriptArgumentsInput | undefined;
   /** Mostra a opção "Arquivo" (arquivo local como body). Só no body da resposta; padrão: sim. */
   isFileAllowed?: boolean;
+  /** Mostra a opção "Mock GraphQL" (dados falsos a partir do schema). Só no mock. */
+  isGraphqlSchemaAllowed?: boolean;
 }
 
 function renderSegmentedBodyTypes(options: BodyActionEditorOptions): HTMLElement {
@@ -60,6 +64,9 @@ function renderSegmentedBodyTypes(options: BodyActionEditorOptions): HTMLElement
       : []),
     ...(options.isFileAllowed !== false || options.action.type === 'file'
       ? [{ value: 'file' as const, label: t('editor.bodyFile') }]
+      : []),
+    ...(options.isGraphqlSchemaAllowed || options.action.type === 'graphqlSchema'
+      ? [{ value: 'graphqlSchema' as const, label: t('editor.bodyGraphqlSchema') }]
       : []),
   ];
   return createElement('div', { class: 'segmented' },
@@ -368,8 +375,10 @@ function renderScriptEditor(action: Extract<BodyAction, { type: 'script' }>, opt
   }, createIcon('send'), ` ${t('editor.scriptTest')}`);
   const exampleButton = createElement('button', {
     type: 'button', class: 'btn',
-    onclick: () => {
-      if (action.code.trim() && !confirm(t('editor.scriptExampleConfirm'))) return;
+    onclick: async () => {
+      if (action.code.trim() && !await showConfirmDialog({
+        title: t('dialog.scriptExampleTitle'), message: t('editor.scriptExampleConfirm'), confirmLabel: t('dialog.replaceCode'), tone: 'danger',
+      })) return;
       action.code = SCRIPT_EXAMPLE;
       textarea.value = action.code;
       onValueChanged();
@@ -461,5 +470,6 @@ export function renderBodyActionEditor(options: BodyActionEditorOptions): HTMLEl
   else if (action.type === 'regex') content = renderRegexEditor(action, onValueChanged, options);
   else if (action.type === 'script') content = renderScriptEditor(action, options);
   else if (action.type === 'file') content = renderFileEditor(action, options);
+  else if (action.type === 'graphqlSchema') content = renderGraphqlSchemaEditor(action, options.scrollKey, options);
   return createElement('div', { class: 'stack' }, createElement('div', {}, renderSegmentedBodyTypes(options)), content);
 }

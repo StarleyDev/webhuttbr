@@ -26,6 +26,10 @@ export const HELP_SECTIONS: HelpSection[] = [
     itemKeys: ['help.quickStart1', 'help.quickStart2', 'help.quickStart3', 'help.quickStart4'],
   },
   {
+    id: 'scenarios', icon: 'layout-template', tone: 'outgoing', titleKey: 'help.scenariosTitle', paragraphKeys: ['help.scenariosText'],
+    itemKeys: ['help.scenariosOpen', 'help.scenariosList'],
+  },
+  {
     id: 'rules', icon: 'pencil', titleKey: 'help.rulesTitle', paragraphKeys: ['help.rulesText'],
     itemKeys: ['help.rulesMatch', 'help.rulesConditions', 'help.rulesMode', 'help.rulesBody', 'help.rulesRequest', 'help.rulesSequence', 'help.rulesStream', 'help.rulesWhenStatus', 'help.rulesTemplates', 'help.rulesExtras', 'help.rulesFile', 'help.rulesCookies', 'help.rulesUserAgent'],
   },
@@ -34,8 +38,12 @@ export const HELP_SECTIONS: HelpSection[] = [
     itemKeys: ['help.scriptContract', 'help.scriptTest', 'help.scriptIsolation', 'help.scriptPermission'],
   },
   {
+    id: 'graphql-mock', icon: 'code', tone: 'incoming', titleKey: 'help.graphqlMockTitle', paragraphKeys: ['help.graphqlMockText'],
+    itemKeys: ['help.graphqlMockSchema', 'help.graphqlMockData', 'help.graphqlMockOverrides'],
+  },
+  {
     id: 'editor', icon: 'circle-check', tone: 'outgoing', titleKey: 'help.editorTitle', paragraphKeys: ['help.editorText'],
-    itemKeys: ['help.editorAutoSave', 'help.editorSave', 'help.editorSend', 'help.editorSearch', 'help.editorEscape'],
+    itemKeys: ['help.editorAutoSave', 'help.editorSave', 'help.editorSend', 'help.editorSearch', 'help.editorEscape', 'help.editorDialogs'],
   },
   {
     id: 'engines', icon: 'circle-dot', tone: 'ref', titleKey: 'help.enginesTitle', paragraphKeys: ['help.enginesText'],
@@ -82,7 +90,7 @@ export const HELP_SECTIONS: HelpSection[] = [
   },
   {
     id: 'data', icon: 'file-json', tone: 'outgoing', titleKey: 'help.dataTitle', paragraphKeys: [],
-    itemKeys: ['help.dataExport', 'help.dataImport', 'help.dataImportApps', 'help.dataLog', 'help.dataLogExport', 'help.dataSettings', 'help.dataPrivacy'],
+    itemKeys: ['help.dataExport', 'help.dataImport', 'help.dataImportApps', 'help.dataImportOpenApi', 'help.dataLog', 'help.dataLogExport', 'help.dataSettings', 'help.dataPrivacy'],
   },
   {
     id: 'limits', icon: 'warning', tone: 'shelf', titleKey: 'help.limitsTitle', paragraphKeys: ['help.limitsText'],
