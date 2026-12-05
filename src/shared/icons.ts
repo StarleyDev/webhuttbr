@@ -37,6 +37,8 @@ import {
   LibraryBig, Unlink, RefreshCw, FileSymlink,
   // Roteiros de teste e IA local (routines-view.ts, local-ai-dialog.ts)
   ListChecks, GripVertical, ArrowUp, ArrowDown, Sparkles,
+  // Testes da página (page-tests-view.ts)
+  ScanEye, Languages,
 } from 'lucide';
 
 const ICONS = {
@@ -124,6 +126,8 @@ const ICONS = {
   'arrow-up': ArrowUp,
   'arrow-down': ArrowDown,
   sparkles: Sparkles,
+  'scan-eye': ScanEye,
+  languages: Languages,
 } satisfies Record<string, IconNode>;
 
 export type IconName = keyof typeof ICONS;

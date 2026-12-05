@@ -62,6 +62,7 @@ export const STORAGE_KEYS = {
   testRoutines: 'webhutt.testRoutines', // local — TestRoutine[] (roteiros de teste, na ordem da lista; ver test-routines.ts)
   testRoutineRuns: 'webhutt.testRoutineRuns', // local — RoutineRun[] (histórico das execuções dos roteiros, a mais recente primeiro)
   sessionAiSummaries: 'webhutt.sessionAiSummaries', // session — Record<id da sessão gravada, SessionAiSummary> (resumo da IA local, lido pelo Relatório de bug)
+  pageTestsByTab: 'webhutt.pageTestsByTab', // session — PageTestsByTab (Testes da página ligados, por id da aba; sai quando a aba fecha)
 } as const;
 
 export const DEFAULT_LISTEN_STATE: ListenState = { active: false, scope: { type: 'global' }, engine: 'page' };

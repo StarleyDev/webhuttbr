@@ -50,6 +50,7 @@ import {
 } from './analytics-panel';
 import { renderJwtInspectorCards } from './jwt-inspector';
 import { openEnvironmentCompareDialog } from './environment-compare-dialog';
+import { renderCorsDiagnosisCard } from './cors-diagnosis-card';
 
 export interface ListenViewOptions {
   getOpenTabs: () => OpenTabOption[];
@@ -722,6 +723,7 @@ async function renderExchangeDetail(): Promise<void> {
   });
   container.replaceChildren(summaryCard, ...renderAssertionResultsCard(exchange), ...renderAnalyticsInspectorCard(exchange, bodies), ...jwtCards,
     ...protobufCards, responseCard, requestCard);
+  container.replaceChildren(summaryCard, ...renderCorsDiagnosisCard(exchange), ...renderAssertionResultsCard(exchange), ...protobufCards, responseCard, requestCard);
 }
 
 /** Cartão "Asserções" do inspetor: cada check com ✓/✕ e o motivo da falha. */

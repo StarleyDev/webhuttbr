@@ -624,6 +624,13 @@ export interface CapturedExchange {
   appliedRuleName?: string;
   /** Conexão WebSocket/SSE (resourceType `websocket`/`eventsource`); as mensagens ficam nos bodies. */
   stream?: CapturedStreamInfo;
+  /**
+   * Origem da página que fez a chamada (diagnóstico de CORS). Motor página: a do frame; CDP: a do
+   * documento. Ausente em gravações antigas e no preflight.
+   */
+  pageOrigin?: string;
+  /** Motivo do bloqueio de CORS dito pelo navegador (só CDP: `Network.loadingFailed.corsErrorStatus`). */
+  corsError?: { error: string; failedParameter?: string };
 }
 
 /**

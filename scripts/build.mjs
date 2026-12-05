@@ -31,6 +31,8 @@ const entryPoints = {
   devtools: 'src/devtools/devtools.ts',
   // Link de cenário compartilhado: só na página /importar do site (web.huttbr.com).
   'content-share-import': 'src/content/share-import.ts',
+  // Testes da página (pseudo-localização, RTL, placeholder de imagem): injetado só nas abas com teste ligado.
+  'page-tests': 'src/content/page-tests-dom.ts',
 };
 
 /** @type {esbuild.BuildOptions} */
