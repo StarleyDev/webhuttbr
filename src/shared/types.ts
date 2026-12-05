@@ -74,6 +74,20 @@ export interface CurlRequest {
   body?: string;
 }
 
+/** Requisição guardada numa coleção de API (independente de regra). */
+export interface SavedRequest {
+  id: string;
+  name: string;
+  request: CurlRequest;
+}
+
+/** Coleção de requisições salvas (aba Coleções), no estilo do Postman. */
+export interface ApiCollection {
+  id: string;
+  name: string;
+  requests: SavedRequest[];
+}
+
 /** Agrupamento de regras: liga/desliga todas de uma vez e organiza a lista. */
 export interface RuleGroup {
   id: string;

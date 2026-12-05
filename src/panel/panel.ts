@@ -27,6 +27,7 @@ import {
   updateEnvironments,
   updateRules,
   saveSettings,
+  updateApiCollections,
 } from '../shared/storage';
 import { convertImportedDataToRule } from '../shared/rule-validation';
 import { convertHarToRules, isHarFile } from '../shared/har-import';
@@ -51,13 +52,17 @@ import { initEnvironmentSelector, renderEnvironmentSelector } from './environmen
 import { ENVIRONMENTS_SECTION_ID } from './environments-settings';
 import { convertImportedDataToEnvironments } from '../shared/environments';
 import { type OpenTabOption, renderRuleEditor } from './rule-editor';
+import { flushCollectionsAutoSave, initCollectionsView, redrawCollectionsView } from './collections-view';
+import { openImportReportDialog } from './import-report-dialog';
+import { convertExternalImport, isXmlImportText, type ExternalImportFormat, type ExternalImportResult } from '../shared/importers';
+import { convertImportedDataToApiCollections, isApiCollectionsExport } from '../shared/api-collections';
 
 /** Formato do arquivo exportado (o identificador antigo continua, para importar exportações anteriores). */
 const EXPORT_FORMAT = 'webhutt-rules';
 const EXPORT_VERSION = 2;
 const NO_GROUP_KEY = '';
 
-type PanelView = 'rules' | 'listen' | 'log' | 'settings' | 'help';
+type PanelView = 'rules' | 'listen' | 'log' | 'settings' | 'help' | 'collections';
 
 /** Colunas da tabela do log (guarda a chave, não o texto: o idioma pode mudar com o painel aberto). */
 const LOG_COLUMN_KEYS: TranslationKey[] = [
@@ -927,6 +932,8 @@ function switchView(view: PanelView): void {
   getElementById('log-view').classList.toggle('hidden', view !== 'log');
   getElementById('settings-view').classList.toggle('hidden', view !== 'settings');
   getElementById('help-view').classList.toggle('hidden', view !== 'help');
+  getElementById('collections-view').classList.toggle('hidden', view !== 'collections');
+  if (view !== 'collections') flushCollectionsAutoSave();
   if (view === 'log') void renderLog();
   const params = new URLSearchParams(location.search);
   if (view === 'rules') params.delete('view');
@@ -971,10 +978,29 @@ async function exportRules(groupId?: string): Promise<void> {
  */
 async function importRulesFromFile(file: File): Promise<void> {
   try {
-    const data = JSON.parse(await file.text()) as { format?: string; rules?: unknown; groups?: RuleGroup[]; environments?: unknown };
+    const text = await file.text();
+    // Charles exporta XML: reconhece antes do JSON.parse, que falharia.
+    if (isXmlImportText(text)) {
+      const result = convertExternalImport(text, undefined, { getGroupName: (app) => t('panel.importGroupName', { app, file: file.name }) });
+      if (!result) throw new Error(t('panel.importNotExport'));
+      await importExternalResult(result);
+      return;
+    }
+    const data = JSON.parse(text) as { format?: string; rules?: unknown; groups?: RuleGroup[]; environments?: unknown };
     if (isHarFile(data)) {
       await importHarFile(data, file.name);
       return;
+    }
+    if (isApiCollectionsExport(data)) {
+      await importApiCollectionsExport(data);
+      return;
+    }
+    if (data.format !== EXPORT_FORMAT) {
+      const result = convertExternalImport(text, data, { getGroupName: (app) => t('panel.importGroupName', { app, file: file.name }) });
+      if (result) {
+        await importExternalResult(result);
+        return;
+      }
     }
     if (data.format !== EXPORT_FORMAT || !Array.isArray(data.rules)) {
       throw new Error(t('panel.importNotExport'));
@@ -1034,6 +1060,43 @@ async function importHarFile(data: unknown, fileName: string): Promise<void> {
   showToast(t('panel.harImportDone', { rules: harRules.length, skipped: skippedCount }));
 }
 
+/** Nome do app de origem no toast e no relatório (nome próprio: não traduz). */
+const EXTERNAL_APP_NAMES: Record<ExternalImportFormat, string> = {
+  requestly: 'Requestly', modheader: 'ModHeader', charles: 'Charles', postman: 'Postman',
+};
+
+/**
+ * Regras de outro app (Requestly, ModHeader, Charles, Postman): entram em grupos novos DESLIGADOS,
+ * como o HAR. O que não deu para mapear vai no toast (contagem) e no relatório (lista).
+ */
+async function importExternalResult(result: ExternalImportResult): Promise<void> {
+  const appName = EXTERNAL_APP_NAMES[result.format];
+  const requestCount = result.collections.reduce((total, collection) => total + collection.requests.length, 0);
+  if (result.rules.length === 0 && requestCount === 0) {
+    showToast(t('panel.externalImportEmpty', { app: appName, skipped: result.skipped.length }), 'error');
+    if (result.skipped.length) openImportReportDialog(appName, t('panel.externalImportEmpty', { app: appName, skipped: result.skipped.length }), result.skipped);
+    return;
+  }
+  if (result.groups.length) await updateGroups((current) => [...current, ...result.groups]);
+  if (result.rules.length) await updateRules((current) => [...current, ...result.rules]);
+  if (result.collections.length) await updateApiCollections((current) => [...current, ...result.collections]);
+  const summary = t('panel.externalImportDone', { app: appName, rules: result.rules.length, groups: result.groups.length })
+    + (requestCount ? ` ${t('panel.externalImportCollections', { count: requestCount })}` : '')
+    + (result.skipped.length ? ` ${t('panel.externalImportSkipped', { count: result.skipped.length })}` : '');
+  showToast(summary, result.skipped.length ? 'error' : 'ok');
+  if (result.skipped.length) openImportReportDialog(appName, summary, result.skipped);
+}
+
+/** Arquivo exportado pela aba Coleções, escolhido no Importar do topo: entra como coleção. */
+async function importApiCollectionsExport(data: unknown): Promise<void> {
+  const { collections, skippedCount } = convertImportedDataToApiCollections(data);
+  if (collections.length === 0) throw new Error(t('collections.importEmpty'));
+  await updateApiCollections((current) => [...current, ...collections]);
+  const requestCount = collections.reduce((total, collection) => total + collection.requests.length, 0);
+  showToast(t('collections.imported', { collections: collections.length, requests: requestCount })
+    + (skippedCount ? ` ${t('collections.importSkipped', { count: skippedCount })}` : ''), skippedCount ? 'error' : 'ok');
+}
+
 // ───────────────────────────── inicialização ─────────────────────────────
 
 async function renderGlobalToggle(): Promise<void> {
@@ -1070,7 +1133,7 @@ function showPanelTarget(params: URLSearchParams, options: { isInitialLoad: bool
   const ruleId = params.get('rule');
   const newForTab = params.get('newForTab');
   const view = params.get('view');
-  if (view === 'listen' || view === 'log' || view === 'settings' || view === 'help') {
+  if (view === 'listen' || view === 'log' || view === 'settings' || view === 'help' || view === 'collections') {
     switchView(view);
     if (options.isInitialLoad) renderEmptyEditor();
     return;
@@ -1106,6 +1169,7 @@ function redrawPanelInCurrentLanguage(): void {
   void refreshLogTabCount();
   if (!getElementById('log-view').classList.contains('hidden')) void renderLog();
   redrawListenView();
+  redrawCollectionsView();
   void renderSettingsView();
   renderHelpView();
 }
@@ -1227,14 +1291,10 @@ async function initPanel(): Promise<void> {
     getOpenTabs: () => openTabs,
     getGroups: () => groups,
     onCreateGroup: createGroupWithName,
-    onCreateRule: (partial) => {
-      if (!startNewRule(partial)) return;
-      markDraftDirty(); // regra nova vinda da escuta ainda não foi salva
-      switchView('rules');
-      showToast(t('panel.ruleFromCapture'));
-    },
+    onCreateRule: (partial) => openNewRuleFromPartial(partial, 'panel.ruleFromCapture'),
     onExchangeCountChanged: setListenTabCount,
   });
+  await initCollectionsView({ onCreateRule: (partial) => openNewRuleFromPartial(partial, 'collections.ruleFromRequest') });
   void refreshLogTabCount();
   void getListenState().then((state) => setListenTabRecording(state.active));
   // Menu "⋯" do grupo: fecha com clique fora ou Esc.
@@ -1256,6 +1316,14 @@ async function initPanel(): Promise<void> {
   }
   initKeyboardShortcuts();
   listenForPanelTargetMessages((await chrome.tabs.getCurrent())?.id);
+}
+
+/** Abre o editor com uma regra nova vinda da Escuta ou de uma coleção (ainda não salva). */
+function openNewRuleFromPartial(partial: Partial<Rule>, toastKey: TranslationKey): void {
+  if (!startNewRule(partial)) return;
+  markDraftDirty();
+  switchView('rules');
+  showToast(t(toastKey));
 }
 
 /** Painel reaberto com uma edição não salva: volta com ela no editor. */
@@ -1282,6 +1350,7 @@ async function restoreEditorDraft({ keepCurrentView }: { keepCurrentView: boolea
 function getVisibleSearchInput(): HTMLInputElement | undefined {
   if (!getElementById('rules-view').classList.contains('hidden')) return getElementById<HTMLInputElement>('rule-search');
   if (!getElementById('listen-view').classList.contains('hidden')) return getElementById<HTMLInputElement>('listen-search');
+  if (!getElementById('collections-view').classList.contains('hidden')) return getElementById<HTMLInputElement>('collection-search');
   return undefined;
 }
 

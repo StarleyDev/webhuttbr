@@ -17,12 +17,14 @@ import { HIT_LIMIT_MAX } from '../shared/rule-validation';
 import { renderRuleTemplates } from '../shared/template';
 import { isResponseStatusAccepted, resolveRuleForHit } from '../shared/response-sequence';
 import { type DiffLine, diffLines } from '../shared/hit-change';
-import type { CurlExecutionResult, CurlRequest, HeaderEntry, Rule, RuntimeMessage, UrlMatchType } from '../shared/types';
-import { createKvScrollArea, getKvRowAttributes, scrollKvAreaToEndOnNextRender } from './kv-scroll';
+import type { CurlExecutionResult, CurlRequest, Rule, UrlMatchType } from '../shared/types';
+import {
+  HTTP_METHODS, executeCurlRequest, formatSize, getRequestPartTabs, renderRequestPartContent, renderResponsePartContent,
+  renderResponseSummary, renderTabs, tryFormatJson, type RequestPartTab,
+} from './http-request-editor';
 import { getMaskedToastSuffix, isSensitiveDataMaskEnabled } from './privacy-mask';
 import { renderNameValueListEditor } from './list-editors';
-
-export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'];
+import { openSaveToCollectionDialog } from './save-to-collection-dialog';
 
 /** Guarda a chave, não o texto: o idioma pode mudar com o painel aberto. */
 const MATCH_TYPE_LABEL_KEYS: Record<UrlMatchType, TranslationKey> = {
@@ -33,7 +35,7 @@ const MATCH_TYPE_LABEL_KEYS: Record<UrlMatchType, TranslationKey> = {
   regex: 'match.regex',
 };
 
-type RequestTab = 'params' | 'headers' | 'body' | 'test';
+type RequestTab = RequestPartTab | 'test';
 type ResponseTab = 'body' | 'headers' | 'preview';
 
 /** Estado visual por regra, preservado entre redesenhos do editor. */
@@ -74,20 +76,6 @@ function getUiState(draft: Rule): RequestCardUiState {
   return state;
 }
 
-function tryFormatJson(text: string): string {
-  try {
-    return JSON.stringify(JSON.parse(text), null, 2);
-  } catch {
-    return text;
-  }
-}
-
-function formatSize(size: number): string {
-  if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} kB`;
-  return `${(size / 1024 / 1024).toFixed(1)} MB`;
-}
-
 /** Requisição de teste da regra (cria a partir do padrão quando ainda não existe). */
 function ensureCurlRequest(draft: Rule): CurlRequest {
   draft.curl ??= {
@@ -112,77 +100,6 @@ function syncPatternFromRequest(draft: Rule, state: RequestCardUiState): void {
     } catch {
       // URL ainda incompleta: mantém o nome.
     }
-  }
-}
-
-function renderTabs<T extends string>(tabs: Array<{ value: T; label: string }>, current: T, onSelect: (tab: T) => void): HTMLElement {
-  return createElement('div', { class: 'pm-tabs' },
-    ...tabs.map((tab) =>
-      createElement('button', {
-        type: 'button',
-        class: tab.value === current ? 'active' : '',
-        onclick: () => onSelect(tab.value),
-      }, tab.label),
-    ),
-  );
-}
-
-/** Tabela chave/valor no estilo Postman (usada em Params e Headers). */
-function renderKeyValueTable(
-  entries: HeaderEntry[],
-  scrollKey: string,
-  placeholders: { name: string; value: string },
-  onValueChanged: () => void,
-  onStructureChanged: () => void,
-): HTMLElement {
-  const rows = entries.map((entry, index) =>
-    createElement('tr', getKvRowAttributes(),
-      createElement('td', {}, createElement('input', {
-        type: 'text', class: 'mono', value: entry.name, placeholder: placeholders.name,
-        oninput: (e: Event) => { entry.name = (e.target as HTMLInputElement).value; onValueChanged(); },
-      })),
-      createElement('td', {}, createElement('input', {
-        type: 'text', class: 'mono', value: entry.value, placeholder: placeholders.value,
-        oninput: (e: Event) => { entry.value = (e.target as HTMLInputElement).value; onValueChanged(); },
-      })),
-      createElement('td', { class: 'pm-kv-remove-cell' }, createElement('button', {
-        class: 'btn btn-icon btn-danger kv-remove-button', title: t('request.remove'),
-        onclick: () => { entries.splice(index, 1); onStructureChanged(); },
-      }, createIcon('x'))),
-    ),
-  );
-  return createElement('div', {},
-    createKvScrollArea(scrollKey,
-      createElement('table', { class: 'pm-kv' },
-        createElement('thead', {}, createElement('tr', {},
-          createElement('th', { class: 'pm-kv-name' }, t('request.key')), createElement('th', {}, t('request.value')), createElement('th', { class: 'pm-kv-remove-cell' }),
-        )),
-        createElement('tbody', {}, ...rows),
-      ),
-    ),
-    createElement('button', {
-      class: 'btn kv-add-button',
-      onclick: () => { entries.push({ name: '', value: '' }); scrollKvAreaToEndOnNextRender(scrollKey); onStructureChanged(); },
-    }, createIcon('plus'), ` ${t('request.add')}`),
-  );
-}
-
-function getQueryParams(url: string): HeaderEntry[] {
-  try {
-    return [...new URL(url).searchParams.entries()].map(([name, value]) => ({ name, value }));
-  } catch {
-    return [];
-  }
-}
-
-function setQueryParams(url: string, params: HeaderEntry[]): string {
-  try {
-    const parsed = new URL(url);
-    parsed.search = '';
-    for (const param of params) if (param.name) parsed.searchParams.append(param.name, param.value);
-    return parsed.toString();
-  } catch {
-    return url;
   }
 }
 
@@ -241,8 +158,7 @@ async function sendTestRequest(
   state.isSending = true;
   redrawEditor();
   try {
-    const message: RuntimeMessage = { type: 'executeCurlRequest', request };
-    state.result = (await chrome.runtime.sendMessage(message)) as CurlExecutionResult;
+    state.result = await executeCurlRequest(request);
     state.responseTab = responseTab;
   } finally {
     state.isSending = false;
@@ -293,6 +209,10 @@ function renderRequestBar(
       title: t('request.importCurlTitle'),
       onclick: () => { state.isImportOpen = !state.isImportOpen; redrawEditor(); },
     }, createIcon('clipboard-paste', { tone: 'incoming' }), createElement('span', { class: 'pm-bar-label' }, t('request.importCurl'))),
+    createElement('button', {
+      class: 'btn btn-icon', title: t('collections.saveToCollectionTitle'), 'data-action': 'save-to-collection',
+      onclick: () => void openSaveToCollectionDialog(request, draft.name),
+    }, createIcon('folder-plus', { tone: 'ref' })),
     createElement('button', {
       class: 'btn btn-icon', title: t('request.copyCurl'),
       onclick: async () => {
@@ -493,44 +413,10 @@ function renderMatchTester(draft: Rule): HTMLElement {
 // ───────────────────────────── abas da requisição ─────────────────────────────
 
 function renderRequestTabContent(draft: Rule, state: RequestCardUiState, commitDraftChange: () => void, onValueChanged: () => void): HTMLElement {
-  const request = ensureCurlRequest(draft);
-  switch (state.requestTab) {
-    case 'params': {
-      const params = getQueryParams(request.url);
-      const applyParamsToUrl = () => { request.url = setQueryParams(request.url, params); syncPatternFromRequest(draft, state); };
-      if (!/^https?:\/\//i.test(request.url)) {
-        return createElement('div', { class: 'help' }, t('request.paramsNeedUrl'));
-      }
-      return renderKeyValueTable(params, 'request-params', { name: t('request.paramPlaceholder'), value: t('request.valuePlaceholder') },
-        () => { applyParamsToUrl(); onValueChanged(); },
-        () => { applyParamsToUrl(); commitDraftChange(); });
-    }
-    case 'headers':
-      return createElement('div', { class: 'stack' },
-        createElement('div', { class: 'help' },
-          t('request.headersHelp')),
-        renderKeyValueTable(request.headers, 'request-headers', { name: 'Authorization', value: 'Bearer …' }, onValueChanged, commitDraftChange),
-      );
-    case 'body': {
-      const textarea = createElement('textarea', {
-        rows: 8, spellcheck: 'false', placeholder: t('request.bodyPlaceholder'),
-        oninput: (e: Event) => {
-          const value = (e.target as HTMLTextAreaElement).value;
-          request.body = value === '' ? undefined : value;
-          onValueChanged();
-        },
-      });
-      textarea.value = request.body ?? '';
-      return createElement('div', { class: 'stack' },
-        ['GET', 'HEAD'].includes(request.method)
-          ? createElement('div', { class: 'help' }, t('request.methodHasNoBody', { method: request.method }))
-          : null,
-        textarea,
-      );
-    }
-    case 'test':
-      return renderMatchTester(draft);
-  }
+  if (state.requestTab === 'test') return renderMatchTester(draft);
+  return renderRequestPartContent(ensureCurlRequest(draft), state.requestTab, {
+    onUrlChanged: () => syncPatternFromRequest(draft, state), commitChange: commitDraftChange, onValueChanged,
+  });
 }
 
 // ───────────────────────────── resposta ─────────────────────────────
@@ -611,27 +497,15 @@ function renderResponsePanel(
     return createElement('div', { class: 'pm-response status-error' }, t('request.sendFailed', { error: result.error ?? t('request.unknownError') }));
   }
 
-  let content: HTMLElement;
-  if (state.responseTab === 'headers') {
-    content = createElement('pre', { class: 'code' }, result.headers.map((h) => `${h.name}: ${h.value}`).join('\n'));
-  } else if (state.responseTab === 'preview') {
-    content = renderRulePreview(draft, result, attachRuntimeVariables);
-  } else if (result.isBinary) {
-    content = createElement('div', { class: 'muted small' },
-      t('request.binaryResponse', { size: formatSize(result.totalBytes), type: result.contentType || t('listen.noContentType') }));
-  } else {
-    content = createElement('pre', { class: 'code', style: 'max-height: 360px' }, tryFormatJson(result.body));
-  }
+  const content = state.responseTab === 'preview'
+    ? renderRulePreview(draft, result, attachRuntimeVariables)
+    : renderResponsePartContent(result, state.responseTab);
   // Resposta cortada não vira body da regra: a regra entregaria só o começo do JSON.
   const canUseAsBody = !result.isBinary && !result.isTruncated;
 
-  const statusClass = result.status < 400 ? 'status-ok' : 'status-error';
   return createElement('div', { class: 'pm-response stack' },
     createElement('div', { class: 'row wrap' },
-      createElement('strong', {}, t('request.response')),
-      createElement('span', { class: statusClass }, `${result.status} ${result.statusText}`),
-      createElement('span', { class: 'muted small' }, `${result.durationMs} ms`),
-      createElement('span', { class: 'muted small' }, formatSize(result.totalBytes)),
+      ...renderResponseSummary(result),
       createElement('div', { class: 'grow' }),
       createElement('button', {
         class: 'btn btn-primary', disabled: !canUseAsBody,
@@ -689,9 +563,7 @@ export function renderRequestCard(draft: Rule, callbacks: RequestCardCallbacks, 
   const state = getUiState(draft);
   const request = ensureCurlRequest(draft);
   const requestTabs: Array<{ value: RequestTab; label: string }> = [
-    { value: 'params', label: `Params${getQueryParams(request.url).length ? ` (${getQueryParams(request.url).length})` : ''}` },
-    { value: 'headers', label: `Headers${request.headers.length ? ` (${request.headers.length})` : ''}` },
-    { value: 'body', label: 'Body' },
+    ...getRequestPartTabs(request),
     { value: 'test', label: t('request.tabTest') },
   ];
 

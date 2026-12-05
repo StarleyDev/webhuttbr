@@ -58,11 +58,15 @@ export const HELP_SECTIONS: HelpSection[] = [
     itemKeys: ['help.requestCurl', 'help.requestSend', 'help.requestTest'],
   },
   {
+    id: 'collections', icon: 'folder', tone: 'ref', titleKey: 'help.collectionsTitle', paragraphKeys: ['help.collectionsText'],
+    itemKeys: ['help.collectionsEdit', 'help.collectionsSave', 'help.collectionsRule', 'help.collectionsFiles'],
+  },
+  {
     id: 'popup', icon: 'panel', tone: 'ref', titleKey: 'help.popupTitle', paragraphKeys: ['help.popupText'],
   },
   {
     id: 'data', icon: 'file-json', tone: 'outgoing', titleKey: 'help.dataTitle', paragraphKeys: [],
-    itemKeys: ['help.dataExport', 'help.dataImport', 'help.dataLog', 'help.dataLogExport', 'help.dataSettings', 'help.dataPrivacy'],
+    itemKeys: ['help.dataExport', 'help.dataImport', 'help.dataImportApps', 'help.dataLog', 'help.dataLogExport', 'help.dataSettings', 'help.dataPrivacy'],
   },
   {
     id: 'limits', icon: 'warning', tone: 'shelf', titleKey: 'help.limitsTitle', paragraphKeys: ['help.limitsText'],

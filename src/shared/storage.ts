@@ -1,4 +1,4 @@
-import type { Appearance, CdpStatus, EditorDraft, Environment, PrivacySettings, Language, PanelLayout, HitLogEntry, ListenState, Rule, RuleGroup, Settings } from './types';
+import type { ApiCollection, Appearance, CdpStatus, EditorDraft, Environment, PrivacySettings, Language, PanelLayout, HitLogEntry, ListenState, Rule, RuleGroup, Settings } from './types';
 
 /**
  * Chaves de storage — cada uma guarda um único tipo de dado.
@@ -18,6 +18,7 @@ export const STORAGE_KEYS = {
   environments: 'webhutt.environments', // local — Environment[] (ambientes cadastrados, na ordem da lista)
   activeEnvironmentId: 'webhutt.activeEnvironmentId', // local — string (id do ambiente ativo; ausente = nenhum)
   privacy: 'webhutt.privacy', // local — PrivacySettings (máscara LGPD)
+  apiCollections: 'webhutt.apiCollections', // local — ApiCollection[] (coleções de requisições, na ordem da lista)
 } as const;
 
 export const DEFAULT_LISTEN_STATE: ListenState = { active: false, scope: { type: 'global' }, engine: 'page' };
@@ -246,6 +247,32 @@ export async function saveEditorDraft(draft: EditorDraft): Promise<void> {
 
 export async function removeEditorDraft(): Promise<void> {
   await chrome.storage.session.remove(STORAGE_KEYS.editorDraft);
+}
+
+export async function getApiCollections(): Promise<ApiCollection[]> {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.apiCollections);
+  return (data[STORAGE_KEYS.apiCollections] as ApiCollection[] | undefined) ?? [];
+}
+
+async function writeApiCollections(collections: ApiCollection[]): Promise<void> {
+  await chrome.storage.local.set({ [STORAGE_KEYS.apiCollections]: collections });
+}
+
+/** Trava das coleções: o painel pode estar aberto em mais de uma aba. */
+const API_COLLECTIONS_LOCK = 'webhutt.apiCollections';
+
+/** Lê as coleções atuais, aplica a alteração e grava, sob a trava. Devolve a lista gravada. */
+export async function updateApiCollections(changeCollections: (collections: ApiCollection[]) => ApiCollection[]): Promise<ApiCollection[]> {
+  let next: ApiCollection[] = [];
+  await navigator.locks.request(API_COLLECTIONS_LOCK, async () => {
+    next = changeCollections(await getApiCollections());
+    await writeApiCollections(next);
+  });
+  return next;
+}
+
+export function createApiCollection(name: string): ApiCollection {
+  return { id: crypto.randomUUID(), name, requests: [] };
 }
 
 export function createRuleId(): string {
