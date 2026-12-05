@@ -1,8 +1,9 @@
 /**
- * Card "Requisição" no estilo Postman: barra método + URL + Enviar + Importar cURL,
- * abas Params / Headers / Body da requisição de teste, e o painel de resposta.
- * Logo abaixo da barra fica o padrão de interceptação, que acompanha a URL da barra
- * (origem + caminho) até o usuário editá-lo à mão.
+ * Partes do editor ligadas à requisição de teste, no estilo Postman:
+ * - etapa "Quando": padrão de interceptação (acompanha a URL da barra até ser editado à mão),
+ *   mais condições e o teste do padrão;
+ * - etapa "Requisição": barra método + URL + Importar cURL e as abas Params / Headers / Body;
+ * - "Prévia ao vivo" (fixa à direita do editor): Enviar, resposta real e o antes × depois.
  */
 import { applyBodyAction, buildMockBody } from '../shared/body-transform';
 import { getUrlWithoutQuery } from '../shared/capture-to-rule';
@@ -40,7 +41,7 @@ const MATCH_TYPE_LABEL_KEYS: Record<UrlMatchType, TranslationKey> = {
   regex: 'match.regex',
 };
 
-type RequestTab = RequestPartTab | 'test';
+type RequestTab = RequestPartTab;
 type ResponseTab = 'body' | 'headers' | 'preview';
 
 /** Estado visual por regra, preservado entre redesenhos do editor. */
@@ -84,7 +85,8 @@ export function getScriptTestInput(draft: Rule, hitCount: number, attachRuntimeV
 function getUiState(draft: Rule): RequestCardUiState {
   let state = uiStateByRule.get(draft.id);
   if (!state) {
-    state = { requestTab: 'params', responseTab: 'body', isImportOpen: false, isSending: false };
+    // A prévia ao vivo abre no antes × depois (é o que ela existe para mostrar).
+    state = { requestTab: 'params', responseTab: 'preview', isImportOpen: false, isSending: false };
     uiStateByRule.set(draft.id, state);
   }
   if (state.isPatternLinked === undefined) {
@@ -168,7 +170,7 @@ async function sendTestRequest(
   draft: Rule,
   state: RequestCardUiState,
   redrawEditor: () => void,
-  responseTab: ResponseTab = 'body',
+  responseTab: ResponseTab = state.responseTab,
 ): Promise<void> {
   const request = ensureCurlRequest(draft);
   if (!/^https?:\/\//i.test(request.url)) {
@@ -217,13 +219,10 @@ function renderRequestBar(
     },
   });
 
+  // O Enviar fica na prévia ao vivo, ao lado; Enter na URL também envia.
   return createElement('div', { class: 'pm-bar' },
     methodSelect,
     urlInput,
-    createElement('button', {
-      class: 'btn btn-primary pm-send', disabled: state.isSending, 'data-shortcut': 'send', title: t('request.sendTitle'),
-      onclick: () => void sendTestRequest(draft, state, redrawEditor),
-    }, createIcon(state.isSending ? 'reload' : 'send'), ` ${state.isSending ? t('request.sending') : t('request.send')}`),
     createElement('button', {
       class: `btn ${state.isImportOpen ? 'active' : ''}`,
       title: t('request.importCurlTitle'),
@@ -434,7 +433,6 @@ function renderMatchTester(draft: Rule): HTMLElement {
 // ───────────────────────────── abas da requisição ─────────────────────────────
 
 function renderRequestTabContent(draft: Rule, state: RequestCardUiState, commitDraftChange: () => void, onValueChanged: () => void): HTMLElement {
-  if (state.requestTab === 'test') return renderMatchTester(draft);
   return renderRequestPartContent(ensureCurlRequest(draft), state.requestTab, {
     onUrlChanged: () => syncPatternFromRequest(draft, state), commitChange: commitDraftChange, onValueChanged,
   });
@@ -540,7 +538,7 @@ function renderRulePreview(
 function renderResponsePanel(
   draft: Rule,
   state: RequestCardUiState,
-  { redrawEditor, commitDraftChange, attachRuntimeVariables }: Pick<RequestCardCallbacks, 'redrawEditor' | 'commitDraftChange' | 'attachRuntimeVariables'>,
+  { redrawEditor, commitDraftChange, attachRuntimeVariables, refreshLivePreview }: Pick<RequestCardCallbacks, 'redrawEditor' | 'commitDraftChange' | 'attachRuntimeVariables' | 'refreshLivePreview'>,
 ): HTMLElement {
   const result = state.result;
   if (state.isSending) return createElement('div', { class: 'pm-response muted' }, t('request.sending'));
@@ -552,18 +550,19 @@ function renderResponsePanel(
     return createElement('div', { class: 'pm-response status-error' }, t('request.sendFailed', { error: result.error ?? t('request.unknownError') }));
   }
 
+  // Código JS terminou na sandbox: redesenha só a prévia (o formulário ao lado não perde o foco).
   const content = state.responseTab === 'preview'
-    ? renderRulePreview(draft, result, attachRuntimeVariables, redrawEditor)
+    ? renderRulePreview(draft, result, attachRuntimeVariables, refreshLivePreview ?? redrawEditor)
     : renderResponsePartContent(result, state.responseTab);
   // Resposta cortada não vira body da regra: a regra entregaria só o começo do JSON.
   const canUseAsBody = !result.isBinary && !result.isTruncated;
 
   return createElement('div', { class: 'pm-response stack' },
-    createElement('div', { class: 'row wrap' },
+    createElement('div', { class: 'row wrap pm-response-summary' },
       ...renderResponseSummary(result),
       createElement('div', { class: 'grow' }),
       createElement('button', {
-        class: 'btn btn-primary', disabled: !canUseAsBody,
+        class: 'btn', disabled: !canUseAsBody,
         title: canUseAsBody ? t('request.useAsBodyTitle') : t('request.cannotUseAsBodyTitle'),
         onclick: () => {
           draft.response.body = { type: 'replace', content: tryFormatJson(result.body) };
@@ -573,7 +572,7 @@ function renderResponsePanel(
       }, createIcon('file-json', { tone: 'incoming' }), ` ${t('request.useAsBody')}`),
     ),
     renderTabs<ResponseTab>(
-      [{ value: 'body', label: 'Body' }, { value: 'headers', label: `Headers (${result.headers.length})` }, { value: 'preview', label: t('request.tabPreview') }],
+      [{ value: 'preview', label: t('request.tabPreview') }, { value: 'body', label: 'Body' }, { value: 'headers', label: `Headers (${result.headers.length})` }],
       state.responseTab,
       (tab) => { state.responseTab = tab; redrawEditor(); },
     ),
@@ -592,6 +591,8 @@ export interface RequestCardCallbacks {
   onValueChanged: () => void;
   /** Cópia da regra com as variáveis do grupo e do ambiente ativo, para a prévia. */
   attachRuntimeVariables: (rule: Rule) => Rule;
+  /** Redesenha só a prévia ao vivo (o resto do editor fica como está). */
+  refreshLivePreview?: () => void;
 }
 
 export interface RequestCardDisplay {
@@ -600,8 +601,8 @@ export interface RequestCardDisplay {
 }
 
 /**
- * Abre a aba "Com a regra aplicada" (antes × depois) e rola até ela. Sem resposta ainda, envia a
- * requisição de teste primeiro (sem URL, o envio avisa o que falta).
+ * Abre a aba "Com a regra aplicada" (antes × depois) da prévia ao vivo e rola até ela. Sem resposta
+ * ainda, envia a requisição de teste primeiro (sem URL, o envio avisa o que falta).
  */
 export function openRulePreview(draft: Rule, redrawEditor: () => void): void {
   const state = getUiState(draft);
@@ -612,32 +613,69 @@ export function openRulePreview(draft: Rule, redrawEditor: () => void): void {
   else redrawEditor();
 }
 
-/** Card completo: barra, padrão de interceptação, abas da requisição e resposta. */
-export function renderRequestCard(draft: Rule, callbacks: RequestCardCallbacks, display: RequestCardDisplay = {}): HTMLElement {
+/** Etapa "Quando": padrão de interceptação, mais condições e o teste do padrão. */
+export function renderInterceptCard(draft: Rule, callbacks: RequestCardCallbacks, display: RequestCardDisplay = {}): HTMLElement {
+  const { commitDraftChange, onValueChanged } = callbacks;
+  const state = getUiState(draft);
+  return createElement('div', { class: 'card stack intercept-card' },
+    createElement('div', { class: 'editor-card-head' },
+      createElement('h3', {}, t('editor.whenTitle')),
+      display.priority ? createElement('span', { class: 'editor-priority mono' }, t('editor.priority', { position: display.priority })) : null,
+    ),
+    renderInterceptPattern(draft, state, commitDraftChange, onValueChanged),
+    renderMatchConditions(draft, commitDraftChange, onValueChanged),
+    createElement('div', { class: 'stack editor-subsection match-tester' },
+      createElement('span', { class: 'editor-label' }, t('request.tabTest')),
+      renderMatchTester(draft),
+    ),
+  );
+}
+
+/** Etapa "Requisição": barra método + URL + Importar cURL e as abas Params / Headers / Body. */
+export function renderRequestCard(draft: Rule, callbacks: RequestCardCallbacks): HTMLElement {
   const { redrawEditor, commitDraftChange, onValueChanged } = callbacks;
   const state = getUiState(draft);
   const request = ensureCurlRequest(draft);
-  const requestTabs: Array<{ value: RequestTab; label: string }> = [
-    ...getRequestPartTabs(request),
-    { value: 'test', label: t('request.tabTest') },
-  ];
-
-  const responsePanel = renderResponsePanel(draft, state, { redrawEditor, commitDraftChange, attachRuntimeVariables: callbacks.attachRuntimeVariables });
-  if (state.shouldScrollToResponse && state.result && !state.isSending) {
-    state.shouldScrollToResponse = false;
-    requestAnimationFrame(() => responsePanel.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
-  }
-  return createElement('div', { class: 'card stack' },
+  return createElement('div', { class: 'card stack request-card' },
     createElement('div', { class: 'editor-card-head' },
       createElement('h3', {}, t('request.title')),
-      display.priority ? createElement('span', { class: 'editor-priority mono' }, t('editor.priority', { position: display.priority })) : null,
     ),
     renderRequestBar(draft, state, { redrawEditor, commitDraftChange }, onValueChanged),
     state.isImportOpen ? renderImportArea(draft, state, { redrawEditor, commitDraftChange }) : null,
-    renderInterceptPattern(draft, state, commitDraftChange, onValueChanged),
-    renderMatchConditions(draft, commitDraftChange, onValueChanged),
-    renderTabs(requestTabs, state.requestTab, (tab) => { state.requestTab = tab; redrawEditor(); }),
+    createElement('div', { class: 'help' }, t('request.testRequestHelp')),
+    renderTabs(getRequestPartTabs(request), state.requestTab, (tab) => { state.requestTab = tab; redrawEditor(); }),
     renderRequestTabContent(draft, state, commitDraftChange, onValueChanged),
-    responsePanel,
   );
+}
+
+/**
+ * Prévia ao vivo, fixa à direita do editor: Enviar, a requisição de teste, a resposta real e o
+ * antes × depois com a regra atual (sem salvar). O editor a redesenha a cada alteração.
+ */
+export function renderLivePreview(draft: Rule, callbacks: RequestCardCallbacks): HTMLElement {
+  const { redrawEditor, commitDraftChange, attachRuntimeVariables, refreshLivePreview } = callbacks;
+  const state = getUiState(draft);
+  const request = ensureCurlRequest(draft);
+  const responsePanel = renderResponsePanel(draft, state, { redrawEditor, commitDraftChange, attachRuntimeVariables, refreshLivePreview });
+  const preview = createElement('aside', { class: 'live-preview card stack', 'aria-label': t('preview.title') },
+    createElement('div', { class: 'editor-card-head live-preview-head' },
+      createElement('h3', {}, t('preview.title')),
+      createElement('button', {
+        type: 'button', class: 'btn btn-primary pm-send', disabled: state.isSending, 'data-shortcut': 'send', title: t('request.sendTitle'),
+        onclick: () => void sendTestRequest(draft, state, redrawEditor),
+      }, createIcon(state.isSending ? 'reload' : 'send'), ` ${state.isSending ? t('request.sending') : t('request.send')}`),
+    ),
+    createElement('div', { class: 'live-preview-request mono' },
+      createElement('span', { class: `rule-method method-${request.method.toLowerCase()}` }, request.method),
+      ' ',
+      request.url || createElement('span', { class: 'muted' }, t('preview.noUrl')),
+    ),
+    responsePanel,
+    createElement('p', { class: 'help live-preview-help' }, t('preview.liveHelp')),
+  );
+  if (state.shouldScrollToResponse && state.result && !state.isSending) {
+    state.shouldScrollToResponse = false;
+    requestAnimationFrame(() => preview.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+  }
+  return preview;
 }

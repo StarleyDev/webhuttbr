@@ -30,6 +30,11 @@ export interface PanelCommandActions {
   toggleSensitiveDataMask: () => void | Promise<void>;
   isSensitiveDataMaskEnabled: () => boolean;
   openEnvironmentSettings: () => void;
+  /** Regras na lixeira (7 dias); com zero, o comando da lixeira não aparece. */
+  getTrashedRuleCount: () => number;
+  openRuleTrash: () => void | Promise<void>;
+  /** Há requisições pausadas por breakpoint (a área Pausas só aparece no rail com elas). */
+  hasPausedRequests: () => boolean;
 }
 
 /** Telas do painel na paleta ("Ir para …"), com o rótulo da aba. */
@@ -57,12 +62,24 @@ function getRuleDetail(rule: Rule): string {
   return `${methods}${rule.match.url}`.trim();
 }
 
-function buildNavigationCommands(): PaletteCommand[] {
-  return NAVIGATION_TARGETS.map((target) => ({
+function buildNavigationCommands(actions: PanelCommandActions): PaletteCommand[] {
+  const commands: PaletteCommand[] = NAVIGATION_TARGETS.map((target) => ({
     id: `navigate:${target.view}`, category: 'navigate', icon: target.icon, iconTone: 'ref',
     title: t('commandPalette.goTo', { view: t(target.labelKey) }), keywords: target.keywords,
     run: () => showPanelView(target.view),
   }));
+  if (actions.hasPausedRequests()) {
+    commands.push({ id: 'navigate:pauses', category: 'navigate', icon: 'pause', iconTone: 'shelf',
+      title: t('commandPalette.goTo', { view: t('tab.pauses') }), keywords: ['breakpoint', 'pausas', 'paused'],
+      run: () => showPanelView('pauses') });
+  }
+  const trashedCount = actions.getTrashedRuleCount();
+  if (trashedCount > 0) {
+    commands.push({ id: 'rules.trash', category: 'rules', icon: 'trash', iconTone: 'guard', title: t('commandPalette.openTrash'),
+      detail: t('commandPalette.groupRuleCount', { count: trashedCount }), keywords: ['trash', 'lixeira', 'excluídas', 'restaurar', 'undo'],
+      run: () => actions.openRuleTrash() });
+  }
+  return commands;
 }
 
 function buildRuleCommands(actions: PanelCommandActions): PaletteCommand[] {
@@ -153,7 +170,7 @@ async function buildSettingsCommands(actions: PanelCommandActions): Promise<Pale
 
 /** Registra os provedores do painel. Chame uma vez, com o painel pronto. */
 export function registerPanelCommands(actions: PanelCommandActions): void {
-  registerCommandProvider('panel.navigation', buildNavigationCommands);
+  registerCommandProvider('panel.navigation', () => buildNavigationCommands(actions));
   registerCommandProvider('panel.rules', () => buildRuleCommands(actions));
   registerCommandProvider('panel.groups', () => buildGroupCommands(actions));
   registerCommandProvider('panel.environments', () => buildEnvironmentCommands(actions));
