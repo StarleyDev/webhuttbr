@@ -233,6 +233,8 @@ const browser = await puppeteer.launch({
     `--load-extension=${extensionPath}`,
     '--no-first-run',
     '--no-default-browser-check',
+    // Hosts de teste do proxy e do Map Remote (*.webhutt.test → 127.0.0.1): fora do bypass de loopback.
+    '--host-resolver-rules=MAP *.webhutt.test 127.0.0.1',
   ],
 });
 
@@ -2145,7 +2147,7 @@ try {
     })));
     const grantedRows = await readPermissionRows();
     check('permissões/Configurações: lista offscreen e userScripts como concedidas (cookies ainda não)',
-      grantedRows.map((row) => `${row.permission}:${row.status}:${row.button}`).join() === 'offscreen:Concedida:Revogar,userScripts:Concedida:Revogar,cookies:Não concedida:Conceder',
+      grantedRows.map((row) => `${row.permission}:${row.status}:${row.button}`).join() === 'offscreen:Concedida:Revogar,userScripts:Concedida:Revogar,cookies:Não concedida:Conceder,webRequestAuthProvider:Não concedida:Conceder',
       JSON.stringify(grantedRows));
     await (await settingsPanel.$('#permissions-settings')).screenshot({ path: path.join(screenshotDir, 'configuracoes-permissoes.png') });
     // Uma injeção JS registrada, para ver o service worker desfazer e refazer o registro com a permissão.
@@ -5125,7 +5127,7 @@ try {
     const wide = await readLayout();
     await layoutPanel.screenshot({ path: path.join(screenshotDir, 'layout-novo-1400.png') });
     check('layout: barra lateral de ícones (76 px) com as áreas, Regras marcada e sem abas no topo; busca no topo',
-      wide.railWidth === 76 && wide.railLeft === 0 && wide.railViews === 'rules,listen,collections,sessions,personas,log,timeTravel,settings,help'
+      wide.railWidth === 76 && wide.railLeft === 0 && wide.railViews === 'rules,listen,collections,sessions,personas,log,timeTravel,proxy,settings,help'
         && wide.railCurrent === 'rules' && wide.topTabs === 0 && wide.searchInTopbar, JSON.stringify(wide));
     check('layout: editor em 5 etapas, só a Resposta aberta, ponto nas etapas configuradas e ações no cabeçalho (sem rodapé fixo)',
       wide.steps === 'Quando|Requisição|Resposta|Sequência|Avançado' && wide.visiblePanels.join() === 'response'
@@ -5529,6 +5531,311 @@ try {
     await setRules([]);
   }
 
+  // ── Proxy por domínio (PAC, senha, popup e barra de status) e Map Remote (motores DNR, CDP e página) ──
+  {
+    const proxyErrors = [];
+    const listenOn = (srv) => new Promise((resolve) => srv.listen(0, '127.0.0.1', () => resolve(srv.address().port)));
+    // Dois servidores de "site": A responde pela origem, B é o destino do Map Remote. Nenhum manda CORS.
+    const makeEchoServer = (name) => http.createServer((req, res) => {
+      const url = new URL(req.url, 'http://x');
+      if (url.pathname === '/page') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        res.end(`<!doctype html><title>${name}</title><h1>${name}</h1>`);
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ servedBy: name, host: req.headers.host, path: url.pathname, query: url.search }));
+    });
+    const echoA = makeEchoServer('A');
+    const echoB = makeEchoServer('B');
+    const portA = await listenOn(echoA);
+    const portB = await listenOn(echoB);
+    // Proxy HTTP mínimo: conta por host, repassa ao 127.0.0.1 e marca a resposta. O segundo exige senha.
+    const expectedAuth = `Basic ${Buffer.from('ana:s3nha').toString('base64')}`;
+    const makeProxy = (requireAuth) => {
+      const hits = [];
+      const srv = http.createServer((req, res) => {
+        let target;
+        try {
+          target = new URL(req.url);
+        } catch {
+          res.writeHead(400);
+          res.end();
+          return;
+        }
+        const auth = req.headers['proxy-authorization'];
+        if (requireAuth && auth !== expectedAuth) {
+          hits.push({ host: target.host, path: `${target.pathname}${target.search}`, auth: auth ?? null, ok: false });
+          res.writeHead(407, { 'proxy-authenticate': 'Basic realm="webhutt"', 'content-length': '0' });
+          res.end();
+          return;
+        }
+        hits.push({ host: target.host, path: `${target.pathname}${target.search}`, auth: auth ?? null, ok: true });
+        const headers = { ...req.headers };
+        delete headers['proxy-authorization'];
+        delete headers['proxy-connection'];
+        const upstream = http.request({ host: '127.0.0.1', port: Number(target.port) || 80, path: `${target.pathname}${target.search}`, method: req.method, headers }, (up) => {
+          res.writeHead(up.statusCode, { ...up.headers, 'x-via-proxy': requireAuth ? 'auth' : 'open' });
+          up.pipe(res);
+        });
+        upstream.on('error', () => { res.writeHead(502); res.end(); });
+        req.pipe(upstream);
+      });
+      return { srv, hits };
+    };
+    const openProxy = makeProxy(false);
+    const authProxy = makeProxy(true);
+    const openProxyPort = await listenOn(openProxy.srv);
+    const authProxyPort = await listenOn(authProxy.srv);
+    const proxiedHost = `proxied.webhutt.test:${portA}`;
+    const directHost = `direct.webhutt.test:${portA}`;
+    const readProxyControl = () => worker.evaluate(() => new Promise((resolve) => chrome.proxy.settings.get({}, (d) => resolve({ level: d.levelOfControl, mode: d.value?.mode }))));
+    const readProxyStorage = () => worker.evaluate(async () => (await chrome.storage.local.get('webhutt.proxyConfig'))['webhutt.proxyConfig']);
+    const readBodyJson = (page) => page.evaluate(() => JSON.parse(document.body.innerText));
+
+    // Painel: perfil e regra pela tela, salvar e ligar "Por regras".
+    const proxyPanel = await browser.newPage();
+    await proxyPanel.setViewport({ width: 1400, height: 1100 });
+    proxyPanel.on('pageerror', (e) => proxyErrors.push(e.message));
+    await proxyPanel.goto(`chrome-extension://${extensionId}/panel.html?view=proxy`);
+    await delay(500);
+    const isRailItemShown = await proxyPanel.$eval('.app-rail .rail-item[data-view="proxy"]', (b) => b.classList.contains('active') && b.getAttribute('aria-current') === 'page').catch(() => false);
+    const isRulesRadioDisabled = await proxyPanel.$eval('#proxy-mode-rules', (r) => r.disabled);
+    check('proxy/tela: item "Proxy" no rail abre a tela; sem perfil salvo, o modo não liga', isRailItemShown && isRulesRadioDisabled);
+    await proxyPanel.click('#proxy-add-profile');
+    await delay(150);
+    const focusedAfterAdd = await proxyPanel.evaluate(() => document.activeElement?.id);
+    await proxyPanel.$eval('#proxy-profile-name-0', (i) => { i.value = ''; });
+    await proxyPanel.type('#proxy-profile-name-0', 'Aberto');
+    await proxyPanel.type('#proxy-profile-host-0', '127.0.0.1');
+    await proxyPanel.$eval('#proxy-profile-port-0', (i, port) => { i.value = String(port); i.dispatchEvent(new Event('input')); }, openProxyPort);
+    await proxyPanel.click('#proxy-add-route');
+    await delay(150);
+    await proxyPanel.type('#proxy-route-pattern-0', 'proxied.webhutt.test');
+    // Primeiro um erro de validação (host inválido) e depois o certo.
+    await proxyPanel.type('#proxy-profile-host-0', ' x');
+    await proxyPanel.click('#proxy-save');
+    await delay(200);
+    const saveErrors = await proxyPanel.$eval('#proxy-errors', (box) => ({ hidden: box.classList.contains('hidden'), text: box.textContent, focused: document.activeElement === box }));
+    await proxyPanel.$eval('#proxy-profile-host-0', (i) => { i.value = '127.0.0.1'; i.dispatchEvent(new Event('input')); });
+    await proxyPanel.click('#proxy-save');
+    await delay(400);
+    const savedConfig = await readProxyStorage();
+    check('proxy/tela: "Perfil" foca o nome; host inválido mostra o erro (focado) e não salva; corrigido, salva perfil e regra',
+      focusedAfterAdd === 'proxy-profile-name-0' && !saveErrors.hidden && /host inválido/.test(saveErrors.text) && saveErrors.focused
+        && savedConfig?.profiles?.[0]?.port === openProxyPort && savedConfig?.routes?.[0]?.pattern === 'proxied.webhutt.test' && savedConfig?.mode === 'off',
+      JSON.stringify({ focusedAfterAdd, saveErrors, savedConfig }));
+    await proxyPanel.click('#proxy-mode-rules');
+    await delay(600);
+    const controlOn = await readProxyControl();
+    const statusItem = await proxyPanel.$eval('#status-bar-items .status-bar-proxy', (el) => el.textContent).catch(() => null);
+    check('proxy: "Por regras" entrega o PAC ao navegador (controlado por esta extensão) e o rodapé mostra o proxy',
+      controlOn.level === 'controlled_by_this_extension' && controlOn.mode === 'pac_script' && statusItem === 'Proxy: por regras',
+      JSON.stringify({ controlOn, statusItem }));
+    // Teste "Para onde vai esta URL?"
+    await proxyPanel.type('#proxy-test-url', `http://${proxiedHost}/x`);
+    await proxyPanel.keyboard.press('Enter');
+    await delay(100);
+    const testRouted = await proxyPanel.$eval('#proxy-test-result', (el) => el.textContent);
+    await proxyPanel.$eval('#proxy-test-url', (i) => { i.value = ''; });
+    await proxyPanel.type('#proxy-test-url', 'http://localhost:3000/');
+    await proxyPanel.click('#proxy-test-run');
+    await delay(100);
+    const testBypass = await proxyPanel.$eval('#proxy-test-result', (el) => el.textContent);
+    check('proxy/teste: "Para onde vai esta URL?" mostra a regra e o destino; localhost vai direto pela exceção',
+      testRouted === `Regra 1 casa: PROXY 127.0.0.1:${openProxyPort}` && testBypass === 'Vai DIRETO: casa com a exceção localhost.',
+      JSON.stringify({ testRouted, testBypass }));
+    await (await proxyPanel.$('.proxy-view')).screenshot({ path: path.join(screenshotDir, 'proxy-tela.png') });
+
+    // Tráfego de verdade: o host da regra passa pelo proxy; o outro vai direto.
+    const trafficPage = await browser.newPage();
+    trafficPage.on('pageerror', (e) => proxyErrors.push(e.message));
+    await trafficPage.goto(`http://${proxiedHost}/echo?via=proxy`);
+    const proxiedBody = await readBodyJson(trafficPage);
+    const proxiedHits = openProxy.hits.filter((hit) => hit.host === proxiedHost).length;
+    await trafficPage.goto(`http://${directHost}/echo?via=direto`);
+    const directBody = await readBodyJson(trafficPage);
+    const directHits = openProxy.hits.filter((hit) => hit.host === directHost).length;
+    check('proxy/PAC: o host da regra passa pelo proxy HTTP; outro host vai direto',
+      proxiedBody.servedBy === 'A' && proxiedHits >= 1 && directBody.servedBy === 'A' && directHits === 0,
+      JSON.stringify({ proxiedHits, directHits, hosts: openProxy.hits.map((h) => h.host) }));
+
+    // Popup: uma linha com o perfil e "Desligar".
+    const proxyPopup = await browser.newPage();
+    proxyPopup.on('pageerror', (e) => proxyErrors.push(e.message));
+    await proxyPopup.goto(`chrome-extension://${extensionId}/popup.html`);
+    await delay(500);
+    const popupLine = await proxyPopup.$eval('#proxy-notice', (el) => ({ hidden: el.classList.contains('hidden'), text: el.textContent }));
+    await (await proxyPopup.$('#proxy-notice')).screenshot({ path: path.join(screenshotDir, 'proxy-popup.png') });
+    await proxyPopup.click('#proxy-turn-off');
+    await delay(600);
+    const popupLineAfter = await proxyPopup.$eval('#proxy-notice', (el) => el.classList.contains('hidden'));
+    const controlOff = await readProxyControl();
+    await trafficPage.goto(`http://${proxiedHost}/echo?depois=desligar`);
+    // Só a navegação depois de desligar (o favicon da página anterior pode chegar atrasado).
+    const hitsAfterOff = openProxy.hits.filter((hit) => hit.path.includes('depois=desligar')).length;
+    check('proxy/popup: linha "Proxy: por regras · Desligar"; Desligar limpa o proxy (chrome.proxy.settings.clear) e o tráfego vai direto',
+      !popupLine.hidden && popupLine.text === 'Proxy: por regrasDesligar' && popupLineAfter && controlOff.level !== 'controlled_by_this_extension'
+        && (await readProxyStorage()).mode === 'off' && hitsAfterOff === 0,
+      JSON.stringify({ popupLine, popupLineAfter, controlOff, hitsAfterOff, proxiedHits }));
+    await proxyPopup.close();
+
+    // Proxy com senha: perfil HTTP com usuário/senha, permissão opcional pelo aviso e modo "tudo por este perfil".
+    await proxyPanel.bringToFront();
+    await proxyPanel.click('#proxy-add-profile');
+    await delay(150);
+    await proxyPanel.$eval('#proxy-profile-name-1', (i) => { i.value = ''; });
+    await proxyPanel.type('#proxy-profile-name-1', 'Com senha');
+    await proxyPanel.type('#proxy-profile-host-1', '127.0.0.1');
+    await proxyPanel.$eval('#proxy-profile-port-1', (i, port) => { i.value = String(port); i.dispatchEvent(new Event('input')); }, authProxyPort);
+    await proxyPanel.type('#proxy-profile-user-1', 'ana');
+    await proxyPanel.type('#proxy-profile-password-1', 's3nha');
+    await proxyPanel.click('#proxy-save');
+    await delay(500);
+    const storedCredentials = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.proxyCredentials'))['webhutt.proxyCredentials']);
+    const authNotice = await proxyPanel.$('.permission-notice[data-permission="webRequestAuthProvider"]');
+    if (authNotice) {
+      await proxyPanel.click('.permission-notice[data-permission="webRequestAuthProvider"] .permission-notice-allow');
+      await delay(600);
+    }
+    const hasAuthPermission = await worker.evaluate(() => chrome.permissions.contains({ permissions: ['webRequest', 'webRequestAuthProvider'] }));
+    check('proxy/senha: credenciais salvas na chave própria; aviso de permissão "Permitir" concede webRequest + webRequestAuthProvider',
+      Object.values(storedCredentials ?? {})[0]?.password === 's3nha' && !!authNotice && hasAuthPermission
+        && await proxyPanel.$('.permission-notice[data-permission="webRequestAuthProvider"]') === null,
+      JSON.stringify({ storedCredentials: Object.keys(storedCredentials ?? {}), authNotice: !!authNotice, hasAuthPermission }));
+    const authProfileId = (await readProxyStorage()).profiles[1].id;
+    await proxyPanel.select('#proxy-fixed-profile', authProfileId);
+    await proxyPanel.click('#proxy-mode-fixed');
+    await delay(600);
+    await trafficPage.goto(`http://${directHost}/echo?via=senha`);
+    const authBody = await readBodyJson(trafficPage).catch(() => ({}));
+    const authHits = authProxy.hits.filter((hit) => hit.host === directHost);
+    check('proxy/senha: "tudo por este perfil" usa o proxy que exige Proxy-Authorization e a extensão responde com a senha salva',
+      authBody.servedBy === 'A' && authHits.some((hit) => hit.ok && hit.auth === expectedAuth) && authHits.filter((hit) => !hit.ok).length <= 1,
+      JSON.stringify({ authBody, authHits }));
+    // Exceção: 127.0.0.1 segue direto mesmo no modo fixo (o servidor principal do e2e não passa pelo proxy).
+    await trafficPage.goto(`${origin}/api/data?via=bypass`);
+    const bypassBody = await readBodyJson(trafficPage).catch((error) => ({ error: String(error) }));
+    check('proxy/exceções: 127.0.0.1 vai direto no modo fixo', !!bypassBody.user && !authProxy.hits.some((hit) => hit.host.startsWith('127.0.0.1')),
+      JSON.stringify(bypassBody));
+
+    // Exportar sem senha: o JSON não leva credenciais.
+    const exportedProxy = await proxyPanel.evaluate(async () => {
+      let captured;
+      const original = URL.createObjectURL;
+      URL.createObjectURL = (blob) => { captured = blob; return original.call(URL, blob); };
+      document.getElementById('proxy-export').click();
+      await new Promise((r) => setTimeout(r, 300));
+      URL.createObjectURL = original;
+      return captured ? JSON.parse(await captured.text()) : null;
+    });
+    check('proxy/exportar: sem senhas e sem o modo', exportedProxy?.format === 'webhuttbr-proxy' && !('credentials' in exportedProxy)
+      && exportedProxy.config.profiles.length === 2 && !('mode' in exportedProxy.config), JSON.stringify(exportedProxy));
+
+    // Chave geral da extensão desligada: o proxy sai; ligada de novo, volta.
+    const settingsBeforeProxy = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.settings'))['webhutt.settings']) ?? { enabled: true };
+    await worker.evaluate((s) => chrome.storage.local.set({ 'webhutt.settings': { ...s, enabled: false } }), settingsBeforeProxy);
+    await delay(600);
+    const controlExtensionOff = await readProxyControl();
+    await worker.evaluate((s) => chrome.storage.local.set({ 'webhutt.settings': s }), settingsBeforeProxy);
+    await delay(600);
+    const controlExtensionOn = await readProxyControl();
+    check('proxy: desligar a extensão limpa o proxy (chrome.proxy.settings.clear); ligar de novo reaplica',
+      controlExtensionOff.level !== 'controlled_by_this_extension' && controlExtensionOn.level === 'controlled_by_this_extension',
+      JSON.stringify({ controlExtensionOff, controlExtensionOn }));
+    await proxyPanel.click('#proxy-mode-off');
+    await delay(500);
+    const controlAfterOff = await readProxyControl();
+    check('proxy: modo desligado limpa o proxy da extensão', controlAfterOff.level !== 'controlled_by_this_extension', JSON.stringify(controlAfterOff));
+
+    // ── Map Remote ──
+    const sourceOrigin = `http://maponly.webhutt.test:${portA}`;
+    const targetOrigin = `http://127.0.0.1:${portB}`;
+    const saveMappings = async (mappings) => {
+      await worker.evaluate((m) => chrome.storage.local.set({ 'webhutt.mapRemotes': m }), mappings);
+      await delay(700);
+    };
+    // Pela tela: incluir um mapeamento DNR e salvar.
+    await proxyPanel.click('#map-remote-add');
+    await delay(150);
+    const mapFocus = await proxyPanel.evaluate(() => document.activeElement?.id);
+    await proxyPanel.type('#map-remote-source-0', sourceOrigin);
+    await proxyPanel.type('#map-remote-target-0', targetOrigin);
+    const mapPreview = await proxyPanel.$eval('#map-remote-preview-0', (el) => el.textContent);
+    await proxyPanel.click('#map-remote-save');
+    await delay(700);
+    const storedMappings = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.mapRemotes'))['webhutt.mapRemotes']);
+    const dnrRules = await worker.evaluate(async () => (await chrome.declarativeNetRequest.getDynamicRules()).filter((r) => r.id >= 7200000 && r.id <= 7209999));
+    check('Map Remote/tela: incluir foca a origem, mostra a prévia e salvar cria a regra do declarativeNetRequest',
+      mapFocus === 'map-remote-source-0' && mapPreview === `→ ${targetOrigin}/caminho?q=1` && storedMappings?.[0]?.engine === 'dnr'
+        && dnrRules.length === 1 && dnrRules[0].action.type === 'redirect',
+      JSON.stringify({ mapFocus, mapPreview, storedMappings, dnrRules }));
+    await (await proxyPanel.$('#map-remote-card')).screenshot({ path: path.join(screenshotDir, 'proxy-map-remote.png') });
+    // DNR: até a navegação vai para o destino (a barra de endereço muda), com caminho e query.
+    await trafficPage.goto(`${sourceOrigin}/echo?x=1`);
+    const dnrBody = await readBodyJson(trafficPage);
+    check('Map Remote/DNR: navegação vai para o destino mantendo caminho e query',
+      dnrBody.servedBy === 'B' && dnrBody.path === '/echo' && dnrBody.query === '?x=1' && trafficPage.url() === `${targetOrigin}/echo?x=1`,
+      JSON.stringify({ dnrBody, url: trafficPage.url() }));
+
+    // DNR com "Manter o Host": o destino recebe o Host da origem.
+    const mapId = storedMappings[0].id;
+    await saveMappings([{ id: mapId, enabled: true, source: sourceOrigin, target: targetOrigin, engine: 'dnr', keepHostHeader: true }]);
+    await trafficPage.goto(`${sourceOrigin}/echo?host=1`);
+    const keepHostBody = await readBodyJson(trafficPage);
+    check('Map Remote/DNR: "Manter o header Host original" manda o Host da origem ao destino',
+      keepHostBody.servedBy === 'B' && keepHostBody.host === `maponly.webhutt.test:${portA}`, JSON.stringify(keepHostBody));
+
+    // CDP: troca por baixo (a URL da página continua a da origem; sem CORS).
+    await saveMappings([{ id: mapId, enabled: true, source: sourceOrigin, target: targetOrigin, engine: 'cdp' }]);
+    const dnrRulesAfterCdp = await worker.evaluate(async () => (await chrome.declarativeNetRequest.getDynamicRules()).filter((r) => r.id >= 7200000 && r.id <= 7209999).length);
+    await trafficPage.goto(`${sourceOrigin}/page`);
+    await delay(800);
+    await trafficPage.goto(`${sourceOrigin}/echo?motor=cdp`);
+    const cdpBody = await readBodyJson(trafficPage);
+    const cdpFetch = await trafficPage.evaluate(() => fetch('/echo?via=fetch').then((r) => r.json()));
+    check('Map Remote/CDP: documento e fetch vão para o destino sem mudar a URL da página (e sem CORS)',
+      dnrRulesAfterCdp === 0 && cdpBody.servedBy === 'B' && trafficPage.url() === `${sourceOrigin}/echo?motor=cdp`
+        && cdpFetch.servedBy === 'B' && cdpFetch.query === '?via=fetch',
+      JSON.stringify({ dnrRulesAfterCdp, cdpBody, cdpFetch, url: trafficPage.url() }));
+
+    // Página: só fetch/XHR; a navegação fica na origem. Com "Corrigir CORS", a resposta do destino chega.
+    await saveMappings([{ id: mapId, enabled: true, source: sourceOrigin, target: targetOrigin, engine: 'page', fixCors: true }]);
+    await delay(500);
+    await trafficPage.goto(`${sourceOrigin}/echo?motor=pagina`);
+    const pageNavBody = await readBodyJson(trafficPage);
+    const pageFetch = await trafficPage.evaluate(() => fetch('/echo?via=pagina').then((r) => r.json()).catch((error) => ({ error: String(error) })));
+    const pageXhr = await xhrJson(trafficPage, '/echo?via=xhr').catch((error) => ({ error: String(error) }));
+    check('Map Remote/página: navegação fica na origem; fetch e XHR vão para o destino (CORS corrigido pelo DNR)',
+      pageNavBody.servedBy === 'A' && pageFetch.servedBy === 'B' && pageFetch.query === '?via=pagina' && pageXhr.body?.servedBy === 'B',
+      JSON.stringify({ pageNavBody, pageFetch, pageXhr }));
+    await saveMappings([{ id: mapId, enabled: true, source: sourceOrigin, target: targetOrigin, engine: 'page' }]);
+    await trafficPage.reload();
+    await delay(500);
+    const pageFetchNoCors = await trafficPage.evaluate(() => fetch('/echo?sem=cors').then((r) => r.json()).catch(() => 'bloqueado'));
+    check('Map Remote/página: sem "Corrigir CORS", o navegador bloqueia a resposta do destino (outra origem)', pageFetchNoCors === 'bloqueado',
+      JSON.stringify(pageFetchNoCors));
+    const hitLog = await worker.evaluate(async () => (await chrome.storage.session.get('webhutt.hitLog'))['webhutt.hitLog'] ?? []);
+    const usage = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.ruleUsage'))['webhutt.ruleUsage'] ?? {});
+    check('Map Remote: aparece no Log como "Map Remote: origem → destino" e não entra no uso das regras',
+      hitLog.some((hit) => hit.ruleName === `Map Remote: ${sourceOrigin} → ${targetOrigin}`) && !Object.keys(usage).some((id) => id.startsWith('map-remote-')),
+      JSON.stringify(hitLog.slice(-3).map((hit) => hit.ruleName)));
+
+    // Limpeza: sem proxy, sem mapeamentos, sem regras do DNR na faixa do Map Remote.
+    await saveMappings([]);
+    await worker.evaluate(() => chrome.storage.local.remove(['webhutt.proxyConfig', 'webhutt.proxyCredentials']));
+    await delay(500);
+    const finalControl = await readProxyControl();
+    const finalDnr = await worker.evaluate(async () => (await chrome.declarativeNetRequest.getDynamicRules()).filter((r) => r.id >= 7200000 && r.id <= 7209999).length);
+    check('proxy: limpeza deixa o proxy do sistema e nenhuma regra do Map Remote', finalControl.level !== 'controlled_by_this_extension' && finalDnr === 0,
+      JSON.stringify({ finalControl, finalDnr }));
+    check('proxy/Map Remote: sem erros de JavaScript', proxyErrors.length === 0, proxyErrors.join(' | '));
+    await trafficPage.close();
+    await proxyPanel.close();
+    for (const srv of [echoA, echoB, openProxy.srv, authProxy.srv]) srv.close();
+    await setRules([]);
+  }
+
   // HAR do DevTools → mocks num grupo novo desligado; editor com lista longa rola depois de 6 linhas.
   const harPath = path.join(userDataDir, 'tela.har');
   await writeFile(harPath, JSON.stringify({ log: { entries: [
@@ -5918,7 +6225,7 @@ try {
     saved: (await chrome.storage.local.get('webhutt.language'))['webhutt.language'],
   }));
   check('idioma: painel troca para inglês na hora e salva a escolha', panelInEnglish.lang === 'en' && panelInEnglish.saved === 'en'
-    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Collections|Sessions|Personas|Log|Time|Settings|Help' && panelInEnglish.search === 'Search rules or run a command…'
+    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Collections|Sessions|Personas|Log|Time|Proxy|Settings|Help' && panelInEnglish.search === 'Search rules or run a command…'
     && panelInEnglish.credit?.includes('with ♥ from Starley - Mestre Jedi') && panelInEnglish.settingsTitle === 'Settings',
     JSON.stringify(panelInEnglish));
   const popupInEnglish = await popupForLanguage.evaluate(() => ({

@@ -11,12 +11,15 @@
     "storage",
     "debugger",
     "declarativeNetRequestWithHostAccess",
-    "scripting"
+    "scripting",
+    "proxy"
   ],
   "optional_permissions": [
     "offscreen",
     "userScripts",
-    "cookies"
+    "cookies",
+    "webRequest",
+    "webRequestAuthProvider"
   ],
   "host_permissions": [
     "<all_urls>"

@@ -27,6 +27,8 @@ import {
   ExternalLink,
   // Barra de ícones recolhível (panel-layout.ts)
   PanelLeftClose, PanelLeftOpen,
+  // Proxy e Map Remote (proxy-view.ts)
+  Network,
 } from 'lucide';
 
 const ICONS = {
@@ -99,6 +101,7 @@ const ICONS = {
   flag: Flag,
   'panel-left-close': PanelLeftClose,
   'panel-left-open': PanelLeftOpen,
+  network: Network,
 } satisfies Record<string, IconNode>;
 
 export type IconName = keyof typeof ICONS;

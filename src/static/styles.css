@@ -2731,3 +2731,48 @@ pre.code.json-types-output:focus-visible { outline: 2px solid var(--accent); out
 /* Seções vazias: texto menor; "Aplicadas nesta aba" sem entradas vira só a linha do título. */
 .popup-page .popup-empty { font-size: 11px; line-height: 16px; }
 .popup-hits-section.is-empty .popup-section-head { margin-bottom: 0; }
+
+/* ───── Proxy por domínio e Map Remote (painel: proxy-view.ts; popup: proxy-notice.ts) ───── */
+#proxy-view { flex: 1; overflow: auto; padding: 20px; }
+.proxy-view { max-width: 920px; gap: 14px; }
+.proxy-view h2 { margin: 0 0 4px; font-size: 18px; }
+.proxy-card { display: flex; flex-direction: column; gap: 10px; }
+.proxy-card-title { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--text-muted); }
+.proxy-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.proxy-mode-options { display: flex; flex-wrap: wrap; gap: 8px 18px; border: 0; margin: 0; padding: 0; }
+.proxy-mode-option { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.proxy-mode-option input[type='radio'] { accent-color: var(--accent); margin: 0; }
+.proxy-mode-option select { max-width: 220px; }
+.proxy-warning { display: flex; gap: 10px; align-items: flex-start; border-color: var(--warn); }
+.proxy-warning p { margin: 0; font-size: 13px; line-height: 1.45; }
+.proxy-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.proxy-profile { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-sunken); }
+.proxy-profile-main, .proxy-profile-credentials, .map-remote-main { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.proxy-profile-main input[data-field='name'] { flex: 1 1 140px; min-width: 0; }
+.proxy-profile-main input[data-field='host'] { flex: 2 1 200px; min-width: 0; }
+.proxy-profile-credentials input { flex: 1 1 160px; min-width: 0; }
+.proxy-profile-main .proxy-port { width: 90px; flex: 0 0 90px; }
+.proxy-route { display: flex; gap: 6px; align-items: center; }
+.proxy-route input { min-width: 0; }
+.proxy-route select { max-width: 220px; }
+.proxy-route-index { width: 22px; text-align: right; color: var(--text-faint); font-size: 12px; }
+.proxy-route-arrow { color: var(--text-muted); }
+.proxy-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-muted); }
+.proxy-field select { align-self: flex-start; max-width: 320px; width: auto; }
+.proxy-field textarea { resize: vertical; min-height: 60px; }
+.proxy-errors { margin: 0; padding-left: 18px; }
+.proxy-errors:focus { outline: none; }
+.proxy-test-result { margin: 0; min-height: 1.4em; font-size: 12px; color: var(--accent-text); word-break: break-all; }
+.map-remote-engines { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
+.map-remote-row { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-sunken); }
+.map-remote-main input[type='text'] { flex: 1 1 180px; min-width: 0; width: auto; }
+.map-remote-main select, .proxy-profile-main select, .proxy-route select, .proxy-mode-option select { width: auto; flex: 0 0 auto; }
+.proxy-profile-main input, .proxy-profile-credentials input, .proxy-route input { width: auto; }
+.map-remote-options { display: flex; gap: 6px 16px; flex-wrap: wrap; align-items: center; font-size: 12px; }
+.map-remote-option { display: inline-flex; gap: 6px; align-items: center; }
+.map-remote-option input:disabled + label { opacity: .55; }
+.map-remote-preview { word-break: break-all; }
+@media (max-width: 640px) {
+  .proxy-route { flex-wrap: wrap; }
+  .proxy-route select { max-width: none; }
+}

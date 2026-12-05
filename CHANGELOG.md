@@ -2,6 +2,10 @@
 
 All notable changes to WebHuttBr. Versions follow the `version` in `src/static/manifest.json`.
 
+## Unreleased
+
+- **Proxy:** per-domain proxy (SwitchyOmega style) in a new *Proxy* screen: HTTP/HTTPS/SOCKS4/SOCKS5 profiles, ordered routing rules with wildcards, default rule, bypass list, "everything through this profile", optional HTTP/HTTPS credentials (optional `webRequestAuthProvider` permission), *Where does this URL go?* tester, export/import without passwords, warning when another extension or a policy controls the proxy, footer item and a one-line popup notice with *Turn off*. Map Remote swaps a host for another server keeping path and query (browser/DNR, CDP and Page engines; keep `Host` and fix CORS options). New required permission `proxy` (no new install warning).
+
 ## 0.4.0 — 2026-12-05
 
 - **New layout:** icon side rail (collapsible), rule editor in steps (When / Request / Response / Sequence / Advanced) with actions in its header, fixed live preview, Mode in a single compact row, status bar footer, and every side pane resizable (drag, keyboard, double-click resets; widths remembered).

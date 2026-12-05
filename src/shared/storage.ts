@@ -47,6 +47,10 @@ export const STORAGE_KEYS = {
   timeTravelCdpScripts: 'webhutt.timeTravelCdpScripts', // session — Record<string, string> (id do script do Page.addScriptToEvaluateOnNewDocument, por id da aba)
   paneWidths: 'webhutt.paneWidths', // local — PaneWidths (largura de cada painel lateral arrastável, por id do painel; ver pane-widths.ts)
   railCollapsed: 'webhutt.railCollapsed', // local — true (barra lateral de ícones recolhida, só ícones; ausente = expandida)
+  proxyConfig: 'webhutt.proxyConfig', // local — ProxyConfig (perfis, regras de roteamento, regra padrão, exceções e modo do proxy; ver proxy-config.ts)
+  proxyCredentials: 'webhutt.proxyCredentials', // local — ProxyCredentialsByProfile (usuário e senha dos perfis HTTP/HTTPS, por id do perfil)
+  proxyLastError: 'webhutt.proxyLastError', // session — ProxyLastError (último erro do proxy avisado pelo navegador; só o service worker grava)
+  mapRemotes: 'webhutt.mapRemotes', // local — MapRemote[] (Map Remote: host de origem → servidor de destino, na ordem da lista; ver map-remote.ts)
 } as const;
 
 export const DEFAULT_LISTEN_STATE: ListenState = { active: false, scope: { type: 'global' }, engine: 'page' };

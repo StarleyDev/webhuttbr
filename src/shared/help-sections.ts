@@ -62,6 +62,10 @@ export const HELP_SECTIONS: HelpSection[] = [
     itemKeys: ['help.timeTravelWhere', 'help.timeTravelClock', 'help.timeTravelZone', 'help.timeTravelEngines'],
   },
   {
+    id: 'proxy', icon: 'network', tone: 'ref', titleKey: 'help.proxyTitle', paragraphKeys: ['help.proxyText'],
+    itemKeys: ['help.proxyModes', 'help.proxyAuth', 'help.proxyTest', 'help.proxyMapRemote'],
+  },
+  {
     id: 'scope', icon: 'globe', tone: 'outgoing', titleKey: 'help.scopeTitle', paragraphKeys: [],
     itemKeys: ['help.scopeGlobal', 'help.scopeTab', 'help.scopeDomain'],
   },
