@@ -118,6 +118,7 @@ Everything below is built, tested end to end in a real browser, and in the exten
 | **API collections** | A **Collections** tab with saved requests outside the rules: the same request card (Params, Headers, Body, Send), "Create rule from this request", "Save to collection…" from a rule card or from Listen, import (own format or Postman v2.1) and export with the LGPD Mask. |
 | **Long lists stay short** | Headers, params and JSON operations show six rows and scroll the rest, so a request with twenty headers does not push the editor away. |
 | **Log** | Every response changed in this browser session, with the rule that acted. Click to see **before × after**: original status, redirect and the body line by line. **Export log (JSON)** downloads the entries; the tab shows how many there are. |
+| **History, trash, usage, shortcuts** | Every save keeps the previous version (up to 20 per rule): **History** in the editor compares any version with the current one and restores it. Deleted rules stay **7 days in the trash** (*Undo* right after, or *Trash* at the end of the list). Each rule shows how many times it acted (`37×`: today, total, last time) and the **Never acted** filter finds forgotten rules. Global shortcuts: `Alt+Shift+W` turns the extension on/off, `Alt+Shift+P` opens the panel, plus one (no default key) for the last used group. |
 
 ### The popup
 

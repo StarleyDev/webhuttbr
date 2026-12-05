@@ -33,6 +33,8 @@ export interface RuleEditorOptions {
   onSave: () => void;
   onDelete: () => void;
   onDuplicate: () => void;
+  /** Abre o histórico de versões da regra (só regra já salva). */
+  onShowHistory?: () => void;
   /** Cópia da regra com as variáveis do grupo e do ambiente ativo (prévia da resposta). */
   attachRuntimeVariables: (rule: Rule) => Rule;
   /** Posição da regra na lista (1 = a primeira a ser testada). Sem valor: regra nova, sem posição. */
@@ -402,6 +404,9 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
   const actions = createElement('div', { class: 'sticky-actions editor-actions' },
     createElement('button', { class: 'btn btn-primary', title: t('editor.saveTitle'), onclick: options.onSave }, createIcon(options.isNew ? 'plus' : 'check'), ` ${options.isNew ? t('editor.createRule') : t('editor.save')}`),
     !options.isNew && createElement('button', { class: 'btn', onclick: options.onDuplicate }, createIcon('copy'), ` ${t('editor.duplicate')}`),
+    !options.isNew && options.onShowHistory && createElement('button', {
+      class: 'btn', 'data-action': 'rule-history', title: t('history.buttonTitle'), onclick: options.onShowHistory,
+    }, createIcon('history'), ` ${t('history.button')}`),
     createElement('button', { class: 'btn editor-compare-button', title: t('editor.compareTitle'), onclick: showRulePreview }, createIcon('panel'), ` ${t('editor.compare')}`),
     // Preenchido pelo salvamento automático do painel (salvo às…, falta algo…).
     createElement('span', { id: 'autosave-status', class: 'small muted autosave-status' }, options.isNew ? t('editor.autoSaveNewHint') : t('editor.autoSaveHint')),

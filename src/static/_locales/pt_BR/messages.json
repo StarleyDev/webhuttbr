@@ -5,5 +5,17 @@
   },
   "extensionDescription": {
     "message": "Intercepta e altera respostas de requisições (status, headers e body), por aba ou em todas as abas."
+  },
+  "commandToggleExtension": {
+    "message": "Ligar/desligar a extensão",
+    "description": "Atalho: liga ou desliga todas as regras do WebHuttBr."
+  },
+  "commandOpenPanel": {
+    "message": "Abrir o painel",
+    "description": "Atalho: abre (ou foca) o painel do WebHuttBr."
+  },
+  "commandToggleLastGroup": {
+    "message": "Ligar/desligar o último grupo usado",
+    "description": "Atalho: liga/desliga o último grupo que foi ligado ou desligado."
   }
 }

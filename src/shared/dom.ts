@@ -50,6 +50,25 @@ export function showToast(message: string, kind: 'ok' | 'error' = 'ok'): void {
   setTimeout(() => toast.remove(), 3200);
 }
 
+/**
+ * Toast com um botão de ação (ex.: "Desfazer" depois de excluir). Fica mais tempo que o comum,
+ * para dar tempo de clicar; clicar executa a ação e fecha.
+ */
+export function showToastWithAction(message: string, action: { label: string; onClick: () => void }, durationMs = 8000): void {
+  const toast = createElement('div', { class: 'toast toast-ok toast-with-action' },
+    createElement('span', { class: 'grow' }, message),
+    createElement('button', {
+      type: 'button', class: 'toast-action',
+      onclick: () => {
+        toast.remove();
+        action.onClick();
+      },
+    }, action.label),
+  );
+  document.body.append(toast);
+  setTimeout(() => toast.remove(), durationMs);
+}
+
 export function formatTime(timestamp: number): string {
   return new Date(timestamp).toLocaleTimeString(getCurrentLanguage());
 }

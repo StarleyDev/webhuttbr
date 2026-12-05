@@ -1,6 +1,7 @@
 import { dropOldHitBodies } from '../shared/hit-change';
 import { getHitLog, saveHitLog } from '../shared/storage';
 import type { HitLogEntry } from '../shared/types';
+import { addRuleUsageHit } from './rule-usage-recorder';
 
 /** Contagem de regras aplicadas por aba desde a última navegação (vai no badge). */
 const hitCountByTab = new Map<number, number>();
@@ -35,6 +36,7 @@ export function resetHitCountForTab(tabId: number): void {
 export function saveRuleHit(entry: HitLogEntry): void {
   hitCountByTab.set(entry.tabId, (hitCountByTab.get(entry.tabId) ?? 0) + 1);
   void setBadgeForTab(entry.tabId);
+  addRuleUsageHit(entry.ruleId, entry.at);
   pendingWrite = pendingWrite
     .then(async () => saveHitLog(dropOldHitBodies([...(await getHitLog()), entry])))
     .catch(() => undefined);

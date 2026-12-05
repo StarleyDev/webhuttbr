@@ -14,7 +14,7 @@ import {
   Braces, Check, Clipboard, Clock, Ellipsis, Search, ChevronDown, CircleHelp, ChevronRight, ChevronUp, Circle, CircleCheck, CircleDot, CircleX, ClipboardPaste, Copy, Download,
   Eraser, FileJson, Folder, FolderPlus, Globe, Link2, Lock, Palette, PanelsTopLeft, Pause, Pencil, Plus, Radio,
   RotateCw, ScrollText, Send, Settings, Share2, Shield, ShieldCheck, Square, Trash2, TriangleAlert, Upload, Video, WandSparkles, X, createElement,
-  CodeXml, type IconNode,
+  CodeXml, History, Keyboard, Undo2, type IconNode,
 } from 'lucide';
 
 const ICONS = {
@@ -63,6 +63,9 @@ const ICONS = {
   wand: WandSparkles,
   x: X,
   code: CodeXml,
+  history: History,
+  keyboard: Keyboard,
+  undo: Undo2,
 } satisfies Record<string, IconNode>;
 
 export type IconName = keyof typeof ICONS;

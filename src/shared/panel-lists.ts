@@ -2,12 +2,13 @@
  * Busca e filtros das listas do painel (regras e escuta). Funções puras: o painel só lê o valor
  * dos campos e chama estas funções.
  */
+import { isRuleNeverHit, type RuleUsage } from './rule-usage';
 import type { BodyAction, Rule } from './types';
 
 /** Valores do select `#scope-filter`. */
-export type RuleListFilter = 'all' | 'global' | 'tab' | 'active' | 'mockOrFail' | 'delayed' | 'domain';
+export type RuleListFilter = 'all' | 'global' | 'tab' | 'active' | 'mockOrFail' | 'delayed' | 'domain' | 'neverHit';
 
-export const RULE_LIST_FILTERS: RuleListFilter[] = ['all', 'global', 'tab', 'active', 'mockOrFail', 'delayed', 'domain'];
+export const RULE_LIST_FILTERS: RuleListFilter[] = ['all', 'global', 'tab', 'active', 'mockOrFail', 'delayed', 'domain', 'neverHit'];
 
 export function isRuleListFilter(value: string): value is RuleListFilter {
   return (RULE_LIST_FILTERS as string[]).includes(value);
@@ -16,8 +17,9 @@ export function isRuleListFilter(value: string): value is RuleListFilter {
 /**
  * A regra passa no filtro da lista? `rule` precisa vir com o estado do grupo aplicado
  * (applyGroupStateToRules): "Só ativas" quer dizer ativa de fato, não só o interruptor da regra.
+ * `ruleUsage`: contagem de uso, para "Nunca agiram" (sem ela, toda regra conta como nunca usada).
  */
-export function isRuleMatchingListFilter(rule: Rule, filter: RuleListFilter): boolean {
+export function isRuleMatchingListFilter(rule: Rule, filter: RuleListFilter, ruleUsage: RuleUsage = {}): boolean {
   const steps = rule.sequence?.steps ?? [];
   switch (filter) {
     case 'all': return true;
@@ -29,6 +31,7 @@ export function isRuleMatchingListFilter(rule: Rule, filter: RuleListFilter): bo
       return rule.mode !== 'modify' || steps.some((step) => step.mode !== 'modify');
     case 'delayed': return rule.delayMs > 0 || steps.some((step) => step.delayMs > 0);
     case 'domain': return rule.scope.type === 'domain';
+    case 'neverHit': return isRuleNeverHit(ruleUsage, rule.id);
   }
 }
 

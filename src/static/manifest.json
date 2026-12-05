@@ -38,6 +38,23 @@
   "content_security_policy": {
     "sandbox": "sandbox allow-scripts; default-src 'none'; script-src 'self' 'unsafe-eval' blob:; worker-src blob:; connect-src 'none'"
   },
+  "commands": {
+    "toggle-extension": {
+      "suggested_key": {
+        "default": "Alt+Shift+W"
+      },
+      "description": "__MSG_commandToggleExtension__"
+    },
+    "open-panel": {
+      "suggested_key": {
+        "default": "Alt+Shift+P"
+      },
+      "description": "__MSG_commandOpenPanel__"
+    },
+    "toggle-last-group": {
+      "description": "__MSG_commandToggleLastGroup__"
+    }
+  },
   "options_ui": {
     "page": "panel.html",
     "open_in_tab": true

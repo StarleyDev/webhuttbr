@@ -1,4 +1,4 @@
-import { createElement, downloadJsonFile, formatTime, getElementById, showToast, truncateText } from '../shared/dom';
+import { createElement, downloadJsonFile, formatTime, getElementById, showToast, showToastWithAction, truncateText } from '../shared/dom';
 import { applySavedPaletteAndWatchChanges } from '../shared/appearance';
 import { createMadeByCredit, redrawMadeByCredit } from '../shared/brand';
 import { createIcon, insertIconsFromDataAttributes } from '../shared/icons';
@@ -18,11 +18,15 @@ import {
   getListenState,
   getEditorDraft,
   getRules,
+  getRuleTrash,
+  getRuleUsage,
   getSettings,
+  moveRuleToTrash,
   removeEditorDraft,
+  removeExpiredRulesFromTrash,
+  restoreRuleFromTrash,
   saveEditorDraft,
   removeGroup,
-  removeRule,
   saveRule,
   updateGroups,
   updateEnvironments,
@@ -65,6 +69,10 @@ import {
   closeInjectionEditor, initInjectionsView, isInjectionEditorOpen, redrawInjectionEditor, renderInjectionSection, saveInjectionDraftNow,
 } from './injections-view';
 import { convertImportedDataToInjection } from '../shared/injection-validation';
+import type { RuleVersion } from '../shared/rule-history';
+import type { RuleUsage } from '../shared/rule-usage';
+import { openRuleHistoryDialog, openRuleTrashDialog } from './rule-history-dialog';
+import { createRuleUsageBadge } from './rule-usage-badge';
 
 /** Formato do arquivo exportado (o identificador antigo continua, para importar exportações anteriores). */
 const EXPORT_FORMAT = 'webhutt-rules';
@@ -87,6 +95,10 @@ let isDraftNew = false;
 let isDraftDirty = false;
 /** Ambiente ativo, para a prévia do editor trocar {{env.*}} como os motores. */
 let activeEnvironment: Environment | undefined;
+/** Quantas vezes cada regra agiu (número na lista e filtro "Nunca agiram"). */
+let ruleUsage: RuleUsage = {};
+/** Regras na lixeira (o atalho "Lixeira" no fim da lista só aparece com alguma). */
+let trashedRuleCount = 0;
 
 const editorContainer = () => getElementById('editor-container');
 
@@ -392,6 +404,7 @@ function renderRuleRow(rule: Rule, group: RuleGroup | undefined): HTMLElement {
           ? createElement('span', { class: 'badge badge-paused', title: t('panel.rulePausedByGroupTitle', { group: group.name }) }, t('panel.rulePausedByGroup'))
           : null,
         ...createRuleBehaviorBadges(rule),
+        createRuleUsageBadge(ruleUsage[rule.id]),
       ),
     ),
     // Prioridade: aparece no hover da regra (ou no foco pelo teclado).
@@ -506,12 +519,12 @@ function renderRuleList(): void {
   // O filtro olha a regra como os motores a veem ("Só ativas" = regra e grupo ligados).
   const effectiveRules = applyGroupStateToRules(rules, groups);
   const visible = rules.filter((rule, index) =>
-    isRuleMatchingListFilter(effectiveRules[index], listFilter) && isRuleMatchingSearch(rule, search),
+    isRuleMatchingListFilter(effectiveRules[index], listFilter, ruleUsage) && isRuleMatchingSearch(rule, search),
   );
 
   list.replaceChildren();
   if (rules.length === 0 && groups.length === 0) {
-    list.append(createElement('div', { class: 'empty' }, t('panel.noRulesYet')), renderInjectionSection());
+    list.append(createElement('div', { class: 'empty' }, t('panel.noRulesYet')), renderInjectionSection(), renderRuleTrashLink());
     return;
   }
 
@@ -557,7 +570,65 @@ function renderRuleList(): void {
     list.append(createElement('div', { class: 'empty' }, t('panel.noRulesInFilter')));
   }
   // Injeções de JS/CSS: seção própria no fim da lista (injections-view.ts).
-  list.append(renderInjectionSection());
+  list.append(renderInjectionSection(), renderRuleTrashLink());
+}
+
+// ───────────────────────────── lixeira e histórico ─────────────────────────────
+
+/** "Lixeira (N)" no fim da lista; some com a lixeira vazia. */
+function renderRuleTrashLink(): HTMLElement | '' {
+  if (trashedRuleCount === 0) return '';
+  return createElement('button', {
+    type: 'button', class: 'rule-trash-link', id: 'open-rule-trash',
+    onclick: () => void openRuleTrashDialog((rule) => void getRules().then((list) => {
+      rules = list;
+      selectRule(rule.id);
+    })),
+  }, createIcon('trash', { size: 12 }), t('trash.openList', { count: trashedRuleCount }));
+}
+
+async function refreshRuleTrashCount(): Promise<void> {
+  trashedRuleCount = (await getRuleTrash()).length;
+  renderRuleList();
+}
+
+async function refreshRuleUsage(): Promise<void> {
+  ruleUsage = await getRuleUsage();
+  renderRuleList();
+}
+
+/** Abre o histórico da regra aberta (salva antes uma alteração pendente válida). */
+async function showDraftHistory(): Promise<void> {
+  if (!draft || isDraftNew) return;
+  if (isDraftDirty) {
+    const rule = trimEmptyEntries(draft);
+    if (getRuleValidationErrors(rule).length > 0) {
+      if (!confirm(t('panel.confirmDiscard'))) return;
+    } else {
+      // Espera gravar: a versão de antes desta alteração já aparece no histórico.
+      clearTimeout(autoSaveTimer);
+      autoSavedRuleSignature = getRuleSignature(rule);
+      await saveRule(rule);
+      markDraftClean();
+    }
+  }
+  const ruleId = draft.id;
+  // Alteração inválida descartada: compara com a regra salva, não com o rascunho.
+  const current = isDraftDirty ? (await getRules()).find((rule) => rule.id === ruleId) : trimEmptyEntries(draft);
+  if (current) await openRuleHistoryDialog(current, (version) => void restoreRuleVersion(version));
+}
+
+/** Volta a regra para a versão escolhida (a atual vai para o histórico, então dá para desfazer). */
+async function restoreRuleVersion(version: RuleVersion): Promise<void> {
+  if (!draft || draft.id !== version.rule.id) return;
+  const restored = cloneRule(version.rule);
+  clearTimeout(autoSaveTimer);
+  await saveRule(restored, { isHistoryVersionForced: true });
+  draft = restored;
+  isDraftNew = false;
+  markDraftClean();
+  renderEditor();
+  showToast(t('history.restored'));
 }
 
 // ───────────────────────────── aviso de regras arriscadas ─────────────────────────────
@@ -696,6 +767,7 @@ function renderEditor(): void {
     onSave: () => void saveDraft(),
     onDelete: () => void deleteDraft(),
     onDuplicate: () => duplicateDraft(),
+    onShowHistory: () => void showDraftHistory(),
     attachRuntimeVariables: (rule) => applyGroupStateToRules([rule], groups, activeEnvironment)[0],
     priority: isDraftNew ? undefined : rules.findIndex((rule) => rule.id === draft!.id) + 1 || undefined,
   });
@@ -804,14 +876,25 @@ async function saveDraft(): Promise<void> {
   renderEditor();
 }
 
+/** Exclui a regra aberta: vai para a lixeira (7 dias), com "Desfazer" no toast. */
 async function deleteDraft(): Promise<void> {
-  if (!draft || !confirm(t('panel.confirmDeleteRule', { name: draft.name }))) return;
-  await removeRule(draft.id);
+  if (!draft) return;
+  const { id, name } = draft;
+  clearTimeout(autoSaveTimer);
+  await moveRuleToTrash(id);
   draft = undefined;
   selectedRuleId = undefined;
   markDraftClean();
   history.replaceState(null, '', location.pathname);
   renderEditor();
+  showToastWithAction(t('trash.deletedToast', { name }), {
+    label: t('trash.undo'),
+    onClick: () => void (async () => {
+      if (!(await restoreRuleFromTrash(id))) return;
+      rules = await getRules();
+      selectRule(id);
+    })(),
+  });
 }
 
 /** Uma injeção vai ocupar o editor: fecha a regra aberta (salva ou pergunta). false = ficou na regra. */
@@ -1307,6 +1390,9 @@ async function initPanel(): Promise<void> {
   insertIconsFromDataAttributes();
   getElementById('made-by').replaceWith(createMadeByCredit());
   [rules, groups, openTabs, activeEnvironment] = await Promise.all([getRules(), getGroups(), getOpenTabs(), getActiveEnvironment()]);
+  // Lixeira: o que passou de 7 dias sai antes de contar.
+  await removeExpiredRulesFromTrash().catch(() => undefined);
+  [ruleUsage, trashedRuleCount] = await Promise.all([getRuleUsage(), getRuleTrash().then((trash) => trash.length)]);
   await initPrivacyMask();
   renderPrivacyToggle();
   getElementById('privacy-toggle').addEventListener('click', () => void toggleSensitiveDataMaskFromPanel());
@@ -1347,6 +1433,8 @@ async function initPanel(): Promise<void> {
     if (STORAGE_KEYS.listenState in changes) {
       setListenTabRecording(!!(changes[STORAGE_KEYS.listenState].newValue as ListenState | undefined)?.active);
     }
+    if (STORAGE_KEYS.ruleUsage in changes) void refreshRuleUsage();
+    if (STORAGE_KEYS.ruleTrash in changes) void refreshRuleTrashCount();
     if (STORAGE_KEYS.hitLog in changes) {
       void refreshLogTabCount();
       if (!getElementById('log-view').classList.contains('hidden')) void renderLog();

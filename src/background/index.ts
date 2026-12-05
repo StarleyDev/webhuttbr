@@ -1,5 +1,5 @@
 import { buildPageRulesPayload } from '../shared/page-rules';
-import { DEFAULT_LISTEN_STATE, STORAGE_KEYS, getRules, saveListenState, updateRules } from '../shared/storage';
+import { DEFAULT_LISTEN_STATE, STORAGE_KEYS, getRules, removeExpiredRulesFromTrash, saveListenState, updateRules } from '../shared/storage';
 import type { ListenState, PageRulesPayload, Rule, RuntimeMessage } from '../shared/types';
 import { addStoredExchangeListener, getCachedListenState, savePageCapture, setCachedListenState } from './capture-recorder';
 import { getBreakpointPauses } from './breakpoint-pauses';
@@ -14,6 +14,7 @@ import {
   startSessionRecording, stopSessionRecording, stopSessionRecordingOnClosedTab,
 } from './session-recorder';
 import './page-injections';
+import './commands';
 
 // storage.session (log com URLs de todas as abas, estado do debugger) fica só para as páginas da
 // extensão. Os content scripts recebem o estado da escuta por mensagem (listenStateChanged).
@@ -160,6 +161,8 @@ addStoredExchangeListener((exchange, bodies) => void saveCdpExchangeToSession(ex
 
 chrome.runtime.onStartup.addListener(() => {
   void detachRulesFromClosedTabs().then(reconcileCdpAttachments);
+  // Lixeira das regras: o que passou de 7 dias sai (o painel também limpa ao abrir).
+  void removeExpiredRulesFromTrash();
 });
 
 /**

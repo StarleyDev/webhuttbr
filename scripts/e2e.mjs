@@ -1873,6 +1873,184 @@ try {
     await setRules([]);
   }
 
+  // Atalhos globais (handler chamado direto: no headless não dá para apertar a tecla), histórico e
+  // lixeira das regras e contador de uso por regra.
+  {
+    const runCommand = (command) => worker.evaluate((c) => globalThis.webhuttbrRunExtensionCommand(c), command);
+    const readLocal = (key) => worker.evaluate(async (k) => (await chrome.storage.local.get(k))[k], key);
+    const manifestCommands = await worker.evaluate(() => chrome.runtime.getManifest().commands);
+    check('atalhos: manifest com ligar/desligar (Alt+Shift+W), painel (Alt+Shift+P) e último grupo sem tecla padrão',
+      manifestCommands?.['toggle-extension']?.suggested_key?.default === 'Alt+Shift+W'
+      && manifestCommands?.['open-panel']?.suggested_key?.default === 'Alt+Shift+P'
+      && manifestCommands?.['toggle-last-group'] && !manifestCommands['toggle-last-group'].suggested_key, JSON.stringify(manifestCommands));
+
+    await runCommand('toggle-extension');
+    await delay(300);
+    const afterOff = { enabled: (await readLocal('webhutt.settings'))?.enabled, badge: await worker.evaluate(() => chrome.action.getBadgeText({})) };
+    await runCommand('toggle-extension');
+    await delay(300);
+    const afterOn = { enabled: (await readLocal('webhutt.settings'))?.enabled, badge: await worker.evaluate(() => chrome.action.getBadgeText({})) };
+    check('atalho ligar/desligar: desliga (badge OFF) e liga de novo', afterOff.enabled === false && afterOff.badge === 'OFF'
+      && afterOn.enabled === true && afterOn.badge === '', JSON.stringify({ afterOff, afterOn }));
+
+    const groupA = { id: 'grupo-atalho-a', name: 'A', enabled: true, collapsed: false, createdAt: 1 };
+    const groupB = { id: 'grupo-atalho-b', name: 'B', enabled: true, collapsed: false, createdAt: 2 };
+    await worker.evaluate((g) => chrome.storage.local.set({ 'webhutt.groups': g, 'webhutt.lastUsedGroupId': 'grupo-atalho-b' }), [groupA, groupB]);
+    await runCommand('toggle-last-group');
+    const groupsOff = await readLocal('webhutt.groups');
+    await runCommand('toggle-last-group');
+    const groupsOn = await readLocal('webhutt.groups');
+    check('atalho último grupo: desliga e liga só o último grupo usado',
+      groupsOff.find((g) => g.id === 'grupo-atalho-b').enabled === false && groupsOff.find((g) => g.id === 'grupo-atalho-a').enabled === true
+      && groupsOn.every((g) => g.enabled), JSON.stringify({ groupsOff, groupsOn }));
+    await worker.evaluate(() => chrome.storage.local.remove(['webhutt.groups', 'webhutt.lastUsedGroupId']));
+
+    const countPanelTabs = () => worker.evaluate(async () => (await chrome.tabs.query({})).filter((t) => t.url?.startsWith(chrome.runtime.getURL('panel.html'))).length);
+    const panelsBefore = await countPanelTabs();
+    await runCommand('open-panel');
+    await delay(500);
+    const panelsAfter = await countPanelTabs();
+    check('atalho abrir painel: abre um painel (ou foca o que já está aberto)', panelsAfter === Math.max(1, panelsBefore), `${panelsBefore} → ${panelsAfter}`);
+    if (panelsBefore === 0) {
+      await worker.evaluate(async () => {
+        const tabs = (await chrome.tabs.query({})).filter((t) => t.url?.startsWith(chrome.runtime.getURL('panel.html')));
+        await chrome.tabs.remove(tabs.map((t) => t.id));
+      });
+    }
+
+    // Histórico: salvar, mudar, comparar e restaurar.
+    await worker.evaluate(() => chrome.storage.local.remove(['webhutt.ruleHistory', 'webhutt.ruleTrash', 'webhutt.ruleUsage']));
+    const historyRule = makeRule({ name: 'historico original', mode: 'mock', match: { url: '/api/uso-e2e', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'replace', content: '{"uso":true}' } } });
+    const neverRule = makeRule({ name: 'nunca usada', match: { url: '/api/nunca-e2e', matchType: 'contains', methods: [] } });
+    await setRules([historyRule, neverRule]);
+    const historyPanel = await browser.newPage();
+    await historyPanel.setViewport({ width: 1400, height: 900 });
+    const historyErrors = [];
+    historyPanel.on('pageerror', (e) => historyErrors.push(e.message));
+    historyPanel.on('dialog', (dialog) => void dialog.accept());
+    await historyPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${historyRule.id}`);
+    await delay(500);
+    await historyPanel.click('.editor input', { clickCount: 3 });
+    await historyPanel.keyboard.type('historico alterado');
+    await delay(1600);
+    const historyAfterEdit = (await readLocal('webhutt.ruleHistory'))?.[historyRule.id] ?? [];
+    const savedName = (await readLocal('webhutt.rules'))?.[0]?.name;
+    check('histórico: salvar uma alteração guarda a versão anterior', savedName === 'historico alterado'
+      && historyAfterEdit.length === 1 && historyAfterEdit[0].rule.name === 'historico original', JSON.stringify({ savedName, versions: historyAfterEdit.map((v) => v.rule.name) }));
+    await historyPanel.click('[data-action="rule-history"]');
+    await historyPanel.waitForSelector('dialog.rule-history[open]', { timeout: 3000 }).catch(() => undefined);
+    const historyDialog = await historyPanel.evaluate(() => ({
+      items: document.querySelectorAll('dialog.rule-history .rule-history-item').length,
+      summary: document.querySelector('dialog.rule-history .rule-history-summary')?.textContent ?? '',
+      removed: [...document.querySelectorAll('dialog.rule-history .diff-removed')].map((line) => line.textContent).join('\n'),
+      added: [...document.querySelectorAll('dialog.rule-history .diff-added')].map((line) => line.textContent).join('\n'),
+    }));
+    await historyPanel.screenshot({ path: path.join(screenshotDir, 'regra-historico.png') });
+    check('histórico: lista a versão com o resumo e compara com a atual', historyDialog.items === 1 && historyDialog.summary.includes('nome')
+      && historyDialog.removed.includes('historico original') && historyDialog.added.includes('historico alterado'), JSON.stringify(historyDialog));
+    await historyPanel.click('[data-action="restore-version"]');
+    await delay(500);
+    const afterRestore = {
+      stored: (await readLocal('webhutt.rules'))?.[0]?.name,
+      editor: await historyPanel.$eval('.editor input', (el) => el.value),
+      versions: ((await readLocal('webhutt.ruleHistory'))?.[historyRule.id] ?? []).map((v) => v.rule.name),
+    };
+    check('histórico: "Restaurar esta versão" volta a regra e guarda a que estava', afterRestore.stored === 'historico original'
+      && afterRestore.editor === 'historico original' && afterRestore.versions.join() === 'historico original,historico alterado', JSON.stringify(afterRestore));
+
+    // Lixeira: excluir e desfazer pelo toast; excluir e restaurar pela lista "Lixeira".
+    await historyPanel.click('.editor-actions .btn-danger');
+    await delay(400);
+    const afterDelete = {
+      rules: ((await readLocal('webhutt.rules')) ?? []).map((r) => r.name),
+      trash: ((await readLocal('webhutt.ruleTrash')) ?? []).map((t) => t.rule.name),
+      undo: await historyPanel.$eval('.toast-action', (el) => el.textContent).catch(() => null),
+    };
+    await historyPanel.click('.toast-action');
+    await delay(500);
+    const afterUndo = {
+      rules: ((await readLocal('webhutt.rules')) ?? []).map((r) => r.name),
+      trash: ((await readLocal('webhutt.ruleTrash')) ?? []).length,
+      editor: await historyPanel.$eval('.editor input', (el) => el.value).catch(() => null),
+    };
+    check('lixeira: excluir manda para a lixeira e "Desfazer" devolve na mesma posição', afterDelete.rules.join() === 'nunca usada'
+      && afterDelete.trash.join() === 'historico original' && afterDelete.undo === 'Desfazer'
+      && afterUndo.rules.join() === 'historico original,nunca usada' && afterUndo.trash === 0 && afterUndo.editor === 'historico original',
+      JSON.stringify({ afterDelete, afterUndo }));
+    await historyPanel.click('.editor-actions .btn-danger');
+    await delay(400);
+    await historyPanel.evaluate(() => document.querySelectorAll('.toast').forEach((toast) => toast.remove()));
+    const trashLink = await historyPanel.$eval('#open-rule-trash', (el) => el.textContent).catch(() => null);
+    await historyPanel.click('#open-rule-trash');
+    await historyPanel.waitForSelector('dialog.rule-trash[open] [data-action="restore-trashed-rule"]', { timeout: 3000 }).catch(() => undefined);
+    await historyPanel.screenshot({ path: path.join(screenshotDir, 'regra-lixeira.png') });
+    await historyPanel.click('[data-action="restore-trashed-rule"]');
+    await delay(500);
+    const afterTrashRestore = {
+      rules: ((await readLocal('webhutt.rules')) ?? []).map((r) => r.name),
+      trash: ((await readLocal('webhutt.ruleTrash')) ?? []).length,
+      link: await historyPanel.$('#open-rule-trash').then((el) => !!el),
+    };
+    await historyPanel.keyboard.press('Escape');
+    check('lixeira: lista "Lixeira" na lista de regras restaura a regra', trashLink === 'Lixeira (1)'
+      && afterTrashRestore.rules.join() === 'historico original,nunca usada' && afterTrashRestore.trash === 0 && !afterTrashRestore.link,
+      JSON.stringify({ trashLink, afterTrashRestore }));
+
+    // Contador de uso: requisições na página de teste incrementam (gravação em lote).
+    const usagePage = await browser.newPage();
+    await usagePage.goto(`${origin}/page?aba=uso`);
+    await delay(300);
+    const usageResponses = await usagePage.evaluate(async () => Promise.all([1, 2, 3].map(() => fetch('/api/uso-e2e').then((r) => r.json()))));
+    const usageBeforeFlush = (await readLocal('webhutt.ruleUsage'))?.[historyRule.id]?.total ?? 0;
+    await delay(2600);
+    const usage = (await readLocal('webhutt.ruleUsage'))?.[historyRule.id];
+    check('uso: 3 requisições contam 3 (hoje e total), gravadas em lote', usageResponses.every((r) => r.uso === true)
+      && usageBeforeFlush === 0 && usage?.total === 3 && usage?.today === 3 && Date.now() - usage.lastAt < 10_000, JSON.stringify({ usageBeforeFlush, usage }));
+    await usagePage.close();
+    await delay(300);
+    const usageBadge = await historyPanel.evaluate(() => {
+      const rows = [...document.querySelectorAll('#rule-list .rule-row')];
+      const row = rows.find((r) => r.querySelector('.rule-title')?.textContent === 'historico original');
+      const never = rows.find((r) => r.querySelector('.rule-title')?.textContent === 'nunca usada');
+      const badge = row?.querySelector('.rule-usage');
+      return { text: badge?.textContent, title: badge?.getAttribute('title'), neverBadge: !!never?.querySelector('.rule-usage') };
+    });
+    await historyPanel.screenshot({ path: path.join(screenshotDir, 'regra-uso.png') });
+    check('uso: número discreto no item ("3×") com hoje, total e última vez no título', usageBadge.text === '3×'
+      && usageBadge.title?.startsWith('3 hoje · 3 no total · última') && !usageBadge.neverBadge, JSON.stringify(usageBadge));
+    await historyPanel.select('#scope-filter', 'neverHit');
+    await delay(200);
+    const neverHitTitles = await historyPanel.$$eval('#rule-list .rule-title', (titles) => titles.map((title) => title.textContent));
+    await historyPanel.select('#scope-filter', 'all');
+    check('uso: filtro "Nunca agiram" mostra só a regra sem acertos', neverHitTitles.join() === 'nunca usada', JSON.stringify(neverHitTitles));
+
+    await historyPanel.click('.view-tabs .btn[data-view="settings"]');
+    await delay(300);
+    await historyPanel.click('#clear-rule-usage');
+    await delay(500);
+    const usageAfterClear = await readLocal('webhutt.ruleUsage');
+    const badgeAfterClear = await historyPanel.$('#rule-list .rule-usage').then((el) => !!el);
+    check('uso: "Zerar contadores" nas Configurações apaga a contagem', usageAfterClear === undefined && !badgeAfterClear, JSON.stringify({ usageAfterClear, badgeAfterClear }));
+
+    await historyPanel.click('.view-tabs .btn[data-view="help"]');
+    await historyPanel.waitForSelector('#help-shortcuts-list li', { timeout: 3000 }).catch(() => undefined);
+    // No headless o navegador não atribui as teclas sugeridas: a lista tem de bater com chrome.commands.getAll.
+    const helpShortcuts = await historyPanel.evaluate(async () => ({
+      items: [...document.querySelectorAll('#help-shortcuts-list li')].map((li) => li.textContent),
+      expected: (await chrome.commands.getAll()).filter((command) => command.description).map((command) => `${command.shortcut || 'sem tecla'} ${command.description}`),
+      link: !!document.getElementById('open-shortcut-settings'),
+    }));
+    await historyPanel.$eval('#help-shortcuts', (el) => el.scrollIntoView());
+    await historyPanel.screenshot({ path: path.join(screenshotDir, 'ajuda-atalhos.png') });
+    check('ajuda: mostra os atalhos atuais (chrome.commands) e o link para trocar as teclas', helpShortcuts.items.length === 3
+      && helpShortcuts.items.join('|') === helpShortcuts.expected.join('|') && helpShortcuts.link, JSON.stringify(helpShortcuts));
+    check('histórico, lixeira, uso e atalhos: sem erros de JavaScript', historyErrors.length === 0, historyErrors.join(' | '));
+    await historyPanel.close();
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.remove(['webhutt.ruleHistory', 'webhutt.ruleTrash', 'webhutt.ruleUsage']));
+  }
+
   // HAR do DevTools → mocks num grupo novo desligado; editor com lista longa rola depois de 6 linhas.
   const harPath = path.join(userDataDir, 'tela.har');
   await writeFile(harPath, JSON.stringify({ log: { entries: [

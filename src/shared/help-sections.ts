@@ -35,7 +35,7 @@ export const HELP_SECTIONS: HelpSection[] = [
   },
   {
     id: 'editor', icon: 'circle-check', tone: 'outgoing', titleKey: 'help.editorTitle', paragraphKeys: ['help.editorText'],
-    itemKeys: ['help.editorAutoSave', 'help.editorSave', 'help.editorSend', 'help.editorSearch', 'help.editorEscape'],
+    itemKeys: ['help.editorAutoSave', 'help.editorSave', 'help.editorSend', 'help.editorSearch', 'help.editorEscape', 'help.editorHistory', 'help.editorTrash'],
   },
   {
     id: 'engines', icon: 'circle-dot', tone: 'ref', titleKey: 'help.enginesTitle', paragraphKeys: ['help.enginesText'],
@@ -51,7 +51,7 @@ export const HELP_SECTIONS: HelpSection[] = [
   },
   {
     id: 'lists', icon: 'warning', tone: 'guard', titleKey: 'help.listsTitle', paragraphKeys: [],
-    itemKeys: ['help.listsHazard', 'help.listsFilters', 'help.listsSearch', 'help.listsCounters'],
+    itemKeys: ['help.listsHazard', 'help.listsFilters', 'help.listsSearch', 'help.listsCounters', 'help.listsUsage'],
   },
   {
     id: 'breakpoint', icon: 'pause', tone: 'guard', titleKey: 'help.breakpointTitle', paragraphKeys: ['help.breakpointText'],
@@ -76,6 +76,11 @@ export const HELP_SECTIONS: HelpSection[] = [
   {
     id: 'collections', icon: 'folder', tone: 'ref', titleKey: 'help.collectionsTitle', paragraphKeys: ['help.collectionsText'],
     itemKeys: ['help.collectionsEdit', 'help.collectionsSave', 'help.collectionsRule', 'help.collectionsFiles'],
+  },
+  {
+    // No painel, a lista vem de chrome.commands.getAll (as teclas que o usuário definiu); no site, as sugeridas.
+    id: 'shortcuts', icon: 'keyboard', tone: 'ref', titleKey: 'help.shortcutsTitle', paragraphKeys: ['help.shortcutsText'],
+    itemKeys: ['help.shortcutsToggle', 'help.shortcutsPanel', 'help.shortcutsGroup'],
   },
   {
     id: 'popup', icon: 'panel', tone: 'ref', titleKey: 'help.popupTitle', paragraphKeys: ['help.popupText'],

@@ -4,8 +4,8 @@ import { createElement, getElementById, showToast } from '../shared/dom';
 import { LANGUAGE_OPTIONS, detectBrowserLanguage, isLanguage, setCurrentLanguage, t } from '../shared/i18n';
 import { createIcon } from '../shared/icons';
 import {
-  STORAGE_KEYS, getAppearance, getLanguagePreference, getPrivacySettings, removeLanguagePreference, saveAppearance, saveLanguagePreference,
-  savePrivacySettings,
+  STORAGE_KEYS, clearRuleUsage, getAppearance, getLanguagePreference, getPrivacySettings, removeLanguagePreference, saveAppearance,
+  saveLanguagePreference, savePrivacySettings,
 } from '../shared/storage';
 import type { Language, PaletteId, PrivacySettings } from '../shared/types';
 import { createEnvironmentsSection } from './environments-settings';
@@ -96,6 +96,22 @@ function createPrivacySection(privacy: PrivacySettings): HTMLElement {
   );
 }
 
+/** Contadores de uso das regras (número na lista e filtro "Nunca agiram"): botão para zerar. */
+function createRuleUsageSection(): HTMLElement {
+  return createSettingsCard({ title: t('settings.ruleUsage'), description: t('settings.ruleUsageHelp') },
+    createElement('div', { class: 'row' },
+      createElement('button', {
+        type: 'button', class: 'btn btn-danger', id: 'clear-rule-usage',
+        onclick: async () => {
+          if (!confirm(t('settings.ruleUsageConfirmClear'))) return;
+          await clearRuleUsage();
+          showToast(t('settings.ruleUsageCleared'));
+        },
+      }, createIcon('eraser'), ` ${t('settings.ruleUsageClear')}`),
+    ),
+  );
+}
+
 /** Valor do seletor para "seguir o idioma do navegador" (sem chave salva). */
 const AUTOMATIC_LANGUAGE_VALUE = 'auto';
 
@@ -116,6 +132,7 @@ export async function renderSettingsView(): Promise<void> {
       createElement('h2', { class: 'settings-page-title' }, t('tab.settings')),
       createPrivacySection(privacy),
       createEnvironmentsSection(),
+      createRuleUsageSection(),
       createLanguageSection(savedLanguage, onLanguageAppliedInPanel),
       createSettingsCard({ title: t('settings.appearance'), description: t('settings.appearanceHelp') },
         createElement('div', { class: 'palette-grid' },

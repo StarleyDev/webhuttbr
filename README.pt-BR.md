@@ -118,6 +118,7 @@ Tudo abaixo está pronto, testado de ponta a ponta num navegador de verdade, e n
 | **Coleções de API** | Aba **Coleções** com requisições salvas fora das regras: mesmo card de requisição (Params, Headers, Body, Enviar), "Criar regra a partir desta requisição", "Salvar na coleção…" pelo card da regra ou pela Escuta, importação (formato próprio ou Postman v2.1) e exportação com a Máscara LGPD. |
 | **Listas longas ficam curtas** | Headers, params e operações JSON mostram seis linhas e rolam o resto: uma requisição com vinte headers não empurra o editor para longe. |
 | **Log** | Toda resposta alterada nesta sessão do navegador, com a regra que agiu. Clique para ver o **antes × depois**: status original, redirecionamento e o body linha a linha. **Exportar log (JSON)** baixa as entradas; a aba mostra quantas são. |
+| **Histórico, lixeira, uso, atalhos** | Cada salvamento guarda a versão anterior (até 20 por regra): **Histórico** no editor compara qualquer versão com a atual e restaura. Regra excluída fica **7 dias na lixeira** (*Desfazer* logo depois, ou *Lixeira* no fim da lista). Cada regra mostra quantas vezes agiu (`37×`: hoje, total, última vez) e o filtro **Nunca agiram** acha regras esquecidas. Atalhos globais: `Alt+Shift+W` liga/desliga a extensão, `Alt+Shift+P` abre o painel, e um (sem tecla padrão) para o último grupo usado. |
 
 ### O popup
 

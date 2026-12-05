@@ -1,4 +1,8 @@
 import type { SessionRecordingState } from './session-recording';
+import {
+  addRuleVersion, insertRuleAtPosition, isTrashedRuleExpired, removeRulesFromHistory, type RuleHistory, type TrashedRule,
+} from './rule-history';
+import { removeRulesFromUsage, type RuleUsage } from './rule-usage';
 import type { ApiCollection, Appearance, CdpStatus, EditorDraft, Environment, PrivacySettings, Language, PanelLayout, HitLogEntry, ListenState, PageInjection, Rule, RuleGroup, Settings } from './types';
 
 /**
@@ -22,6 +26,10 @@ export const STORAGE_KEYS = {
   sessionRecording: 'webhutt.sessionRecording', // session — SessionRecordingState (gravação de sessão em andamento; ausente = nenhuma)
   apiCollections: 'webhutt.apiCollections', // local — ApiCollection[] (coleções de requisições, na ordem da lista)
   injections: 'webhutt.injections', // local — PageInjection[] (JS/CSS injetados nas páginas, na ordem da lista)
+  ruleHistory: 'webhutt.ruleHistory', // local — RuleHistory (versões anteriores de cada regra, por id)
+  ruleTrash: 'webhutt.ruleTrash', // local — TrashedRule[] (regras excluídas, guardadas por 7 dias)
+  ruleUsage: 'webhutt.ruleUsage', // local — RuleUsage (quantas vezes cada regra agiu, por id)
+  lastUsedGroupId: 'webhutt.lastUsedGroupId', // local — string (id do último grupo ligado/desligado; atalho de teclado)
 } as const;
 
 export const DEFAULT_LISTEN_STATE: ListenState = { active: false, scope: { type: 'global' }, engine: 'page' };
@@ -62,22 +70,38 @@ export function updateRules(changeRules: (rules: Rule[]) => Rule[]): Promise<Rul
   });
 }
 
-/** Lê os grupos atuais, aplica a alteração e grava, sob a trava. Devolve a lista gravada. */
+/**
+ * Lê os grupos atuais, aplica a alteração e grava, sob a trava. Devolve a lista gravada.
+ * O grupo que foi ligado/desligado vira o "último grupo usado" (atalho de teclado).
+ */
 export function updateGroups(changeGroups: (groups: RuleGroup[]) => RuleGroup[]): Promise<RuleGroup[]> {
   return runWithRulesLock(async () => {
-    const next = changeGroups(await getGroups());
+    const current = await getGroups();
+    const next = changeGroups(current);
     await writeGroups(next);
+    const toggled = next.find((group) => current.some((g) => g.id === group.id && g.enabled !== group.enabled));
+    if (toggled) await saveLastUsedGroupId(toggled.id);
     return next;
   });
 }
 
-/** Insere ou atualiza uma regra pelo id, mantendo a posição (ordem = prioridade). */
-export async function saveRule(rule: Rule): Promise<void> {
+/**
+ * Insere ou atualiza uma regra pelo id, mantendo a posição (ordem = prioridade). A versão
+ * anterior vai para o histórico (`isHistoryVersionForced`: guarda mesmo dentro da janela de 60 s,
+ * usado ao restaurar uma versão).
+ */
+export async function saveRule(rule: Rule, options: { isHistoryVersionForced?: boolean } = {}): Promise<void> {
   const updated = { ...rule, updatedAt: Date.now() };
+  let previous: Rule | undefined;
   await updateRules((rules) => {
     const index = rules.findIndex((r) => r.id === rule.id);
+    previous = index >= 0 ? rules[index] : undefined;
     return index >= 0 ? rules.map((r, i) => (i === index ? updated : r)) : [...rules, updated];
   });
+  const before = previous;
+  if (before) {
+    await updateRuleHistory((history) => addRuleVersion(history, before, updated, Date.now(), { isForced: options.isHistoryVersionForced }));
+  }
 }
 
 export async function removeRule(ruleId: string): Promise<void> {
@@ -366,4 +390,124 @@ export function createEmptyInjection(partial: Partial<PageInjection> = {}): Page
     updatedAt: now,
     ...partial,
   };
+}
+
+// ───────────────────────────── histórico e lixeira das regras ─────────────────────────────
+
+export async function getRuleHistory(): Promise<RuleHistory> {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.ruleHistory);
+  return (data[STORAGE_KEYS.ruleHistory] as RuleHistory | undefined) ?? {};
+}
+
+/** Trava do histórico: painel e outra aba do painel podem salvar regras ao mesmo tempo. */
+const RULE_HISTORY_LOCK = 'webhutt.ruleHistory';
+
+/** Lê o histórico, aplica a alteração e grava (só se mudou), sob a trava. */
+export async function updateRuleHistory(changeHistory: (history: RuleHistory) => RuleHistory): Promise<void> {
+  await navigator.locks.request(RULE_HISTORY_LOCK, async () => {
+    const current = await getRuleHistory();
+    const next = changeHistory(current);
+    if (next !== current) await chrome.storage.local.set({ [STORAGE_KEYS.ruleHistory]: next });
+  });
+}
+
+/** Regras na lixeira (as vencidas ficam de fora mesmo antes da limpeza). */
+export async function getRuleTrash(now = Date.now()): Promise<TrashedRule[]> {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.ruleTrash);
+  return ((data[STORAGE_KEYS.ruleTrash] as TrashedRule[] | undefined) ?? []).filter((item) => !isTrashedRuleExpired(item, now));
+}
+
+async function writeRuleTrash(trash: TrashedRule[]): Promise<void> {
+  if (trash.length) await chrome.storage.local.set({ [STORAGE_KEYS.ruleTrash]: trash });
+  else await chrome.storage.local.remove(STORAGE_KEYS.ruleTrash);
+}
+
+/** Exclui a regra da lista e guarda na lixeira (volta com `restoreRuleFromTrash`). */
+export async function moveRuleToTrash(ruleId: string): Promise<TrashedRule | undefined> {
+  return runWithRulesLock(async () => {
+    const rules = await getRules();
+    const position = rules.findIndex((r) => r.id === ruleId);
+    if (position < 0) return undefined;
+    const item: TrashedRule = { rule: rules[position], deletedAt: Date.now(), position };
+    await writeRules(rules.filter((r) => r.id !== ruleId));
+    await writeRuleTrash([...(await getRuleTrash()).filter((t) => t.rule.id !== ruleId), item]);
+    return item;
+  });
+}
+
+/** Devolve a regra da lixeira para a lista, na posição de antes. false = não estava na lixeira. */
+export async function restoreRuleFromTrash(ruleId: string): Promise<boolean> {
+  return runWithRulesLock(async () => {
+    const trash = await getRuleTrash();
+    const item = trash.find((t) => t.rule.id === ruleId);
+    if (!item) return false;
+    await writeRules(insertRuleAtPosition(await getRules(), item.rule, item.position));
+    await writeRuleTrash(trash.filter((t) => t !== item));
+    return true;
+  });
+}
+
+/** Apaga de vez regras da lixeira (com o histórico e a contagem de uso delas). Sem ids: esvazia a lixeira. */
+export async function removeRulesFromTrash(ruleIds?: string[]): Promise<void> {
+  const removedIds = await runWithRulesLock(async () => {
+    const trash = await getRuleTrash();
+    const removed = ruleIds ? trash.filter((t) => ruleIds.includes(t.rule.id)) : trash;
+    await writeRuleTrash(trash.filter((t) => !removed.includes(t)));
+    return removed.map((t) => t.rule.id);
+  });
+  await removeRuleDataOfDeletedRules(removedIds);
+}
+
+/** Tira da lixeira o que passou de 7 dias (e o histórico e a contagem dessas regras). */
+export async function removeExpiredRulesFromTrash(now = Date.now()): Promise<void> {
+  const expiredIds = await runWithRulesLock(async () => {
+    const data = await chrome.storage.local.get(STORAGE_KEYS.ruleTrash);
+    const stored = (data[STORAGE_KEYS.ruleTrash] as TrashedRule[] | undefined) ?? [];
+    const expired = stored.filter((item) => isTrashedRuleExpired(item, now));
+    if (expired.length) await writeRuleTrash(stored.filter((item) => !expired.includes(item)));
+    return expired.map((item) => item.rule.id);
+  });
+  await removeRuleDataOfDeletedRules(expiredIds);
+}
+
+async function removeRuleDataOfDeletedRules(ruleIds: string[]): Promise<void> {
+  if (ruleIds.length === 0) return;
+  await updateRuleHistory((history) => (ruleIds.some((id) => id in history) ? removeRulesFromHistory(history, ruleIds) : history));
+  await updateRuleUsage((usage) => (ruleIds.some((id) => id in usage) ? removeRulesFromUsage(usage, ruleIds) : usage));
+}
+
+// ───────────────────────────── contador de uso das regras ─────────────────────────────
+
+export async function getRuleUsage(): Promise<RuleUsage> {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.ruleUsage);
+  return (data[STORAGE_KEYS.ruleUsage] as RuleUsage | undefined) ?? {};
+}
+
+/** Trava da contagem: o service worker grava os lotes e as Configurações zeram. */
+const RULE_USAGE_LOCK = 'webhutt.ruleUsage';
+
+/** Lê a contagem, aplica a alteração e grava (só se mudou), sob a trava. */
+export async function updateRuleUsage(changeUsage: (usage: RuleUsage) => RuleUsage): Promise<void> {
+  await navigator.locks.request(RULE_USAGE_LOCK, async () => {
+    const current = await getRuleUsage();
+    const next = changeUsage(current);
+    if (next !== current) await chrome.storage.local.set({ [STORAGE_KEYS.ruleUsage]: next });
+  });
+}
+
+/** Zera os contadores de todas as regras. */
+export async function clearRuleUsage(): Promise<void> {
+  await navigator.locks.request(RULE_USAGE_LOCK, () => chrome.storage.local.remove(STORAGE_KEYS.ruleUsage));
+}
+
+// ───────────────────────────── último grupo usado ─────────────────────────────
+
+/** Id do último grupo ligado/desligado; undefined = nenhum ainda. */
+export async function getLastUsedGroupId(): Promise<string | undefined> {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.lastUsedGroupId);
+  return data[STORAGE_KEYS.lastUsedGroupId] as string | undefined;
+}
+
+export async function saveLastUsedGroupId(groupId: string): Promise<void> {
+  await chrome.storage.local.set({ [STORAGE_KEYS.lastUsedGroupId]: groupId });
 }

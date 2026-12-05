@@ -5,5 +5,17 @@
   },
   "extensionDescription": {
     "message": "Intercepts and changes request responses (status, headers and body), per tab or across all tabs."
+  },
+  "commandToggleExtension": {
+    "message": "Turn the extension on/off",
+    "description": "Shortcut: turns all WebHuttBr rules on or off."
+  },
+  "commandOpenPanel": {
+    "message": "Open the panel",
+    "description": "Shortcut: opens (or focuses) the WebHuttBr panel."
+  },
+  "commandToggleLastGroup": {
+    "message": "Turn the last used group on/off",
+    "description": "Shortcut: turns on/off the group that was last switched on or off."
   }
 }
