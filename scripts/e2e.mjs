@@ -7622,9 +7622,10 @@ try {
 
   // ── CORS (diagnóstico na Escuta, Corrigir CORS, Bloquear rastreadores) e Testes da página (pseudo-localização, RTL, imagens e fontes) ──
   {
-    // Parte de uma lista limpa: seções anteriores (ex.: IA local "Criar mock para reproduzir") podem deixar regras e grupos.
+    // Parte de uma lista limpa: seções anteriores (ex.: IA local "Criar mock para reproduzir") podem deixar regras e grupos,
+    // e o rascunho do editor (storage.session), que o próximo painel restauraria e salvaria como regra.
     await setRules([]);
-    await worker.evaluate(() => chrome.storage.local.remove('webhutt.groups'));
+    await worker.evaluate(() => Promise.all([chrome.storage.local.remove('webhutt.groups'), chrome.storage.session.remove('webhutt.editorDraft')]));
     const corsErrors = [];
     const apiOrigin = origin.replace('127.0.0.1', 'localhost');
     const corsPage = await browser.newPage();
