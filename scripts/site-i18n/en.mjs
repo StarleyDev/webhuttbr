@@ -114,6 +114,7 @@ export default {
       '<strong>Rules, groups and settings</strong> (palette, language, list width): in the extension\'s local storage (<code>chrome.storage.local</code>), until you delete them or remove the extension.',
       '<strong>Recorded requests</strong> (Listen): in the extension\'s IndexedDB, up to 2000 requests and 1 MB per body, until you clear them or remove the extension.',
       '<strong>The log of changed responses and the listening state</strong>: in session storage (<code>chrome.storage.session</code>), erased when the browser closes.',
+      '<strong>Optional sync</strong>, only if you turn it on: "Sync between computers" copies rules, groups, environments (without secret variables) and the palette to <code>chrome.storage.sync</code>, which your browser syncs through your own browser account (Google, Brave Sync); "Project folder" writes them as JSON files in a folder you pick. Neither goes to a WebHuttBr server.',
       '<strong>A cURL saved with a rule</strong> can include Cookie and Authorization headers you pasted. It stays inside the extension and is never handed to the pages you visit.',
     ] },
     { title: 'Network requests', paragraphs: ['The extension makes a network request of its own only when you click <strong>Send</strong> on a request card, to the address you typed, with the headers you gave. It does not contact any WebHuttBr server — there is none.'] },

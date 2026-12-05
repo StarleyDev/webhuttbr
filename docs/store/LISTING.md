@@ -125,7 +125,7 @@ WebHuttBr lets web developers and testers change the HTTP responses a website re
 
 | Permissão | Justificativa |
 |---|---|
-| storage | `Stores the user's rules, rule groups and settings (language, color palette, list width) locally in the browser. Nothing is sent to any server.` |
+| storage | `Stores the user's rules, rule groups and settings (language, color palette, list width) locally in the browser. Nothing is sent to any server. Only if the user turns on "Sync between computers" (off by default), rules, groups, environments (without secret variables) and the color palette are also kept in chrome.storage.sync, which the browser syncs through the user's own browser account; the extension has no server.` |
 | debugger | `Used only by the optional "Full" engine, which the user picks per rule. It attaches the Chrome DevTools Protocol (Fetch domain) to a tab to change responses that page scripts cannot reach, such as HTML, CSS, scripts and images. It is attached only while a Full-engine rule or Full listening applies to that tab, and the browser shows its debugging bar meanwhile.` |
 | declarativeNetRequestWithHostAccess | `When the user clicks "Send" on a request imported from cURL, a temporary session rule adds headers the browser does not allow fetch() to set (such as Cookie and User-Agent), so the request matches the one the user copied. The rule is removed right after the request.` |
 | scripting | `On install and update, injects the extension's content scripts into tabs that were already open, so rules work there without the user reloading each tab.` |

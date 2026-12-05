@@ -47,6 +47,11 @@ export const STORAGE_KEYS = {
   timeTravelCdpScripts: 'webhutt.timeTravelCdpScripts', // session — Record<string, string> (id do script do Page.addScriptToEvaluateOnNewDocument, por id da aba)
   paneWidths: 'webhutt.paneWidths', // local — PaneWidths (largura de cada painel lateral arrastável, por id do painel; ver pane-widths.ts)
   railCollapsed: 'webhutt.railCollapsed', // local — true (barra lateral de ícones recolhida, só ícones; ausente = expandida)
+  projectFolderSettings: 'webhutt.projectFolderSettings', // local — ProjectFolderSettings (opções da pasta do projeto .webhutt/; o handle fica no IndexedDB)
+  projectFolderBase: 'webhutt.projectFolderBase', // local — Record<chave da entidade, hash> (estado da última sincronização com a pasta do projeto)
+  browserSyncSettings: 'webhutt.browserSyncSettings', // local — BrowserSyncSettings (sincronizar entre computadores pelo chrome.storage.sync; ausente = desligado)
+  browserSyncBase: 'webhutt.browserSyncBase', // local — BrowserSyncBase (hash e data de cada entidade na última sincronização pelo chrome.storage.sync)
+  browserSyncStatus: 'webhutt.browserSyncStatus', // local — BrowserSyncStatus (indicador: sincronizado, pendente, erro, cota)
 } as const;
 
 export const DEFAULT_LISTEN_STATE: ListenState = { active: false, scope: { type: 'global' }, engine: 'page' };
@@ -684,5 +689,21 @@ export async function saveProtoTypeBinding(urlPath: string, binding: ProtoTypeBi
     if (binding.requestType || binding.responseType) bindings[urlPath] = binding;
     else delete bindings[urlPath];
     await chrome.storage.local.set({ [STORAGE_KEYS.protoTypeBindings]: bindings });
+  });
+}
+
+/**
+ * Troca regras e grupos juntos sob a mesma trava de `updateRules`/`updateGroups` (sincronização:
+ * um grupo que chega de fora traz as regras dele). `change` recebe o estado atual e devolve o novo.
+ */
+export function replaceRulesAndGroups(
+  change: (state: { rules: Rule[]; groups: RuleGroup[] }) => { rules: Rule[]; groups: RuleGroup[] },
+): Promise<{ rules: Rule[]; groups: RuleGroup[] }> {
+  return runWithRulesLock(async () => {
+    const [rules, groups] = await Promise.all([getRules(), getGroups()]);
+    const next = change({ rules, groups });
+    if (next.groups !== groups) await writeGroups(next.groups);
+    if (next.rules !== rules) await writeRules(next.rules);
+    return next;
   });
 }

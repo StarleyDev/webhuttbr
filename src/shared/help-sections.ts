@@ -125,6 +125,10 @@ export const HELP_SECTIONS: HelpSection[] = [
     id: 'popup', icon: 'panel', tone: 'ref', titleKey: 'help.popupTitle', paragraphKeys: ['help.popupText'],
   },
   {
+    id: 'sync', icon: 'share', tone: 'outgoing', titleKey: 'help.syncTitle', paragraphKeys: ['help.syncText'],
+    itemKeys: ['help.syncFolder', 'help.syncPullPush', 'help.syncAuto', 'help.syncBrowser', 'help.syncSecrets'],
+  },
+  {
     id: 'data', icon: 'file-json', tone: 'outgoing', titleKey: 'help.dataTitle', paragraphKeys: [],
     itemKeys: ['help.dataExport', 'help.dataImport', 'help.dataImportApps', 'help.dataImportOpenApi', 'help.dataLog', 'help.dataLogExport', 'help.dataSettings', 'help.dataPrivacy'],
   },

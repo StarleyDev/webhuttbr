@@ -2,6 +2,10 @@
 
 All notable changes to WebHuttBr. Versions follow the `version` in `src/static/manifest.json`.
 
+## Unreleased
+
+- **Rules as code and sync:** connect the project folder (Settings → Project folder) to keep rules, groups and environments as stable JSON in `.webhutt/` (one file per group, pull/write with preview, conflicts, auto-write and periodic re-read), and sync between your computers through the browser account (`chrome.storage.sync`, off by default, quota-aware, last change per group wins). Secrets stay out.
+
 ## 0.4.0 — 2026-12-05
 
 - **New layout:** icon side rail (collapsible), rule editor in steps (When / Request / Response / Sequence / Advanced) with actions in its header, fixed live preview, Mode in a single compact row, status bar footer, and every side pane resizable (drag, keyboard, double-click resets; widths remembered).
