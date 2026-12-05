@@ -1,6 +1,6 @@
 /**
- * Editor da regra: card "Pausar para editar" (breakpoint, só no motor CDP) e o campo
- * "Limite de banda" (conexão lenta, nos dois motores).
+ * Editor da regra: card "Pausar para editar" (breakpoint, só no motor CDP, etapa Avançado) e o
+ * campo "Banda" (limite de banda, conexão lenta, nos dois motores, na grade da etapa Resposta).
  */
 import { BREAKPOINT_DEFAULT_TIMEOUT_SECONDS, BREAKPOINT_TIMEOUT_MAX_SECONDS } from '../shared/breakpoint-edit';
 import { createElement } from '../shared/dom';
@@ -22,35 +22,58 @@ const THROTTLE_PRESET_LABEL_KEYS: Record<(typeof THROTTLE_PRESETS)[number]['id']
   '4g': 'throttle.preset4g',
 };
 
-/** Campo "Limite de banda (kbps)" com os presets (modify/mock). */
+/** Regras com "Personalizado…" escolhido e o campo de kbps ainda vazio. */
+const customThrottleRuleIds = new Set<string>();
+const CUSTOM_THROTTLE_VALUE = 'custom';
+
+/**
+ * Campo "Banda" (modify/mock): lista com Sem limite, os presets (3G lento, 3G, 4G) e
+ * "Personalizado…", que mostra o campo em kbps. Cabe numa coluna da grade Status | Atraso | Banda.
+ */
 export function renderThrottleField(draft: Rule, { commitDraftChange, onValueChanged }: DraftEditCallbacks): HTMLElement {
   const current = draft.response.throttleKbps;
   const setThrottle = (kbps: number | undefined) => {
     if (kbps && kbps > 0) draft.response.throttleKbps = kbps;
     else delete draft.response.throttleKbps;
   };
-  return createElement('div', { class: 'field throttle-field' },
-    createElement('span', {}, t('throttle.label')),
-    createElement('div', { class: 'throttle-controls' },
-      createElement('input', {
-        type: 'number', class: 'mono throttle-input', min: 1, max: THROTTLE_KBPS_MAX, value: current ?? '',
-        placeholder: t('throttle.placeholder'), 'data-field': 'throttle-kbps',
-        oninput: (e: Event) => { setThrottle(Number((e.target as HTMLInputElement).value) || undefined); onValueChanged(); },
-      }),
-      createElement('div', { class: 'segmented throttle-presets' },
-        ...THROTTLE_PRESETS.map((preset) => createElement('button', {
-          type: 'button', class: current === preset.kbps ? 'active' : '', 'aria-pressed': String(current === preset.kbps), 'data-throttle-preset': preset.kbps,
-          title: t('throttle.presetTitle', { kbps: preset.kbps }),
-          onclick: () => { setThrottle(preset.kbps); commitDraftChange(); },
-        }, t(THROTTLE_PRESET_LABEL_KEYS[preset.id]))),
-        createElement('button', {
-          type: 'button', class: current === undefined ? 'active' : '', 'aria-pressed': String(current === undefined),
-          onclick: () => { setThrottle(undefined); commitDraftChange(); },
-        }, t('throttle.presetNone')),
-      ),
-    ),
-    createElement('span', { class: 'help' }, draft.engine === 'cdp' ? t('throttle.cdpHelp') : t('throttle.pageHelp')),
+  const preset = THROTTLE_PRESETS.find((item) => item.kbps === current);
+  const isCustom = (current !== undefined && !preset) || customThrottleRuleIds.has(draft.id);
+  const selected = isCustom ? CUSTOM_THROTTLE_VALUE : preset ? String(preset.kbps) : '';
+  const select = createElement('select', {
+    class: 'throttle-select', 'aria-label': t('throttle.label'),
+    onchange: (e: Event) => {
+      const value = (e.target as HTMLSelectElement).value;
+      if (value === CUSTOM_THROTTLE_VALUE) {
+        customThrottleRuleIds.add(draft.id);
+      } else {
+        customThrottleRuleIds.delete(draft.id);
+        setThrottle(Number(value) || undefined);
+      }
+      commitDraftChange();
+    },
+  },
+    createElement('option', { value: '', selected: selected === '' }, t('throttle.presetNone')),
+    ...THROTTLE_PRESETS.map((item) => createElement('option', {
+      value: String(item.kbps), selected: selected === String(item.kbps), 'data-throttle-preset': item.kbps,
+    }, `${t(THROTTLE_PRESET_LABEL_KEYS[item.id])} · ${t('throttle.presetTitle', { kbps: item.kbps })}`)),
+    createElement('option', { value: CUSTOM_THROTTLE_VALUE, selected: isCustom }, t('throttle.presetCustom')),
   );
+  return createElement('div', { class: 'field throttle-field' },
+    createElement('span', {}, t('throttle.shortLabel')),
+    select,
+    isCustom
+      ? createElement('input', {
+          type: 'number', class: 'mono throttle-input', min: 1, max: THROTTLE_KBPS_MAX, value: current ?? '',
+          placeholder: t('throttle.placeholder'), 'data-field': 'throttle-kbps', 'aria-label': t('throttle.label'),
+          oninput: (e: Event) => { setThrottle(Number((e.target as HTMLInputElement).value) || undefined); onValueChanged(); },
+        })
+      : null,
+  );
+}
+
+/** Explicação do limite de banda no motor da regra (fica embaixo da grade Status | Atraso | Banda). */
+export function getThrottleHelp(draft: Rule): string {
+  return draft.engine === 'cdp' ? t('throttle.cdpHelp') : t('throttle.pageHelp');
 }
 
 function renderBreakpointCheck(label: string, isChecked: boolean, field: string, onToggle: (checked: boolean) => void): HTMLElement {

@@ -1,6 +1,7 @@
 /**
- * Bloco "Alterar a requisição" do editor (só no modo modify): redirecionar, headers, query e
- * body da requisição antes de ela sair. Fica recolhido enquanto a regra não altera nada.
+ * Bloco "Alterar a requisição" do editor (etapa Requisição, só no modo modify): redirecionar,
+ * headers, query e body da requisição antes de ela sair. Fica recolhido enquanto a regra não altera
+ * nada. Cookies enviados e User-Agent ficam na etapa Avançado (cookie-ua-editors.ts).
  */
 import { createElement } from '../shared/dom';
 import { t } from '../shared/i18n';
@@ -8,7 +9,6 @@ import { createIcon } from '../shared/icons';
 import { createEmptyRequestChanges } from '../shared/request-transform';
 import type { RequestChanges, Rule, UrlMatchType } from '../shared/types';
 import { renderBodyActionEditor } from './body-action-editor';
-import { renderRequestCookiesEditor, renderUserAgentEditor } from './cookie-ua-editors';
 import { renderNameValueOperationsEditor } from './list-editors';
 
 /** Aberto/fechado por regra, preservado entre redesenhos. */
@@ -19,9 +19,7 @@ function countRequestChanges(changes: RequestChanges | undefined): number {
   return (changes.redirectUrl.trim() ? 1 : 0)
     + changes.headers.filter((op) => op.name.trim()).length
     + changes.queryParams.filter((op) => op.name.trim()).length
-    + (changes.body.type !== 'none' ? 1 : 0)
-    + (changes.cookies?.filter((op) => op.name.trim()).length ?? 0)
-    + (changes.userAgent?.trim() ? 1 : 0);
+    + (changes.body.type !== 'none' ? 1 : 0);
 }
 
 /** Ajuda do redirecionamento: com regex e "começa com" o destino troca só o trecho casado. */
@@ -85,8 +83,6 @@ export function renderRequestChangesCard(draft: Rule, { commitDraftChange, onVal
           add: t('requestChanges.addParam'), namePlaceholder: t('request.paramPlaceholder'), valuePlaceholder: t('request.valuePlaceholder'),
         }, callbacks),
       ),
-      renderRequestCookiesEditor(draft, changes, callbacks),
-      renderUserAgentEditor(draft, changes, callbacks),
       createElement('div', { class: 'stack' },
         createElement('span', { class: 'muted small' }, t('requestChanges.body')),
         renderBodyActionEditor({

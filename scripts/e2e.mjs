@@ -17,6 +17,21 @@ function check(name, condition, detail = '') {
   console.log(`${condition ? '✅' : '❌'} ${name}${detail ? ` — ${detail}` : ''}`);
 }
 
+/** Abre uma etapa do editor de regra (Quando, Requisição, Resposta, Sequência, Avançado): só a aberta aparece. */
+async function openEditorStep(page, step) {
+  await page.click(`.editor-steps [data-step="${step}"]`);
+  await delay(80);
+}
+
+/** Escolhe o filtro da lista pelos chips (os extras ficam atrás de "+N filtros"). */
+async function selectRuleListFilter(page, filter) {
+  await page.evaluate((value) => {
+    if (!document.querySelector(`#rule-filter-chips [data-filter="${value}"]`)) document.getElementById('rule-filter-more')?.click();
+    document.querySelector(`#rule-filter-chips [data-filter="${value}"]`)?.click();
+  }, filter);
+  await delay(80);
+}
+
 // Conexões que chegaram ao servidor de verdade (o mock criado da escuta não pode conectar).
 let wsRealConnections = 0;
 let sseRealConnections = 0;
@@ -601,7 +616,7 @@ try {
   const bannerOff = await readHazardBanner();
   check('UI/aviso: desligar a regra esconde a faixa', !bannerOff.visible, JSON.stringify(bannerOff));
   const logCounter = await listsPanel.evaluate(async () => ({
-    shown: document.querySelector('.view-tabs .btn[data-view="log"]')?.dataset.count,
+    shown: document.querySelector('.app-rail .rail-item[data-view="log"]')?.dataset.count,
     stored: ((await chrome.storage.session.get('webhutt.hitLog'))['webhutt.hitLog'] ?? []).length,
   }));
   check('UI/contador: aba Log mostra o nº de entradas do log', logCounter.stored > 0 && logCounter.shown === String(logCounter.stored), JSON.stringify(logCounter));
@@ -1114,11 +1129,11 @@ try {
     await delay(500);
     const badgeText = await domainPanel.$eval('#rule-list .badge-domain', (el) => el.textContent).catch(() => '');
     check('domínio/UI: selo da lista mostra o padrão', badgeText === '*.meusite.com', badgeText);
-    await domainPanel.select('#scope-filter', 'domain');
+    await selectRuleListFilter(domainPanel, 'domain');
     await delay(200);
     const filtered = await domainPanel.$$eval('#rule-list .rule-title', (titles) => titles.map((title) => title.textContent));
     check('domínio/UI: filtro "Só de domínio"', filtered.join() === 'regra de domínio', JSON.stringify(filtered));
-    await domainPanel.select('#scope-filter', 'all');
+    await selectRuleListFilter(domainPanel, 'all');
     const editorState = await domainPanel.evaluate(() => ({
       pattern: document.querySelector('.domain-scope-input')?.value,
       suggestions: [...document.querySelectorAll('.domain-scope-suggestion')].map((b) => b.textContent),
@@ -1646,7 +1661,7 @@ try {
     await worker.evaluate(() => chrome.storage.local.remove('webhutt.groups'));
 
     // Coleções: cria coleção, requisição, Enviar e confere a resposta.
-    await importPanel.click('.view-tabs .btn[data-view="collections"]');
+    await importPanel.click('.app-rail .rail-item[data-view="collections"]');
     await importPanel.click('#new-collection');
     // Nome da coleção na janela própria: o campo já vem com o nome padrão selecionado.
     await importPanel.waitForSelector('dialog.app-dialog [data-dialog-field="value"]', { timeout: 3000 });
@@ -1680,6 +1695,7 @@ try {
       JSON.stringify(ruleEditorState));
 
     // "Salvar na coleção…" pelo card da regra.
+    await openEditorStep(importPanel, 'request');
     await importPanel.click('#editor-container [data-action="save-to-collection"]');
     await importPanel.waitForSelector('dialog.save-to-collection-dialog', { timeout: 3000 });
     await importPanel.click('[data-action="confirm-save-to-collection"]');
@@ -1908,8 +1924,8 @@ try {
     await pausesPanel.waitForSelector('.breakpoint-editor [data-breakpoint-field="status"]', { timeout: 5000 }).catch(() => undefined);
     const pauseShown = await pausesPanel.evaluate(() => ({
       items: document.querySelectorAll('.breakpoint-item').length,
-      tabCount: document.querySelector('.view-tabs .btn[data-view="pauses"]')?.dataset.count,
-      tabHidden: document.querySelector('.view-tabs .btn[data-view="pauses"]')?.classList.contains('hidden'),
+      tabCount: document.querySelector('.app-rail .rail-item[data-view="pauses"]')?.dataset.count,
+      tabHidden: document.querySelector('.app-rail .rail-item[data-view="pauses"]')?.classList.contains('hidden'),
       body: document.querySelector('.breakpoint-editor [data-breakpoint-field="body"]')?.value,
     }));
     check('breakpoint: pausa na volta aparece no painel com a resposta real', pauseShown.items === 1 && pauseShown.tabCount === '1'
@@ -1980,12 +1996,13 @@ try {
     const editorState = await editorPanel.evaluate(() => ({
       warning: document.querySelector('.breakpoint-rule-note')?.textContent ?? '',
       onRequest: document.querySelector('[data-breakpoint-option="onRequest"]')?.checked,
-      presetActive: document.querySelector('[data-throttle-preset="50"]')?.classList.contains('active'),
+      presetActive: document.querySelector('.throttle-select')?.value === '50',
       hazard: document.getElementById('hazard-banner')?.textContent ?? '',
     }));
-    await editorPanel.$eval('.throttle-field', (el) => el.scrollIntoView());
+    await openEditorStep(editorPanel, 'advanced');
     await editorPanel.screenshot({ path: path.join(screenshotDir, 'editor-breakpoint.png') });
-    await editorPanel.click('[data-throttle-preset="1500"]');
+    await openEditorStep(editorPanel, 'response');
+    await editorPanel.select('.throttle-select', '1500');
     await delay(1600);
     const savedThrottle = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'][0].response.throttleKbps);
     check('editor: breakpoint avisa no motor página; preset de banda marcado e salvo; aviso de conexão lenta',
@@ -2005,7 +2022,7 @@ try {
     settingsPanel.on('pageerror', (e) => settingsPanelErrors.push(e.message));
     await settingsPanel.goto(`chrome-extension://${extensionId}/panel.html`);
     await delay(400);
-    await settingsPanel.click('.view-tabs .btn[data-view="settings"]');
+    await settingsPanel.click('.app-rail .rail-item[data-view="settings"]');
     await delay(400);
     const readPermissionRows = () => settingsPanel.$$eval('#permissions-settings .permission-row', (rows) => rows.map((row) => ({
       permission: row.dataset.permission, status: row.querySelector('.permission-status')?.textContent, button: row.querySelector('.permission-toggle')?.textContent,
@@ -2163,7 +2180,7 @@ try {
         okBadge: find('assercao=ok')?.querySelector('.listen-assertion-badge')?.textContent ?? null,
         failBadge: find('assercao=falha')?.querySelector('.listen-assertion-badge')?.textContent ?? null,
         streamMethods: items.map((item) => item.querySelector('.listen-method')?.textContent).filter((m) => m === 'WS' || m === 'SSE').sort().join(),
-        tabFailures: document.querySelector('.view-tabs .btn[data-view="listen"]')?.dataset.failures,
+        tabFailures: document.querySelector('.app-rail .rail-item[data-view="listen"]')?.dataset.failures,
         chip: [...document.querySelectorAll('#listen-quick-filters .listen-chip')].map((chip) => chip.textContent).find((text) => text.includes('Asserções')),
       };
     });
@@ -2227,7 +2244,7 @@ try {
     check('escuta/WebSocket: inspetor mostra a linha do tempo das mensagens', wsDetail.messages === 'in,in,out' && wsDetail.hasMockButton, JSON.stringify(wsDetail));
     await assertPanel.screenshot({ path: path.join(screenshotDir, 'escuta-websocket.png') });
     const saveRuleFromEditor = async () => {
-      const [saveButton] = await assertPanel.$$('xpath/.//div[contains(@class,"sticky-actions")]//button[contains(., "Criar regra")]');
+      const [saveButton] = await assertPanel.$$('xpath/.//div[contains(@class,"editor-actions")]//button[contains(., "Criar regra")]');
       await saveButton.click();
       await delay(500);
     };
@@ -2361,32 +2378,60 @@ try {
       JSON.stringify({ menuOpen, focusInMenu, focusSecondItem, menuClosed, focusAfterEsc }));
 
     const aria = await a11yPanel.evaluate(() => {
-      const tabs = [...document.querySelectorAll('.view-tabs [role="tab"]')];
+      const railItems = [...document.querySelectorAll('.app-rail .rail-item:not(.hidden)')];
       const iconOnly = [...document.querySelectorAll('button, a[href]')]
         .filter((el) => el.getClientRects().length && !el.textContent.trim() && !el.getAttribute('aria-label'))
         .map((el) => el.className || el.id);
       return {
-        tabs: tabs.length, selectedTab: tabs.find((tab) => tab.getAttribute('aria-selected') === 'true')?.dataset.view,
+        railLabel: document.querySelector('.app-rail')?.getAttribute('aria-label'),
+        railItems: railItems.length, currentItem: railItems.find((item) => item.getAttribute('aria-current') === 'page')?.dataset.view,
+        tabbableRailItems: railItems.filter((item) => item.tabIndex === 0).length,
+        stepTabs: document.querySelectorAll('.editor-steps [role="tab"]').length,
+        selectedStep: document.querySelector('.editor-steps [role="tab"][aria-selected="true"]')?.dataset.step,
         pressedEngine: document.querySelector('.editor-where-grid .segmented button[aria-pressed="true"]')?.textContent,
         modeCards: [...document.querySelectorAll('.editor-mode .mode-card')].map((b) => `${b.dataset.mode}:${b.getAttribute('aria-pressed')}`),
         activeMode: document.querySelector('.editor-mode .segmented button.active')?.textContent,
         caretExpanded: document.querySelector('.group-header .caret')?.getAttribute('aria-expanded'),
+        filterChips: document.querySelector('#rule-filter-chips')?.getAttribute('role'),
+        checkedChip: document.querySelector('#rule-filter-chips [aria-checked="true"]')?.dataset.filter,
         iconOnly,
       };
     });
-    check('a11y: abas com role=tab/aria-selected, segmentados com aria-pressed, botões só com ícone com nome',
-      aria.tabs >= 7 && aria.selectedTab === 'rules' && aria.pressedEngine?.startsWith('Página') && aria.caretExpanded === 'true'
+    check('a11y: barra lateral com aria-current (1 item no Tab), etapas com role=tab, chips de filtro em radiogroup, segmentados com aria-pressed, botões só com ícone com nome',
+      aria.railLabel && aria.railItems >= 7 && aria.currentItem === 'rules' && aria.tabbableRailItems === 1
+        && aria.stepTabs === 5 && aria.selectedStep === 'response' && aria.filterChips === 'radiogroup' && aria.checkedChip === 'all'
+        && aria.pressedEngine?.startsWith('Página') && aria.caretExpanded === 'true'
         && aria.modeCards.join() === 'modify:true,mock:false,fail:false,stream:false' && aria.activeMode === 'Alterar resposta real'
         && aria.iconOnly.length === 0,
       JSON.stringify(aria));
-    // ←/→ nas abas do topo.
-    await a11yPanel.focus('.view-tabs [data-view="rules"]');
-    await a11yPanel.keyboard.press('ArrowRight');
-    const tabAfterArrow = await a11yPanel.evaluate(() => ({
-      focused: document.activeElement?.dataset.view, listenVisible: !document.getElementById('listen-view').classList.contains('hidden'),
+    // ↑/↓ na barra lateral movem o foco; Enter abre a área (aria-current muda); Tab volta a parar só na aberta.
+    await a11yPanel.focus('.app-rail [data-view="rules"]');
+    await a11yPanel.keyboard.press('ArrowDown');
+    const railAfterArrow = await a11yPanel.evaluate(() => ({
+      focused: document.activeElement?.dataset.view, rulesVisible: !document.getElementById('rules-view').classList.contains('hidden'),
     }));
-    check('a11y: seta → nas abas vai para a Escuta', tabAfterArrow.focused === 'listen' && tabAfterArrow.listenVisible, JSON.stringify(tabAfterArrow));
-    await a11yPanel.click('.view-tabs [data-view="rules"]');
+    await a11yPanel.keyboard.press('Enter');
+    await delay(200);
+    const railAfterEnter = await a11yPanel.evaluate(() => ({
+      listenVisible: !document.getElementById('listen-view').classList.contains('hidden'),
+      current: document.querySelector('.app-rail [aria-current="page"]')?.dataset.view,
+    }));
+    await a11yPanel.keyboard.press('End');
+    const railAfterEnd = await a11yPanel.evaluate(() => document.activeElement?.dataset.view);
+    check('a11y: seta ↓ na barra lateral vai para a Escuta, Enter abre (aria-current) e End vai para a Ajuda',
+      railAfterArrow.focused === 'listen' && railAfterArrow.rulesVisible && railAfterEnter.listenVisible && railAfterEnter.current === 'listen'
+        && railAfterEnd === 'help', JSON.stringify({ railAfterArrow, railAfterEnter, railAfterEnd }));
+    await a11yPanel.click('.app-rail [data-view="rules"]');
+    // ←/→ nas etapas do editor trocam a etapa e levam o foco junto.
+    await a11yPanel.focus('.editor-steps [data-step="response"]');
+    await a11yPanel.keyboard.press('ArrowRight');
+    const stepAfterArrow = await a11yPanel.evaluate(() => ({
+      focused: document.activeElement?.dataset.step,
+      visiblePanel: document.querySelector('.editor-step-panel:not([hidden])')?.dataset.stepPanel,
+    }));
+    check('a11y: seta → nas etapas do editor abre a Sequência com o foco nela',
+      stepAfterArrow.focused === 'sequence' && stepAfterArrow.visiblePanel === 'sequence', JSON.stringify(stepAfterArrow));
+    await openEditorStep(a11yPanel, 'response');
 
     // Modo em 2×2 e Body em chips: sem rótulo cortado nem botão em duas linhas, em 1400 e 1100 px.
     const readEditorLayout = () => a11yPanel.evaluate(() => {
@@ -2934,13 +2979,13 @@ try {
     await historyPanel.screenshot({ path: path.join(screenshotDir, 'regra-uso.png') });
     check('uso: número discreto no item ("3×") com hoje, total e última vez no título', usageBadge.text === '3×'
       && usageBadge.title?.startsWith('3 hoje · 3 no total · última') && !usageBadge.neverBadge, JSON.stringify(usageBadge));
-    await historyPanel.select('#scope-filter', 'neverHit');
+    await selectRuleListFilter(historyPanel, 'neverHit');
     await delay(200);
     const neverHitTitles = await historyPanel.$$eval('#rule-list .rule-title', (titles) => titles.map((title) => title.textContent));
-    await historyPanel.select('#scope-filter', 'all');
+    await selectRuleListFilter(historyPanel, 'all');
     check('uso: filtro "Nunca agiram" mostra só a regra sem acertos', neverHitTitles.join() === 'nunca usada', JSON.stringify(neverHitTitles));
 
-    await historyPanel.click('.view-tabs .btn[data-view="settings"]');
+    await historyPanel.click('.app-rail .rail-item[data-view="settings"]');
     await delay(300);
     await historyPanel.click('#clear-rule-usage');
     await historyPanel.waitForSelector('dialog.app-dialog[open] [data-dialog-action="confirm"]', { timeout: 3000 });
@@ -2952,7 +2997,7 @@ try {
     check('uso: "Zerar contadores" nas Configurações confirma na janela própria (perigo) e apaga a contagem', clearUsageDialog.includes('btn-danger')
       && usageAfterClear === undefined && !badgeAfterClear, JSON.stringify({ clearUsageDialog, usageAfterClear, badgeAfterClear }));
 
-    await historyPanel.click('.view-tabs .btn[data-view="help"]');
+    await historyPanel.click('.app-rail .rail-item[data-view="help"]');
     await historyPanel.waitForSelector('#help-shortcuts-list li', { timeout: 3000 }).catch(() => undefined);
     // No headless o navegador não atribui as teclas sugeridas: a lista tem de bater com chrome.commands.getAll.
     const helpShortcuts = await historyPanel.evaluate(async () => ({
@@ -3084,6 +3129,135 @@ try {
       JSON.stringify({ nativeDialogs, dialogErrors }));
     await dialogPanel.close();
     await worker.evaluate(() => chrome.storage.local.remove('webhutt.groups'));
+    await setRules([]);
+  }
+
+  // ── Layout novo: barra lateral de ícones, editor em etapas, prévia ao vivo fixa, Modo 2×2 e barra de status ──
+  {
+    const layoutRule = makeRule({
+      name: 'layout novo', mode: 'mock', match: { url: `${origin}/api/data`, matchType: 'contains', methods: ['GET'] },
+      curl: { url: `${origin}/api/data`, method: 'GET', headers: [] },
+      response: { status: 201, headers: [], body: { type: 'replace', content: '{"user": {"name": "Bia"}, "price": 10}' } },
+    });
+    await setRules([layoutRule]);
+    const layoutPanel = await browser.newPage();
+    await layoutPanel.setViewport({ width: 1400, height: 900 });
+    const layoutErrors = [];
+    layoutPanel.on('pageerror', (e) => layoutErrors.push(e.message));
+    await layoutPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${layoutRule.id}`);
+    await layoutPanel.waitForSelector('.rule-editor .live-preview', { timeout: 3000 }).catch(() => undefined);
+    const readLayout = () => layoutPanel.evaluate(() => {
+      const box = (selector) => {
+        const rect = document.querySelector(selector)?.getBoundingClientRect();
+        return rect ? { left: Math.round(rect.left), right: Math.round(rect.right), top: Math.round(rect.top), bottom: Math.round(rect.bottom), width: Math.round(rect.width) } : null;
+      };
+      const rail = box('.app-rail');
+      const railItems = [...document.querySelectorAll('.app-rail .rail-item:not(.hidden)')];
+      const footer = document.querySelector('.status-bar');
+      const version = footer?.querySelector('.made-by-version');
+      const credit = footer?.querySelector('.made-by');
+      const versionRect = version?.getBoundingClientRect();
+      const creditRect = credit?.getBoundingClientRect();
+      return {
+        railWidth: rail?.width, railLeft: rail?.left,
+        railViews: railItems.map((item) => item.dataset.view).join(','),
+        railCurrent: document.querySelector('.app-rail [aria-current="page"]')?.dataset.view,
+        topTabs: document.querySelectorAll('.topbar [role="tab"], .view-tabs').length,
+        searchInTopbar: !!document.querySelector('.topbar #rule-search'),
+        steps: [...document.querySelectorAll('.editor-steps [data-step]')].map((tab) => tab.textContent.trim()).join('|'),
+        visiblePanels: [...document.querySelectorAll('.editor-step-panel')].filter((panel) => !panel.hidden).map((panel) => panel.dataset.stepPanel),
+        dots: [...document.querySelectorAll('.editor-steps [data-step]')].filter((tab) => tab.querySelector('.editor-step-dot')).map((tab) => tab.dataset.step),
+        headActions: [...document.querySelectorAll('.editor-head .editor-actions .btn')].map((button) => button.getAttribute('aria-label') || button.textContent.trim()),
+        stickyFooterActions: document.querySelectorAll('#editor-container .sticky-actions').length,
+        form: box('.editor-form'), preview: box('.live-preview'), head: box('.editor-head'),
+        previewPosition: getComputedStyle(document.querySelector('.live-preview')).position,
+        previewHasSend: !!document.querySelector('.live-preview .pm-send[data-shortcut="send"]'),
+        modeRows: new Set([...document.querySelectorAll('.editor-mode .mode-card')].map((b) => Math.round(b.getBoundingClientRect().top))).size,
+        modeColumns: new Set([...document.querySelectorAll('.editor-mode .mode-card')].map((b) => Math.round(b.getBoundingClientRect().left))).size,
+        activeModeBorder: getComputedStyle(document.querySelector('.editor-mode .mode-card.active')).borderTopColor,
+        statusItems: [...(footer?.querySelectorAll('.status-bar-item') ?? [])].map((item) => item.textContent.trim()),
+        footerAtBottom: footer ? Math.round(footer.getBoundingClientRect().bottom) === window.innerHeight : false,
+        version: version?.textContent, credit: credit?.textContent, creditHref: credit?.getAttribute('href'),
+        coffee: footer?.querySelector('.buy-coffee')?.textContent,
+        // Crédito "ao lado da versão": mesma linha, a versão logo à direita do crédito (nada entre os dois).
+        creditBesideVersion: !!(versionRect && creditRect && versionRect.left >= creditRect.right
+          && Math.abs((versionRect.top + versionRect.bottom) / 2 - (creditRect.top + creditRect.bottom) / 2) < 4 && versionRect.left - creditRect.right < 24),
+        pageOverflow: document.documentElement.scrollWidth > window.innerWidth,
+      };
+    });
+    const wide = await readLayout();
+    await layoutPanel.screenshot({ path: path.join(screenshotDir, 'layout-novo-1400.png') });
+    check('layout: barra lateral de ícones (76 px) com as áreas, Regras marcada e sem abas no topo; busca no topo',
+      wide.railWidth === 76 && wide.railLeft === 0 && wide.railViews === 'rules,listen,collections,sessions,log,settings,help'
+        && wide.railCurrent === 'rules' && wide.topTabs === 0 && wide.searchInTopbar, JSON.stringify(wide));
+    check('layout: editor em 5 etapas, só a Resposta aberta, ponto nas etapas configuradas e ações no cabeçalho (sem rodapé fixo)',
+      wide.steps === 'Quando|Requisição|Resposta|Sequência|Avançado' && wide.visiblePanels.join() === 'response'
+        && wide.dots.join() === 'when,response' && wide.stickyFooterActions === 0
+        && ['Salvar', 'Histórico', 'Duplicar', 'Comparar', 'Excluir'].every((label) => wide.headActions.some((action) => action.includes(label))),
+      JSON.stringify(wide));
+    check('layout: prévia ao vivo fixa (sticky) à direita do formulário, com o Enviar',
+      wide.previewPosition === 'sticky' && wide.previewHasSend && wide.preview.left >= wide.form.right
+        && Math.abs(wide.preview.top - wide.form.top) < 4, JSON.stringify({ form: wide.form, preview: wide.preview }));
+    check('layout: Modo em cartões 2×2 com o escolhido em borda laranja',
+      wide.modeRows === 2 && wide.modeColumns === 2 && wide.activeModeBorder === 'rgb(249, 115, 22)', JSON.stringify(wide));
+    check('layout: barra de status no rodapé com regras ativas, CDP e respostas alteradas; crédito "com ♥ de Starley - Mestre Jedi" ao lado da versão',
+      wide.footerAtBottom && wide.statusItems.some((item) => item.includes('regra(s) ativa(s)')) && wide.statusItems.some((item) => item.startsWith('CDP'))
+        && wide.statusItems.some((item) => item.includes('resposta(s) alterada(s)'))
+        && wide.version === `v${(await worker.evaluate(() => chrome.runtime.getManifest().version))}` && wide.credit?.includes('com ♥ de Starley - Mestre Jedi')
+        && wide.creditHref === 'https://github.com/StarleyDev' && wide.coffee === '☕ Um café?' && wide.creditBesideVersion && !wide.pageOverflow,
+      JSON.stringify(wide));
+
+    // Trocar de etapa não redesenha: o que foi digitado continua; a prévia segue visível em todas.
+    const previewVisibleByStep = {};
+    for (const step of ['when', 'request', 'response', 'sequence', 'advanced']) {
+      await openEditorStep(layoutPanel, step);
+      previewVisibleByStep[step] = await layoutPanel.evaluate(() => ({
+        panel: document.querySelector('.editor-step-panel:not([hidden])')?.dataset.stepPanel,
+        preview: !!document.querySelector('.live-preview')?.getClientRects().length,
+      }));
+      await layoutPanel.screenshot({ path: path.join(screenshotDir, `layout-novo-etapa-${step}.png`) });
+    }
+    check('layout: cada etapa mostra o próprio conteúdo (padrão em Quando, URL em Requisição, breakpoint em Avançado) com a prévia ao lado',
+      Object.entries(previewVisibleByStep).every(([step, state]) => state.panel === step && state.preview)
+        && await layoutPanel.evaluate(() => !!document.querySelector('[data-step-panel="when"] .pm-intercept')
+          && !!document.querySelector('[data-step-panel="request"] .pm-url')
+          && !!document.querySelector('[data-step-panel="advanced"] .breakpoint-rule-card')
+          && !!document.querySelector('[data-step-panel="advanced"] .cookies-ua-card')),
+      JSON.stringify(previewVisibleByStep));
+
+    // Prévia ao vivo: Enviar mostra o antes × depois e ele muda sozinho ao digitar no body (sem salvar nem redesenhar o formulário).
+    await openEditorStep(layoutPanel, 'response');
+    await layoutPanel.click('.live-preview .pm-send');
+    await layoutPanel.waitForSelector('.live-preview .rule-preview pre.diff', { timeout: 5000 }).catch(() => undefined);
+    const readPreviewDiff = () => layoutPanel.$$eval('.live-preview .rule-preview pre.diff > div', (lines) => lines.map((line) => `${line.className}|${line.textContent}`));
+    const diffBefore = await readPreviewDiff();
+    await layoutPanel.evaluate(() => {
+      const textarea = document.querySelector('[data-step-panel="response"] .template-chips-area ~ textarea');
+      textarea.focus();
+      textarea.value = '{"user": {"name": "Caio"}, "price": 10}';
+      textarea.dispatchEvent(new Event('input'));
+    });
+    await delay(500);
+    const diffAfter = await readPreviewDiff();
+    const focusAfterLiveUpdate = await layoutPanel.evaluate(() => document.activeElement?.tagName);
+    check('layout: prévia ao vivo atualiza o antes × depois a cada alteração, sem tirar o foco do campo',
+      diffBefore.some((line) => line.startsWith('diff-added') && line.includes('Bia'))
+        && diffAfter.some((line) => line.startsWith('diff-added') && line.includes('Caio')) && focusAfterLiveUpdate === 'TEXTAREA',
+      JSON.stringify({ diffBefore, diffAfter, focusAfterLiveUpdate }));
+
+    // 1100 px: tudo cabe sem rolagem lateral; Histórico/Duplicar/Comparar ficam só com ícone (com nome acessível).
+    await layoutPanel.setViewport({ width: 1100, height: 900 });
+    await delay(300);
+    const narrow = await readLayout();
+    const compactActions = await layoutPanel.evaluate(() => [...document.querySelectorAll('.editor-head .editor-actions .btn')]
+      .filter((button) => !button.querySelector('.editor-action-label')?.getClientRects().length && button.querySelector('.editor-action-label'))
+      .map((button) => button.getAttribute('aria-label')));
+    await layoutPanel.screenshot({ path: path.join(screenshotDir, 'layout-novo-1100.png') });
+    check('layout: em 1100 px sem rolagem lateral, barra lateral e rodapé mantidos, ações compactas com aria-label',
+      !narrow.pageOverflow && narrow.railWidth === 76 && narrow.creditBesideVersion && narrow.footerAtBottom
+        && compactActions.join() === 'Histórico,Duplicar,Comparar', JSON.stringify({ narrow, compactActions }));
+    check('layout: sem erros de JavaScript', layoutErrors.length === 0, layoutErrors.join(' | '));
+    await layoutPanel.close();
     await setRules([]);
   }
 
@@ -3229,12 +3403,13 @@ try {
   check('editor: alteração salva sozinha, sem perder o foco', autoSaved === 'depois' && autoSaveState.focused === 'INPUT'
     && autoSaveState.value === 'depois' && autoSaveState.status.includes('status-ok'), JSON.stringify({ autoSaved, autoSaveState }));
   // Padrão da URL só salva ao sair do campo (padrão pela metade não pode interceptar).
+  await openEditorStep(autoSavePanel, 'when');
   const patternInput = await autoSavePanel.$('.pm-intercept input[type="text"]');
   await patternInput.click({ clickCount: 3 });
   await patternInput.type('/api/novo-padrao');
   await delay(1600);
   const patternWhileTyping = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'][0].match.url);
-  await autoSavePanel.click('h3');
+  await autoSavePanel.click('.intercept-card h3');
   await delay(1600);
   const patternAfterBlur = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'][0].match.url);
   check('editor: padrão da URL só salva ao sair do campo', patternWhileTyping === '/api/autosave' && patternAfterBlur === '/api/novo-padrao',
@@ -3345,7 +3520,7 @@ try {
   }));
   check('UI: regra criada da escuta já vem preenchida', fromCapture.url?.includes('origem=escuta')
     && fromCapture.pattern === `${origin}/api/data` && fromCapture.body.includes('"Ana"'), JSON.stringify(fromCapture).slice(0, 200));
-  const [saveButton] = await ui.$$('xpath/.//div[contains(@class,"sticky-actions")]//button[contains(., "Criar regra")]');
+  const [saveButton] = await ui.$$('xpath/.//div[contains(@class,"editor-actions")]//button[contains(., "Criar regra")]');
   await saveButton.click();
   await delay(400);
   const savedRules = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules']);
@@ -3468,14 +3643,14 @@ try {
   await delay(500);
   const panelInEnglish = await ui.evaluate(async () => ({
     lang: document.documentElement.lang,
-    tabs: [...document.querySelectorAll('.view-tabs .btn:not(.hidden)')].map((b) => b.textContent.trim()),
+    tabs: [...document.querySelectorAll('.app-rail .rail-item:not(.hidden)')].map((b) => b.textContent.trim()),
     search: document.getElementById('rule-search').placeholder,
     credit: document.querySelector('.made-by')?.textContent,
     settingsTitle: document.querySelector('#settings-view h2')?.textContent,
     saved: (await chrome.storage.local.get('webhutt.language'))['webhutt.language'],
   }));
   check('idioma: painel troca para inglês na hora e salva a escolha', panelInEnglish.lang === 'en' && panelInEnglish.saved === 'en'
-    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Collections|Sessions|Log|Settings|Help' && panelInEnglish.search === 'Search (Ctrl+K)'
+    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Collections|Sessions|Log|Settings|Help' && panelInEnglish.search === 'Search rules…'
     && panelInEnglish.credit?.includes('with ♥ from Starley - Mestre Jedi') && panelInEnglish.settingsTitle === 'Settings',
     JSON.stringify(panelInEnglish));
   const popupInEnglish = await popupForLanguage.evaluate(() => ({
@@ -3551,7 +3726,7 @@ try {
   check('lista: largura continua depois de recarregar', (await readSidebarWidth()) === widenedWidth);
   await dragSidebarBy(-600);
   const narrowestWidth = await readSidebarWidth();
-  check('lista: não fica menor que a largura original', narrowestWidth === initialWidth && initialWidth === 340,
+  check('lista: não fica menor que a largura original', narrowestWidth === initialWidth && initialWidth === 300,
     JSON.stringify({ initialWidth, narrowestWidth }));
 
   check('config: sem erros de JavaScript', uiErrors.length === 0, uiErrors.join('; '));

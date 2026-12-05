@@ -8,11 +8,14 @@ import { createEmptyStreamMock } from '../shared/stream-mock';
 import { TEMPLATE_VARIABLES } from '../shared/template';
 import type { NetworkFailureReason, Rule, RuleEngine, RuleGroup, RuleMode } from '../shared/types';
 import { renderBodyActionEditor } from './body-action-editor';
-import { renderBreakpointCard, renderThrottleField } from './breakpoint-editor';
-import { renderResponseCookiesEditor } from './cookie-ua-editors';
+import { getThrottleHelp, renderBreakpointCard, renderThrottleField } from './breakpoint-editor';
+import { renderCookiesAndUserAgentCard } from './cookie-ua-editors';
 import { limitKvScrollAreas, restoreKvScrollPositions, saveKvScrollPositions } from './kv-scroll';
 import { renderHeadersEditor } from './list-editors';
-import { getScriptTestInput, getTestResponseBody, openRulePreview, renderRequestCard } from './request-card';
+import {
+  getScriptTestInput, getTestResponseBody, openRulePreview, renderInterceptCard, renderLivePreview, renderRequestCard,
+  type RequestCardCallbacks,
+} from './request-card';
 import { renderRequestChangesCard } from './request-changes-editor';
 import { renderSequenceCard } from './sequence-editor';
 import { renderStreamEditor } from './stream-editor';
@@ -121,10 +124,12 @@ function renderFailureEditor(draft: Rule, commitDraftChange: () => void, onValue
     onchange: (e: Event) => { draft.failureReason = (e.target as HTMLSelectElement).value as NetworkFailureReason; commitDraftChange(); },
   }, ...NETWORK_FAILURE_REASONS.map((value) =>
     createElement('option', { value, selected: value === reason }, t(FAILURE_REASON_LABEL_KEYS[value]))));
-  return createElement('div', { class: 'grid-2 editor-field-grid' },
-    renderField(t('editor.failureReason'), select,
-      draft.engine === 'page' ? t('editor.failurePageEngineHelp') : t('editor.failureCdpHelp')),
-    renderDelayField(draft, onValueChanged),
+  return createElement('div', { class: 'card stack' },
+    createElement('div', { class: 'grid-2 editor-field-grid' },
+      renderField(t('editor.failureReason'), select,
+        draft.engine === 'page' ? t('editor.failurePageEngineHelp') : t('editor.failureCdpHelp')),
+      renderDelayField(draft, onValueChanged),
+    ),
   );
 }
 
@@ -150,44 +155,50 @@ function renderTemplatesToggle(draft: Rule, commitDraftChange: () => void): HTML
   );
 }
 
-/** Modify e mock: status, atraso, headers e body da resposta. */
+/**
+ * Modify e mock: cartão Status | Atraso | Banda (com "só alterar quando" no modify), cartão dos
+ * headers e cartão do body (com as variáveis {{…}}), como no mockup.
+ */
 function renderResponseEditor(
   draft: Rule,
   commitDraftChange: () => void,
   onValueChanged: () => void,
   attachRuntimeVariables: (rule: Rule) => Rule,
-): HTMLElement {
-  return createElement('div', { class: 'stack editor-card-body' },
-    createElement('div', { class: 'grid-2 editor-field-grid' },
-      renderField('Status', createElement('input', {
-        type: 'number', class: 'mono', min: 100, max: 599, value: draft.response.status ?? '',
-        placeholder: draft.mode === 'mock' ? '200' : t('editor.statusOriginal'),
-        oninput: (e: Event) => {
-          const value = (e.target as HTMLInputElement).value;
-          draft.response.status = value === '' ? undefined : Number(value);
-          onValueChanged();
-        },
-      })),
-      renderDelayField(draft, onValueChanged),
-    ),
-    renderThrottleField(draft, { commitDraftChange, onValueChanged }),
-    draft.mode === 'modify'
-      ? renderField(t('editor.whenStatus'), createElement('input', {
-          type: 'text', class: 'mono', value: draft.response.whenStatus ?? '', placeholder: t('editor.whenStatusPlaceholder'),
+): HTMLElement[] {
+  return [
+    createElement('div', { class: 'card stack response-basics' },
+      createElement('div', { class: 'grid-3 editor-field-grid' },
+        renderField('Status', createElement('input', {
+          type: 'number', class: 'mono', min: 100, max: 599, value: draft.response.status ?? '',
+          placeholder: draft.mode === 'mock' ? '200' : t('editor.statusOriginal'),
           oninput: (e: Event) => {
             const value = (e.target as HTMLInputElement).value;
-            if (value.trim() === '') delete draft.response.whenStatus;
-            else draft.response.whenStatus = value;
+            draft.response.status = value === '' ? undefined : Number(value);
             onValueChanged();
           },
-        }), t('editor.whenStatusHelp'))
-      : null,
-    createElement('div', { class: 'stack editor-subsection' },
-      createElement('span', { class: 'editor-label' }, t('editor.headersTitle')),
+        })),
+        renderDelayField(draft, onValueChanged),
+        renderThrottleField(draft, { commitDraftChange, onValueChanged }),
+      ),
+      draft.response.throttleKbps ? createElement('span', { class: 'help' }, getThrottleHelp(draft)) : null,
+      draft.mode === 'modify'
+        ? renderField(t('editor.whenStatus'), createElement('input', {
+            type: 'text', class: 'mono', value: draft.response.whenStatus ?? '', placeholder: t('editor.whenStatusPlaceholder'),
+            oninput: (e: Event) => {
+              const value = (e.target as HTMLInputElement).value;
+              if (value.trim() === '') delete draft.response.whenStatus;
+              else draft.response.whenStatus = value;
+              onValueChanged();
+            },
+          }), t('editor.whenStatusHelp'))
+        : null,
+    ),
+    createElement('div', { class: 'card stack editor-subsection response-headers-card' },
+      createElement('h3', {}, t('editor.headersTitle')),
       renderHeadersEditor(draft.response.headers, 'response-headers', { onStructureChanged: commitDraftChange, onValueChanged }),
     ),
-    createElement('div', { class: 'stack editor-subsection' },
-      createElement('span', { class: 'editor-label' }, 'Body'),
+    createElement('div', { class: 'card stack editor-subsection response-body-card' },
+      createElement('h3', {}, 'Body'),
       renderBodyActionEditor({
         action: draft.response.body,
         noneLabel: draft.mode === 'mock' ? t('editor.bodyEmpty') : t('editor.bodyKeep'),
@@ -202,10 +213,9 @@ function renderResponseEditor(
         isGraphqlSchemaAllowed: draft.mode === 'mock',
         getScriptTestInput: () => getScriptTestInput(draft, 1, attachRuntimeVariables),
       }),
+      renderTemplatesToggle(draft, commitDraftChange),
     ),
-    renderResponseCookiesEditor(draft, { onStructureChanged: commitDraftChange, onValueChanged }),
-    renderTemplatesToggle(draft, commitDraftChange),
-  );
+  ];
 }
 
 /** Valor da opção "Domínio…" no select de escopo (não colide com ids de aba, que são números). */
@@ -328,20 +338,115 @@ function renderGroupEditor(draft: Rule, options: RuleEditorOptions, commitDraftC
   return renderField(t('editor.group'), select, help);
 }
 
+// ───────────────────────────── etapas do editor ─────────────────────────────
+
+/** Etapas do editor, na ordem das abas: Quando · Requisição · Resposta · Sequência · Avançado. */
+export type EditorStep = 'when' | 'request' | 'response' | 'sequence' | 'advanced';
+const EDITOR_STEPS: Array<{ value: EditorStep; labelKey: TranslationKey }> = [
+  { value: 'when', labelKey: 'editor.stepWhen' },
+  { value: 'request', labelKey: 'editor.stepRequest' },
+  { value: 'response', labelKey: 'editor.stepResponse' },
+  { value: 'sequence', labelKey: 'editor.stepSequence' },
+  { value: 'advanced', labelKey: 'editor.stepAdvanced' },
+];
+
+/** Etapa aberta por regra (preservada entre redesenhos e ao voltar para a regra). */
+const stepByRuleId = new Map<string, EditorStep>();
+
+function getEditorStep(draft: Rule, isNew: boolean): EditorStep {
+  // Regra nova sem URL começa pela requisição (colar a URL ou o cURL monta o resto); as outras, pela resposta.
+  return stepByRuleId.get(draft.id) ?? (isNew && !draft.match.url ? 'request' : 'response');
+}
+
+/** Etapas com algo configurado (o ponto laranja da aba). */
+function getConfiguredSteps(draft: Rule): Set<EditorStep> {
+  const configured = new Set<EditorStep>();
+  const match = draft.match;
+  if (match.url.trim() || match.graphqlOperation || match.bodyContains || match.hitLimit || match.probability
+    || match.requestHeaders?.some((c) => c.name.trim()) || match.queryParams?.some((c) => c.name.trim())) configured.add('when');
+  const request = draft.request;
+  if (request && (request.redirectUrl.trim() || request.headers.some((op) => op.name.trim())
+    || request.queryParams.some((op) => op.name.trim()) || request.body.type !== 'none')) configured.add('request');
+  const response = draft.response;
+  if (draft.mode !== 'modify' || response.status !== undefined || draft.delayMs > 0 || response.body.type !== 'none'
+    || response.headers.some((h) => h.name.trim()) || response.whenStatus || response.throttleKbps) configured.add('response');
+  if ((draft.sequence?.steps.length ?? 0) > 0 && draft.mode !== 'stream') configured.add('sequence');
+  if (draft.breakpoint || response.setCookies?.length || request?.cookies?.some((op) => op.name.trim()) || request?.userAgent?.trim()) {
+    configured.add('advanced');
+  }
+  return configured;
+}
+
+/** Abas das etapas (padrão tablist: setas ←/→ trocam, só a aberta entra no Tab). */
+function renderStepTabs(current: EditorStep, configured: Set<EditorStep>, onSelect: (step: EditorStep) => void): HTMLElement {
+  const nav = createElement('div', { class: 'editor-steps', role: 'tablist', 'aria-label': t('editor.stepsLabel') },
+    ...EDITOR_STEPS.map((step) => createElement('button', {
+      type: 'button', role: 'tab', class: `editor-step ${step.value === current ? 'active' : ''}`,
+      id: `editor-step-${step.value}`, 'aria-controls': `editor-step-panel-${step.value}`,
+      'aria-selected': String(step.value === current), tabindex: step.value === current ? '0' : '-1',
+      'data-step': step.value,
+      title: configured.has(step.value) ? t('editor.stepConfiguredTitle', { step: t(step.labelKey) }) : undefined,
+      onclick: () => onSelect(step.value),
+    },
+      t(step.labelKey),
+      configured.has(step.value) ? createElement('span', { class: 'editor-step-dot', 'aria-hidden': 'true' }) : null,
+    )),
+  );
+  nav.addEventListener('keydown', (e) => {
+    const index = EDITOR_STEPS.findIndex((step) => step.value === current);
+    const delta = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!delta && e.key !== 'Home' && e.key !== 'End') return;
+    e.preventDefault();
+    const nextIndex = e.key === 'Home' ? 0 : e.key === 'End' ? EDITOR_STEPS.length - 1 : (index + delta + EDITOR_STEPS.length) % EDITOR_STEPS.length;
+    onSelect(EDITOR_STEPS[nextIndex].value);
+    document.querySelector<HTMLElement>(`.editor-steps [data-step="${EDITOR_STEPS[nextIndex].value}"]`)?.focus();
+  });
+  return nav;
+}
+
+/** Rótulo de uma ação do cabeçalho que some em área estreita (fica o ícone). */
+function renderActionLabel(text: string): HTMLElement {
+  return createElement('span', { class: 'editor-action-label' }, text);
+}
+
+/** Espera entre a última tecla e o redesenho da prévia ao vivo. */
+const LIVE_PREVIEW_DELAY_MS = 250;
+
 /** Desenha o editor completo da regra em `container`. Mudanças vão direto para `draft`. */
 export function renderRuleEditor(container: HTMLElement, options: RuleEditorOptions): void {
-  const { draft, openTabs, onDraftChanged } = options;
+  const { draft, openTabs } = options;
   /** Só redesenha (troca de aba, resultado do envio): não marca a regra como alterada. */
   const redrawEditor = () => {
-    const scrollTop = container.scrollTop;
+    const body = container.querySelector<HTMLElement>('.editor-body');
+    const scrollTop = body?.scrollTop ?? 0;
     const listScrollPositions = saveKvScrollPositions(container);
     renderRuleEditor(container, options);
     restoreKvScrollPositions(container, listScrollPositions);
-    container.scrollTop = scrollTop;
+    const newBody = container.querySelector<HTMLElement>('.editor-body');
+    if (newBody) newBody.scrollTop = scrollTop;
   };
   const commitDraftChange = () => {
-    onDraftChanged();
+    options.onDraftChanged();
     redrawEditor();
+  };
+
+  // Prévia ao vivo: redesenha sozinha (com espera) a cada alteração digitada, sem tocar no formulário.
+  let livePreview: HTMLElement | undefined;
+  let livePreviewTimer: ReturnType<typeof setTimeout> | undefined;
+  const refreshLivePreview = () => {
+    clearTimeout(livePreviewTimer);
+    if (!livePreview?.isConnected || livePreview.contains(document.activeElement)) return;
+    const next = renderLivePreview(draft, requestCallbacks);
+    livePreview.replaceWith(next);
+    livePreview = next;
+  };
+  const onDraftChanged = () => {
+    options.onDraftChanged();
+    clearTimeout(livePreviewTimer);
+    livePreviewTimer = setTimeout(refreshLivePreview, LIVE_PREVIEW_DELAY_MS);
+  };
+  const requestCallbacks: RequestCardCallbacks = {
+    redrawEditor, commitDraftChange, onValueChanged: onDraftChanged, attachRuntimeVariables: options.attachRuntimeVariables, refreshLivePreview,
   };
 
   const engineHelp: Record<RuleEngine, string> = {
@@ -355,28 +460,51 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
     stream: t('editor.modeStreamHelp'),
   };
 
+  // "Comparar": abre o antes × depois da prévia ao vivo (envia antes, se preciso).
+  const showRulePreview = () => openRulePreview(draft, redrawEditor);
   // Regra ligada num grupo desligado não vale: o cabeçalho avisa, como a lista.
   const pausingGroup = options.groups.find((g) => g.id === draft.groupId && !g.enabled);
-  const header = createElement('div', { class: 'editor-title-bar' },
+  // Cabeçalho: liga/desliga, nome, salvamento automático e as ações da regra (antes no rodapé fixo).
+  // O nome vem primeiro no HTML (é o 1º campo do editor); o CSS põe o liga/desliga à esquerda.
+  const header = createElement('div', { class: 'editor-title-bar editor-head' },
     createElement('input', {
       type: 'text', class: 'editor-title-input', value: draft.name, placeholder: t('editor.ruleNamePlaceholder'),
+      'aria-label': t('editor.ruleNameLabel'),
       oninput: (e: Event) => { draft.name = (e.target as HTMLInputElement).value; onDraftChanged(); },
     }),
-    pausingGroup && draft.enabled
-      ? createElement('span', { class: 'badge badge-paused', title: t('panel.rulePausedByGroupTitle', { group: pausingGroup.name }) }, t('panel.rulePausedByGroup'))
-      : null,
-    createElement('label', { class: 'check editor-title-switch' },
+    createElement('label', { class: 'check editor-title-switch', title: t('editor.ruleEnabled') },
       createElement('label', { class: 'switch' },
         createElement('input', {
-          type: 'checkbox', checked: draft.enabled,
+          type: 'checkbox', checked: draft.enabled, 'aria-label': t('editor.ruleEnabled'),
           onchange: (e: Event) => { draft.enabled = (e.target as HTMLInputElement).checked; onDraftChanged(); },
         }),
         createElement('span'),
       ),
-      t('editor.ruleEnabled'),
+    ),
+    pausingGroup && draft.enabled
+      ? createElement('span', { class: 'badge badge-paused', title: t('panel.rulePausedByGroupTitle', { group: pausingGroup.name }) }, t('panel.rulePausedByGroup'))
+      : null,
+    createElement('div', { class: 'editor-actions' },
+      // Preenchido pelo salvamento automático do painel (salvo às…, falta algo…).
+      createElement('span', { id: 'autosave-status', class: 'small muted autosave-status', role: 'status' },
+        options.isNew ? t('editor.autoSaveNewHint') : t('editor.autoSaveHint')),
+      createElement('button', { class: 'btn btn-primary', title: t('editor.saveTitle'), onclick: options.onSave },
+        createIcon(options.isNew ? 'plus' : 'check'), ` ${options.isNew ? t('editor.createRule') : t('editor.save')}`),
+      // Em área estreita estes três ficam só com o ícone (o nome continua no aria-label).
+      !options.isNew && options.onShowHistory && createElement('button', {
+        class: 'btn', 'data-action': 'rule-history', title: t('history.buttonTitle'), 'aria-label': t('history.button'),
+        onclick: options.onShowHistory,
+      }, createIcon('history'), renderActionLabel(t('history.button'))),
+      !options.isNew && createElement('button', { class: 'btn', 'aria-label': t('editor.duplicate'), onclick: options.onDuplicate },
+        createIcon('copy'), renderActionLabel(t('editor.duplicate'))),
+      createElement('button', {
+        class: 'btn editor-compare-button', title: t('editor.compareTitle'), 'aria-label': t('editor.compare'), onclick: showRulePreview,
+      }, createIcon('panel'), renderActionLabel(t('editor.compare'))),
+      !options.isNew && createElement('button', { class: 'btn btn-danger', onclick: options.onDelete }, createIcon('trash'), ` ${t('editor.delete')}`),
     ),
   );
 
+  // ── Quando: padrão, condições, teste do padrão e onde/como (grupo, escopo, motor) ──
   const general = createElement('div', { class: 'card stack' },
     createElement('h3', {}, t('editor.whereAndHow')),
     createElement('div', { class: 'grid-3 editor-where-grid' },
@@ -394,77 +522,86 @@ export function renderRuleEditor(container: HTMLElement, options: RuleEditorOpti
     ),
   );
 
-  // "Comparar": abre a prévia antes × depois do card da requisição (envia antes, se preciso).
-  const showRulePreview = () => openRulePreview(draft, redrawEditor);
-  const response = createElement('div', { class: 'card stack' },
-    createElement('div', { class: 'editor-card-head' },
-      createElement('h3', {}, t('editor.responseTitle')),
-      createElement('button', { type: 'button', class: 'editor-link-button', title: t('editor.compareTitle'), onclick: showRulePreview },
-        createIcon('panel'), ` ${t('editor.compare')}`),
+  // ── Resposta: Modo em cartões 2×2 e o editor do modo ──
+  const modeCard = createElement('div', { class: 'card stack editor-mode' },
+    createElement('h3', {}, t('editor.mode')),
+    renderModeCards(
+      [
+        { value: 'modify', label: t('editor.modeModify'), description: t('editor.modeModifyShort'), title: modeHelp.modify },
+        { value: 'mock', label: t('editor.modeMock'), description: t('editor.modeMockShort'), title: modeHelp.mock },
+        { value: 'fail', label: t('editor.modeFail'), description: t('editor.modeFailShort'), title: modeHelp.fail },
+        { value: 'stream', label: t('editor.modeStream'), description: t('editor.modeStreamShort'), title: t('editor.modeStreamTitle') },
+      ],
+      draft.mode,
+      (mode) => {
+        draft.mode = mode;
+        if (mode === 'fail') draft.failureReason ??= 'failed';
+        if (mode === 'stream') draft.stream ??= createEmptyStreamMock();
+        commitDraftChange();
+      },
     ),
-    createElement('div', { class: 'stack editor-mode' },
-      createElement('span', { class: 'editor-label' }, t('editor.mode')),
-      renderModeCards(
-        [
-          { value: 'modify', label: t('editor.modeModify'), description: t('editor.modeModifyShort'), title: modeHelp.modify },
-          { value: 'mock', label: t('editor.modeMock'), description: t('editor.modeMockShort'), title: modeHelp.mock },
-          { value: 'fail', label: t('editor.modeFail'), description: t('editor.modeFailShort'), title: modeHelp.fail },
-          { value: 'stream', label: t('editor.modeStream'), description: t('editor.modeStreamShort'), title: t('editor.modeStreamTitle') },
-        ],
-        draft.mode,
-        (mode) => {
-          draft.mode = mode;
-          if (mode === 'fail') draft.failureReason ??= 'failed';
-          if (mode === 'stream') draft.stream ??= createEmptyStreamMock();
-          commitDraftChange();
-        },
-      ),
-      createElement('span', { class: 'help' }, modeHelp[draft.mode]),
-    ),
-    draft.mode === 'stream'
-      ? renderStreamEditor(draft, { commitDraftChange, onValueChanged: onDraftChanged })
-      : draft.mode === 'fail'
-        ? renderFailureEditor(draft, commitDraftChange, onDraftChanged)
-        : renderResponseEditor(draft, commitDraftChange, onDraftChanged, options.attachRuntimeVariables),
+    createElement('span', { class: 'help' }, modeHelp[draft.mode]),
   );
+  const responseParts: HTMLElement[] = draft.mode === 'stream'
+    ? [createElement('div', { class: 'card stack' }, renderStreamEditor(draft, { commitDraftChange, onValueChanged: onDraftChanged }))]
+    : draft.mode === 'fail'
+      ? [renderFailureEditor(draft, commitDraftChange, onDraftChanged)]
+      : renderResponseEditor(draft, commitDraftChange, onDraftChanged, options.attachRuntimeVariables);
 
-  const actions = createElement('div', { class: 'sticky-actions editor-actions' },
-    createElement('button', { class: 'btn btn-primary', title: t('editor.saveTitle'), onclick: options.onSave }, createIcon(options.isNew ? 'plus' : 'check'), ` ${options.isNew ? t('editor.createRule') : t('editor.save')}`),
-    !options.isNew && createElement('button', { class: 'btn', onclick: options.onDuplicate }, createIcon('copy'), ` ${t('editor.duplicate')}`),
-    !options.isNew && options.onShowHistory && createElement('button', {
-      class: 'btn', 'data-action': 'rule-history', title: t('history.buttonTitle'), onclick: options.onShowHistory,
-    }, createIcon('history'), ` ${t('history.button')}`),
-    createElement('button', { class: 'btn editor-compare-button', title: t('editor.compareTitle'), onclick: showRulePreview }, createIcon('panel'), ` ${t('editor.compare')}`),
-    // Preenchido pelo salvamento automático do painel (salvo às…, falta algo…).
-    createElement('span', { id: 'autosave-status', class: 'small muted autosave-status' }, options.isNew ? t('editor.autoSaveNewHint') : t('editor.autoSaveHint')),
-    createElement('div', { class: 'grow' }),
-    !options.isNew && createElement('button', { class: 'btn btn-danger', onclick: options.onDelete }, createIcon('trash'), ` ${t('editor.delete')}`),
-  );
+  // ── Sequência (WebSocket/SSE não tem sequência de respostas) ──
+  const sequenceCard = draft.mode === 'stream' ? null : renderSequenceCard(draft, {
+    commitDraftChange, onValueChanged: onDraftChanged,
+    getSampleText: () => getTestResponseBody(draft.id), sampleLabel: t('editor.sampleResponse'),
+    getScriptTestInput: (hitCount) => getScriptTestInput(draft, hitCount, options.attachRuntimeVariables),
+  });
+  // Na etapa própria o bloco já abre (recolhido ele só mostraria o título).
+  if (sequenceCard instanceof HTMLDetailsElement) sequenceCard.open = true;
 
+  const stepContents: Record<EditorStep, Array<HTMLElement | null>> = {
+    when: [renderInterceptCard(draft, requestCallbacks, { priority: options.priority }), general],
+    request: [
+      renderRequestCard(draft, requestCallbacks),
+      draft.mode === 'modify'
+        ? renderRequestChangesCard(draft, { commitDraftChange, onValueChanged: onDraftChanged })
+        : createElement('div', { class: 'card help' }, t('editor.requestChangesModifyOnly')),
+    ],
+    response: [modeCard, ...responseParts],
+    sequence: [sequenceCard ?? createElement('div', { class: 'card help' }, t('editor.sequenceStreamNote'))],
+    advanced: [
+      renderBreakpointCard(draft, { commitDraftChange, onValueChanged: onDraftChanged }),
+      renderCookiesAndUserAgentCard(draft, { commitDraftChange, onValueChanged: onDraftChanged }),
+    ],
+  };
+
+  // Todas as etapas ficam no DOM (só a aberta aparece): trocar de etapa não redesenha nem perde o que foi digitado.
+  const panels = EDITOR_STEPS.map((step) => {
+    const panel = createElement('section', {
+      class: 'editor-step-panel stack', role: 'tabpanel', id: `editor-step-panel-${step.value}`,
+      'aria-labelledby': `editor-step-${step.value}`, 'data-step-panel': step.value,
+    }, ...stepContents[step.value]);
+    panel.hidden = step.value !== getEditorStep(draft, options.isNew);
+    return panel;
+  });
+  let stepTabs: HTMLElement;
+  const selectStep = (step: EditorStep) => {
+    stepByRuleId.set(draft.id, step);
+    const tabs = renderStepTabs(step, getConfiguredSteps(draft), selectStep);
+    stepTabs.replaceWith(tabs);
+    stepTabs = tabs;
+    panels.forEach((panel) => { panel.hidden = panel.dataset.stepPanel !== step; });
+    limitKvScrollAreas(container);
+  };
+  stepTabs = renderStepTabs(getEditorStep(draft, options.isNew), getConfiguredSteps(draft), selectStep);
+
+  livePreview = renderLivePreview(draft, requestCallbacks);
   container.replaceChildren(
-    createElement('div', { class: 'editor' },
-      header,
-      // Em área larga vira duas colunas: a resposta real (Enviar) fica ao lado do mock/patch.
-      createElement('div', { class: 'editor-split' },
-        createElement('div', { class: 'editor-column editor-column-request' },
-          renderRequestCard(draft, {
-            redrawEditor, commitDraftChange, onValueChanged: onDraftChanged, attachRuntimeVariables: options.attachRuntimeVariables,
-          }, { priority: options.priority }),
-        ),
-        createElement('div', { class: 'editor-column editor-column-response' },
-          draft.mode === 'modify' ? renderRequestChangesCard(draft, { commitDraftChange, onValueChanged: onDraftChanged }) : null,
-          response,
-          // WebSocket/SSE não tem sequência de respostas.
-          draft.mode === 'stream' ? null : renderSequenceCard(draft, {
-            commitDraftChange, onValueChanged: onDraftChanged,
-            getSampleText: () => getTestResponseBody(draft.id), sampleLabel: t('editor.sampleResponse'),
-            getScriptTestInput: (hitCount) => getScriptTestInput(draft, hitCount, options.attachRuntimeVariables),
-          }),
-          renderBreakpointCard(draft, { commitDraftChange, onValueChanged: onDraftChanged }),
-        ),
+    createElement('div', { class: 'editor rule-editor' },
+      createElement('div', { class: 'editor-top' }, header, stepTabs),
+      // O formulário da etapa à esquerda e a prévia ao vivo fixa à direita (desce para baixo em tela estreita).
+      createElement('div', { class: 'editor-body' },
+        createElement('div', { class: 'editor-form' }, ...panels),
+        livePreview,
       ),
-      general,
-      actions,
     ),
   );
   // Listas longas (headers, operações) mostram 6 linhas e rolam o resto: mede antes da pintura.
