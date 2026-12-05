@@ -156,6 +156,7 @@ pede (*Enviar* no card de requisição).
   mascarados no cURL copiado, no HAR da Escuta, no cURL das regras exportadas e no Log. A página
   continua recebendo os dados originais. Liga e desliga no botão **LGPD** do cabeçalho, em
   Configurações ou com `Alt+L`.
+- **Permissões só quando usadas.** *Código JS* (`offscreen`) e injeções JS (`userScripts`) são permissões opcionais: o navegador pede na primeira vez que você clica em **Permitir** no editor, e **Configurações → Permissões** mostra, concede ou revoga cada uma.
 
 ## Ajuda
 

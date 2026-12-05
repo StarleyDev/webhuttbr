@@ -3,8 +3,11 @@
  * manda o código para a sandbox, embutida num documento offscreen criado sob demanda.
  * Serve aos dois motores: o CDP chama direto; o motor página pede pelo content script
  * (`runRuleScript`), mandando só o id da regra: o código não passa pelo mundo da página.
+ * O offscreen é permissão opcional: sem ela o código não roda e a regra segue com a resposta
+ * original, com "permissão necessária" no Log.
  */
 import { t } from '../shared/i18n';
+import { hasOptionalPermission, watchOptionalPermissionChanges } from '../shared/optional-permissions';
 import { buildPageRulesPayload } from '../shared/page-rules';
 import { resolveRuleForHit } from '../shared/response-sequence';
 import { type ScriptArgumentsInput, SCRIPT_TIMEOUT_MS, buildScriptArguments, convertScriptOutcome } from '../shared/script-action';
@@ -39,12 +42,12 @@ function ensureOffscreenDocument(): Promise<void> {
   return offscreenCreation;
 }
 
-/** Fecha o offscreen que não respondeu; o próximo pedido cria outro. */
-async function closeUnresponsiveOffscreenDocument(): Promise<void> {
+/** Fecha o offscreen (não respondeu ou a permissão saiu); o próximo pedido cria outro. */
+async function closeOffscreenDocument(): Promise<void> {
   try {
     if (await hasOffscreenDocument()) await chrome.offscreen.closeDocument();
   } catch {
-    // Já fechado.
+    // Já fechado (ou a API sumiu com a permissão).
   }
 }
 
@@ -54,7 +57,7 @@ async function runScriptInOffscreen(code: string, input: ScriptArgumentsInput): 
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<ScriptOutcome>((resolve) => {
     timer = setTimeout(() => {
-      void closeUnresponsiveOffscreenDocument();
+      void closeOffscreenDocument();
       resolve({ ok: false, error: 'timeout', isTimeout: true });
     }, SCRIPT_TIMEOUT_MS + OFFSCREEN_RESPONSE_GRACE_MS);
   });
@@ -72,6 +75,7 @@ async function runScriptInOffscreen(code: string, input: ScriptArgumentsInput): 
  * tempo esgotado): quem chama segue com a resposta original.
  */
 export async function runBodyScript(code: string, input: ScriptArgumentsInput): Promise<ScriptResult> {
+  if (!(await hasOptionalPermission('offscreen'))) throw new Error(t('permissions.scriptMissingError'));
   return convertScriptOutcome(await runScriptInOffscreen(code, input));
 }
 
@@ -95,3 +99,11 @@ export async function runRuleScriptForTab(tabId: number, run: RuleScriptRunReque
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
 }
+
+// Permissão revogada: fecha a sandbox (sem a permissão o documento não pode mais ser usado).
+// Concedida: nada a preparar, o próximo código cria o offscreen sob demanda.
+watchOptionalPermissionChanges(({ permission, isGranted }) => {
+  if (permission !== 'offscreen' || isGranted) return;
+  offscreenCreation = undefined;
+  void closeOffscreenDocument();
+});

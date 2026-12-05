@@ -9,9 +9,11 @@ import { FILE_BODY_MAX_BYTES, type FileBodyAction, formatByteSize, getBase64Byte
 import { getCurrentLanguage, t } from '../shared/i18n';
 import { createIcon } from '../shared/icons';
 import { type ScriptArgumentsInput, SCRIPT_EXAMPLE, SCRIPT_TIMEOUT_MS } from '../shared/script-action';
+import { getCachedOptionalPermission, requestOptionalPermission } from '../shared/optional-permissions';
 import { isJsonTextIgnoringTemplates, TEMPLATE_VARIABLES } from '../shared/template';
 import type { BodyAction, ScriptResult } from '../shared/types';
 import { renderJsonPathPicker } from './json-path-picker';
+import { renderPermissionNotice } from './permission-notice';
 import { type ListEditorCallbacks, renderJsonPatchEditor } from './list-editors';
 import { runScriptInPanelSandbox } from './script-sandbox';
 
@@ -325,6 +327,10 @@ function renderScriptEditor(action: Extract<BodyAction, { type: 'script' }>, opt
     action.code = textarea.value;
     onValueChanged();
   });
+  // Sem a permissão opcional "offscreen" a regra salva, mas o código não roda: explica e oferece "Permitir".
+  const permissionNotice = getCachedOptionalPermission('offscreen') === false
+    ? renderPermissionNotice({ permission: 'offscreen', titleKey: 'permissions.scriptNoticeTitle', textKey: 'permissions.scriptNoticeText' })
+    : null;
   const status = createElement('span', { class: 'small script-test-status' });
   const output = createElement('pre', { class: 'code script-test-output', style: 'max-height: 260px' });
   output.hidden = true;
@@ -333,6 +339,11 @@ function renderScriptEditor(action: Extract<BodyAction, { type: 'script' }>, opt
     type: 'button', class: 'btn btn-primary script-test-button', disabled: !testInput,
     title: testInput ? t('editor.scriptTestTitle') : t('editor.scriptTestNoSample'),
     onclick: async () => {
+      // O teste roda na sandbox do painel (não precisa da permissão), mas o clique é o gesto para
+      // pedi-la: com o aviso à vista, quem testa já sabe para que serve. Pede antes de qualquer await.
+      if (getCachedOptionalPermission('offscreen') === false) {
+        void requestOptionalPermission('offscreen'); // concedida: o aviso some sozinho
+      }
       const input = options.getScriptTestInput?.();
       if (!input) return;
       if (!action.code.trim()) {
@@ -366,6 +377,7 @@ function renderScriptEditor(action: Extract<BodyAction, { type: 'script' }>, opt
   }, t('editor.scriptInsertExample'));
   return createElement('div', { class: 'stack script-editor' },
     createElement('div', { class: 'help' }, t('editor.scriptIntro')),
+    permissionNotice,
     textarea,
     createElement('div', { class: 'row wrap' }, testButton, exampleButton, status),
     testInput ? null : createElement('div', { class: 'help muted small' }, t('editor.scriptTestNoSample')),

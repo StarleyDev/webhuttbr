@@ -31,7 +31,7 @@ export const HELP_SECTIONS: HelpSection[] = [
   },
   {
     id: 'script', icon: 'braces', tone: 'incoming', titleKey: 'help.scriptTitle', paragraphKeys: ['help.scriptText'],
-    itemKeys: ['help.scriptContract', 'help.scriptTest', 'help.scriptIsolation'],
+    itemKeys: ['help.scriptContract', 'help.scriptTest', 'help.scriptIsolation', 'help.scriptPermission'],
   },
   {
     id: 'editor', icon: 'circle-check', tone: 'outgoing', titleKey: 'help.editorTitle', paragraphKeys: ['help.editorText'],
@@ -59,7 +59,7 @@ export const HELP_SECTIONS: HelpSection[] = [
   },
   {
     id: 'injections', icon: 'code', tone: 'incoming', titleKey: 'help.injectionsTitle', paragraphKeys: ['help.injectionsText'],
-    itemKeys: ['help.injectionsCss', 'help.injectionsJs', 'help.injectionsUserScripts', 'help.injectionsData'],
+    itemKeys: ['help.injectionsCss', 'help.injectionsJs', 'help.injectionsPermission', 'help.injectionsUserScripts', 'help.injectionsData'],
   },
   {
     id: 'listen', icon: 'radio', tone: 'incoming', titleKey: 'help.listenTitle', paragraphKeys: ['help.listenText'],

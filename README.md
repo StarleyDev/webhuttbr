@@ -156,6 +156,7 @@ request card).
 - **LGPD mask (on by default).** CPF numbers, Bearer/JWT tokens and credential headers are masked in
   copied cURL, the Listen HAR, exported rules' cURL and the Log. The page still receives the original
   data. Toggle it with the **LGPD** button in the header, in Settings or with `Alt+L`.
+- **Permissions only when used.** *JS code* (`offscreen`) and JS injections (`userScripts`) are optional permissions: the browser asks the first time you click **Allow** in the editor, and **Settings → Permissions** shows, grants or revokes each one.
 
 ## Help
 

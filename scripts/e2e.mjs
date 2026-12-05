@@ -1219,6 +1219,58 @@ try {
   await worker.evaluate(() => chrome.storage.session.remove('webhutt.editorDraft'));
   await setRules([]);
 
+  /** Permissão opcional concedida? (offscreen = Código JS; userScripts = injeções JS) */
+  const hasOptionalPermission = (name) => worker.evaluate((n) => chrome.permissions.contains({ permissions: [n] }), name);
+
+  // ── Permissões opcionais: sem "offscreen" o Código JS não roda e a resposta segue original ──
+  {
+    const startStates = { offscreen: await hasOptionalPermission('offscreen'), userScripts: await hasOptionalPermission('userScripts') };
+    check('permissões: offscreen e userScripts são opcionais (começam sem conceder)', !startStates.offscreen && !startStates.userScripts,
+      JSON.stringify(startStates));
+    const noPermissionCode = "return { trocado: true }";
+    const readPermissionError = async (ruleName) => {
+      const hits = await worker.evaluate(async () => (await chrome.storage.session.get('webhutt.hitLog'))['webhutt.hitLog'] ?? []);
+      return hits.find((hit) => hit.ruleName === ruleName)?.change?.scriptError ?? '';
+    };
+    for (const engine of ['page', 'cdp']) {
+      const ruleName = `script sem permissão ${engine}`;
+      await setRules([makeRule({ name: ruleName, engine, match: { url: '/api/data?sem-permissao', matchType: 'contains', methods: [] },
+        response: { headers: [], body: { type: 'script', code: noPermissionCode } } })]);
+      if (engine === 'page') await pageB.reload();
+      await delay(engine === 'page' ? 300 : 800);
+      const body = await pageB.evaluate(() => fetch('/api/data?sem-permissao=1').then((r) => r.json()));
+      await delay(300);
+      const scriptError = await readPermissionError(ruleName);
+      // O service worker do headless fala inglês (como as outras mensagens de erro do código).
+      check(`${engine}: Código JS sem a permissão segue com a resposta original e o Log diz "permissão necessária"`,
+        body.user?.name === 'Ana' && body.trocado === undefined && /^(Permissão necessária|Permission required)/.test(scriptError), JSON.stringify({ body, scriptError }));
+    }
+    // Editor: o aviso explica e o "Permitir" faz o pedido nativo no clique (o headless aceita sozinho).
+    const permissionRule = makeRule({ name: 'código JS sem permissão', match: { url: '/api/data', matchType: 'contains', methods: [] },
+      response: { headers: [], body: { type: 'script', code: noPermissionCode } } });
+    await setRules([permissionRule]);
+    const permissionPanel = await browser.newPage();
+    await permissionPanel.setViewport({ width: 1400, height: 1100 });
+    const permissionPanelErrors = [];
+    permissionPanel.on('pageerror', (e) => permissionPanelErrors.push(e.message));
+    await permissionPanel.goto(`chrome-extension://${extensionId}/panel.html?rule=${permissionRule.id}`);
+    await delay(500);
+    const isScriptNoticeShown = await permissionPanel.$('.permission-notice[data-permission="offscreen"]') !== null;
+    check('UI/código JS: sem a permissão, o editor mostra o aviso com "Permitir"', isScriptNoticeShown);
+    if (isScriptNoticeShown) {
+      const scriptNotice = await permissionPanel.$('.permission-notice[data-permission="offscreen"]');
+      await scriptNotice.scrollIntoView();
+      await scriptNotice.screenshot({ path: path.join(screenshotDir, 'editor-codigo-js-permissao.png') });
+      await permissionPanel.click('.permission-notice[data-permission="offscreen"] .permission-notice-allow');
+      await delay(600);
+    }
+    const isScriptNoticeGone = await permissionPanel.$('.permission-notice[data-permission="offscreen"]') === null;
+    check('UI/código JS: "Permitir" concede a permissão e o aviso some', await hasOptionalPermission('offscreen') && isScriptNoticeGone);
+    check('UI/permissão: sem erros de JavaScript', permissionPanelErrors.length === 0, permissionPanelErrors.join(' | '));
+    await permissionPanel.close();
+    await setRules([]);
+  }
+
   // ── Código JS na resposta: sandbox (offscreen) nos dois motores, erro e tempo esgotado ──
   {
     const filterCode = [
@@ -1422,6 +1474,17 @@ try {
     await delay(400);
     await injPanel.evaluate(() => [...document.querySelectorAll('.injection-row')].find((row) => row.textContent.includes('Flag no localStorage'))?.click());
     await delay(300);
+    // Primeiro a permissão opcional "userScripts" (aviso com "Permitir"); depois a chave do navegador.
+    const jsNotices = await injPanel.evaluate(() => ({
+      permission: !!document.querySelector('.permission-notice[data-permission="userScripts"]'),
+      steps: !!document.querySelector('.injection-blocked'),
+    }));
+    check('injeção/JS: sem a permissão opcional, o editor mostra o aviso com "Permitir" (antes do passo a passo)',
+      jsNotices.permission && !jsNotices.steps, JSON.stringify(jsNotices));
+    await injPanel.screenshot({ path: path.join(screenshotDir, 'painel-injecao-js-permissao.png') });
+    await injPanel.click('.permission-notice[data-permission="userScripts"] .permission-notice-allow');
+    await delay(600);
+    check('injeção/JS: "Permitir" concede a permissão userScripts', await hasOptionalPermission('userScripts'));
     const isNoticeShown = await injPanel.$('.injection-blocked') !== null;
     check('injeção/JS: sem "Permitir scripts de usuário", o editor mostra o aviso com o passo a passo', isNoticeShown);
     await injPanel.screenshot({ path: path.join(screenshotDir, 'painel-injecao-js-bloqueada.png') });
@@ -1871,6 +1934,61 @@ try {
     await editorPanel.close();
     await slowPage.close();
     await setRules([]);
+  }
+
+  // ── Permissões opcionais nas Configurações: status, revogar e conceder de novo ──
+  {
+    const settingsPanel = await browser.newPage();
+    await settingsPanel.setViewport({ width: 1400, height: 1100 });
+    const settingsPanelErrors = [];
+    settingsPanel.on('pageerror', (e) => settingsPanelErrors.push(e.message));
+    await settingsPanel.goto(`chrome-extension://${extensionId}/panel.html`);
+    await delay(400);
+    await settingsPanel.click('.view-tabs .btn[data-view="settings"]');
+    await delay(400);
+    const readPermissionRows = () => settingsPanel.$$eval('#permissions-settings .permission-row', (rows) => rows.map((row) => ({
+      permission: row.dataset.permission, status: row.querySelector('.permission-status')?.textContent, button: row.querySelector('.permission-toggle')?.textContent,
+    })));
+    const grantedRows = await readPermissionRows();
+    check('permissões/Configurações: lista offscreen e userScripts como concedidas',
+      grantedRows.map((row) => `${row.permission}:${row.status}:${row.button}`).join() === 'offscreen:Concedida:Revogar,userScripts:Concedida:Revogar',
+      JSON.stringify(grantedRows));
+    await (await settingsPanel.$('#permissions-settings')).screenshot({ path: path.join(screenshotDir, 'configuracoes-permissoes.png') });
+    // Uma injeção JS registrada, para ver o service worker desfazer e refazer o registro com a permissão.
+    const permissionInjection = {
+      id: 'injecao-permissao', name: 'Permissão', enabled: true, match: { url: '/page?perm=', matchType: 'contains' }, kind: 'js',
+      code: 'window.__perm = 1;', runAt: 'document_idle', createdAt: Date.now(), updatedAt: Date.now(),
+    };
+    await worker.evaluate((i) => chrome.storage.local.set({ 'webhutt.injections': [i] }), permissionInjection);
+    await delay(500);
+    // Sem a permissão, o getScripts lança na hora ("not available in this context").
+    const readUserScriptIds = () => worker.evaluate(async () => {
+      try {
+        return (await chrome.userScripts.getScripts()).map((script) => script.id);
+      } catch {
+        return 'sem API';
+      }
+    });
+    const idsBeforeRevoke = await readUserScriptIds();
+    await settingsPanel.click('#permissions-settings .permission-row[data-permission="userScripts"] .permission-toggle');
+    await delay(600);
+    const revokedRow = (await readPermissionRows()).find((row) => row.permission === 'userScripts');
+    const idsAfterRevoke = await readUserScriptIds();
+    check('permissões/userScripts: revogar desfaz os registros', Array.isArray(idsBeforeRevoke) && idsBeforeRevoke.includes('webhuttbr-injection-injecao-permissao')
+      && (idsAfterRevoke === 'sem API' || idsAfterRevoke.length === 0), JSON.stringify({ idsBeforeRevoke, idsAfterRevoke }));
+    check('permissões/Configurações: "Revogar" tira a permissão e o status muda',
+      !(await hasOptionalPermission('userScripts')) && revokedRow?.status === 'Não concedida' && revokedRow?.button === 'Conceder', JSON.stringify(revokedRow));
+    await settingsPanel.click('#permissions-settings .permission-row[data-permission="userScripts"] .permission-toggle');
+    await delay(600);
+    const regrantedRow = (await readPermissionRows()).find((row) => row.permission === 'userScripts');
+    const idsAfterGrant = await readUserScriptIds();
+    check('permissões/userScripts: conceder de novo sincroniza os scripts', Array.isArray(idsAfterGrant)
+      && idsAfterGrant.includes('webhuttbr-injection-injecao-permissao'), JSON.stringify(idsAfterGrant));
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.injections': [] }));
+    check('permissões/Configurações: "Conceder" pede de novo no clique', await hasOptionalPermission('userScripts') && regrantedRow?.status === 'Concedida',
+      JSON.stringify(regrantedRow));
+    check('permissões/Configurações: sem erros de JavaScript', settingsPanelErrors.length === 0, settingsPanelErrors.join(' | '));
+    await settingsPanel.close();
   }
 
   // HAR do DevTools → mocks num grupo novo desligado; editor com lista longa rola depois de 6 linhas.

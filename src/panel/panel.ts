@@ -65,6 +65,7 @@ import {
   closeInjectionEditor, initInjectionsView, isInjectionEditorOpen, redrawInjectionEditor, renderInjectionSection, saveInjectionDraftNow,
 } from './injections-view';
 import { convertImportedDataToInjection } from '../shared/injection-validation';
+import { getCachedOptionalPermission, getOptionalPermissionStates, isRuleUsingScript, requestOptionalPermission } from '../shared/optional-permissions';
 
 /** Formato do arquivo exportado (o identificador antigo continua, para importar exportações anteriores). */
 const EXPORT_FORMAT = 'webhutt-rules';
@@ -786,6 +787,9 @@ function trimEmptyEntries(rule: Rule): Rule {
 
 async function saveDraft(): Promise<void> {
   if (!draft) return;
+  // Código JS sem a permissão opcional: o clique em Salvar é o gesto para pedi-la (antes de qualquer
+  // await). A regra salva de qualquer jeito; sem a permissão, só o código não roda.
+  if (isRuleUsingScript(draft) && getCachedOptionalPermission('offscreen') === false) void requestOptionalPermission('offscreen');
   const rule = trimEmptyEntries(draft);
   const errors = getRuleValidationErrors(rule);
   if (errors.length > 0) {
@@ -1306,7 +1310,10 @@ async function initPanel(): Promise<void> {
   }
   insertIconsFromDataAttributes();
   getElementById('made-by').replaceWith(createMadeByCredit());
-  [rules, groups, openTabs, activeEnvironment] = await Promise.all([getRules(), getGroups(), getOpenTabs(), getActiveEnvironment()]);
+  // Junto, o cache das permissões opcionais: o editor desenha os avisos sem esperar.
+  [rules, groups, openTabs, activeEnvironment] = await Promise.all([
+    getRules(), getGroups(), getOpenTabs(), getActiveEnvironment(), getOptionalPermissionStates(),
+  ]);
   await initPrivacyMask();
   renderPrivacyToggle();
   getElementById('privacy-toggle').addEventListener('click', () => void toggleSensitiveDataMaskFromPanel());
