@@ -2,6 +2,10 @@
 
 All notable changes to WebHuttBr. Versions follow the `version` in `src/static/manifest.json`.
 
+## Unreleased
+
+- **Recordings:** save the Listen traffic as a named recording, turn it into an offline replay (mock group with recorded status/headers/body, call sequences, body matching and strict offline mode) or compare two recordings (only in one, status, timing, JSON shape and headers; Markdown export); compare environments side by side for a Listen or Collections request.
+
 ## 0.4.0 — 2026-12-05
 
 - **New layout:** icon side rail (collapsible), rule editor in steps (When / Request / Response / Sequence / Advanced) with actions in its header, fixed live preview, Mode in a single compact row, status bar footer, and every side pane resizable (drag, keyboard, double-click resets; widths remembered).

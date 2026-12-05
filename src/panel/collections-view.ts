@@ -21,6 +21,7 @@ import {
   HTTP_METHODS, executeCurlRequest, getRequestPartTabs, isHttpUrl, renderRequestPartContent, renderResponsePartContent,
   renderResponseSummary, renderTabs, type RequestPartTab, type ResponsePartTab,
 } from './http-request-editor';
+import { openEnvironmentCompareDialog } from './environment-compare-dialog';
 import { limitKvScrollAreas, restoreKvScrollPositions, saveKvScrollPositions } from './kv-scroll';
 import { getMaskedToastSuffix, isSensitiveDataMaskEnabled } from './privacy-mask';
 import { createCopyAsButton } from './copy-as-menu';
@@ -537,6 +538,10 @@ function renderCollectionEditor(): void {
       class: 'btn btn-primary', title: t('collections.createRuleTitle'), onclick: () => createRuleFromSavedRequest(saved, state),
     }, createIcon('wand'), ` ${t('collections.createRule')}`),
     createElement('button', { class: 'btn', onclick: () => void duplicateSavedRequest(collection.id, saved) }, createIcon('copy'), ` ${t('editor.duplicate')}`),
+    createElement('button', {
+      class: 'btn', title: t('envCompare.buttonTitle'), 'data-action': 'compare-environments',
+      onclick: () => void openEnvironmentCompareDialog(structuredClone(request)),
+    }, createIcon('columns', { tone: 'incoming' }), ` ${t('envCompare.button')}`),
     createElement('span', { id: 'collection-autosave-status', class: 'small muted autosave-status' },
       dirtyCollectionIds.size ? t('collections.autoSaving') : t('collections.autoSaveHint')),
     createElement('div', { class: 'grow' }),

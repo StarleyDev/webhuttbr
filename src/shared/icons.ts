@@ -27,6 +27,8 @@ import {
   ExternalLink,
   // Barra de ícones recolhível (panel-layout.ts)
   PanelLeftClose, PanelLeftOpen,
+  // Gravações: replay offline e comparar capturas/ambientes (recordings-view.ts, environment-compare-dialog.ts)
+  Archive, GitCompare, Columns2, Play,
 } from 'lucide';
 
 const ICONS = {
@@ -99,6 +101,10 @@ const ICONS = {
   flag: Flag,
   'panel-left-close': PanelLeftClose,
   'panel-left-open': PanelLeftOpen,
+  archive: Archive,
+  'git-compare': GitCompare,
+  columns: Columns2,
+  play: Play,
 } satisfies Record<string, IconNode>;
 
 export type IconName = keyof typeof ICONS;
