@@ -1813,4 +1813,7 @@ export const en: Record<TranslationKey, string> = {
   'panel.filterLess': 'Fewer filters',
   'help.editorLayout': 'Layout: the panel areas sit in the icon bar on the left (↑/↓ move, Enter opens); the rules search sits at the top. The editor has five steps (When, Request, Response, Sequence, Advanced; the orange dot marks what is set up), the rule actions in its header and the Live preview pinned to the right (on narrow screens it moves below the form). The footer shows active rules, CDP, paused requests and changed responses.',
   'crud.previewNote': 'In-memory mock on: this preview does not simulate the routes or the stored data. Use "Show current data" in the Response step or make the call on the page.',
+  'promo.githuttbrKicker': 'From the same author',
+  'promo.githuttbrText': 'A Git client for macOS, Windows and Linux: commit graph, line-by-line staging, rebase, worktrees and pull requests from GitHub, GitLab and Azure DevOps, with a UI that shows you git instead of hiding it.',
+  'promo.githuttbrLink': 'Discover GitHuttBr',
 };

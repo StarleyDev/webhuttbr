@@ -6,6 +6,7 @@ import { createElement, getElementById } from '../shared/dom';
 import { t } from '../shared/i18n';
 import { createIcon } from '../shared/icons';
 import { HELP_SECTIONS, type HelpSection } from '../shared/help-sections';
+import { createGitHuttBrPromoCard } from './githuttbr-promo';
 
 /** Seção cuja lista é montada na hora com os atalhos atuais (chrome.commands). */
 const SHORTCUTS_SECTION_ID = 'shortcuts';
@@ -73,6 +74,7 @@ export function renderHelpView(): void {
       createElement('div', { class: 'help-content stack' },
         createElement('h2', { class: 'row', style: 'gap: 8px' }, createIcon('help', { size: 16, tone: 'ref' }), t('help.title')),
         createElement('p', { class: 'muted' }, t('help.subtitle')),
+        createGitHuttBrPromoCard(),
         ...HELP_SECTIONS.map(renderHelpSection),
       ),
     ),

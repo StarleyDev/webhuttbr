@@ -1811,6 +1811,9 @@ export const ptBR = {
   'panel.filterLess': 'Menos filtros',
   'help.editorLayout': 'Layout: as áreas do painel ficam na barra de ícones à esquerda (↑/↓ andam, Enter abre); a busca de regras fica no topo. O editor tem cinco etapas (Quando, Requisição, Resposta, Sequência, Avançado; o ponto laranja marca o que está configurado), as ações da regra no cabeçalho e a Prévia ao vivo fixa à direita (em tela estreita ela desce para baixo do formulário). O rodapé mostra regras ativas, CDP, pausas e respostas alteradas.',
   'crud.previewNote': 'Mock com memória ligado: esta prévia não simula as rotas nem os dados guardados. Use "Ver dados atuais" na etapa Resposta ou faça a chamada na página.',
+  'promo.githuttbrKicker': 'Do mesmo autor',
+  'promo.githuttbrText': 'Um cliente Git para macOS, Windows e Linux: grafo de commits, staging por linha, rebase, worktrees e pull requests do GitHub, GitLab e Azure DevOps, numa interface que mostra o git em vez de escondê-lo.',
+  'promo.githuttbrLink': 'Conhecer o GitHuttBr',
 } as const;
 
 export type TranslationKey = keyof typeof ptBR;

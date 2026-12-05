@@ -21,6 +21,8 @@ import {
   Bug, TextSearch,
   // Personas e feature flags
   Users, Flag,
+  // Divulgação do GitHuttBr na Ajuda
+  ExternalLink,
 } from 'lucide';
 
 const ICONS = {
@@ -59,6 +61,7 @@ const ICONS = {
   send: Send,
   settings: Settings,
   share: Share2,
+  'external-link': ExternalLink,
   shield: Shield,
   'shield-check': ShieldCheck,
   square: Square,

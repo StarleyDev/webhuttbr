@@ -2471,3 +2471,25 @@ dialog.json-types-dialog::backdrop { background: rgb(0 0 0 / 55%); }
 .json-types-controls .field { min-width: 180px; }
 pre.code.json-types-output { margin: 0; max-height: min(52vh, 460px); overflow: auto; white-space: pre; tab-size: 2; font-size: 12px; }
 pre.code.json-types-output:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ───── Divulgação do GitHuttBr (Ajuda) ───── */
+.githuttbr-promo {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  border-color: color-mix(in srgb, #6366f1 45%, var(--border));
+  background: linear-gradient(135deg, color-mix(in srgb, #6366f1 12%, var(--bg-elevated)), var(--bg-elevated) 70%);
+}
+.githuttbr-promo-logo { flex: none; width: 56px; height: 56px; }
+.githuttbr-promo-text { flex: 1; gap: 2px; min-width: 0; }
+.githuttbr-promo-text h3 { margin: 0; font-size: 15px; }
+.githuttbr-promo-text h3 span { color: #818cf8; }
+.githuttbr-promo-text p { margin: 2px 0 0; }
+.githuttbr-promo-kicker { text-transform: uppercase; letter-spacing: 0.06em; font-size: 10.5px; }
+.githuttbr-promo-link { flex: none; gap: 6px; }
+@media (max-width: 720px) {
+  .githuttbr-promo { flex-wrap: wrap; }
+}
+.help-content .card.githuttbr-promo { flex-direction: row; align-items: center; text-align: left; }
+.help-content .githuttbr-promo-text h3 { text-transform: none; letter-spacing: normal; font-size: 16px; color: var(--text); }
+.help-content a.githuttbr-promo-link { text-decoration: none; }
