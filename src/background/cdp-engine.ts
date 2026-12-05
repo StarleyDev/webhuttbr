@@ -127,6 +127,21 @@ function buildFetchPatterns(rules: Rule[]): FetchRequestPattern[] {
 }
 
 /**
+ * Outro recurso que precisa do debugger em certas abas (viagem no tempo pelo CDP): diz quais abas
+ * e é avisado quando o debugger conecta numa delas (para aplicar o que é dele).
+ */
+export interface ExtraCdpTabs {
+  getTabIds(): Promise<number[]>;
+  onAttached(tabId: number): Promise<void>;
+}
+
+let extraCdpTabs: ExtraCdpTabs = { getTabIds: async () => [], onAttached: async () => undefined };
+
+export function setExtraCdpTabs(provider: ExtraCdpTabs): void {
+  extraCdpTabs = provider;
+}
+
+/**
  * Abas que deveriam estar com o debugger: as das regras CDP (todas, se houver regra global; as de
  * página no domínio, se houver regra de domínio) e as da escuta no modo completo. Atualiza o cache
  * de URL das abas no caminho.
@@ -134,8 +149,9 @@ function buildFetchPatterns(rules: Rule[]): FetchRequestPattern[] {
 async function getDesiredTabIds(rules: Rule[], rulesEnabled: boolean, listenState: ListenState): Promise<Set<number>> {
   const cdpRules = rulesEnabled ? rules.filter((r) => r.enabled && r.engine === 'cdp' && r.mode !== 'stream') : [];
   const isListeningCdp = listenState.active && listenState.engine === 'cdp';
+  const extraTabIds = new Set(await extraCdpTabs.getTabIds());
   const desired = new Set<number>();
-  if (cdpRules.length === 0 && !isListeningCdp) return desired;
+  if (cdpRules.length === 0 && !isListeningCdp && extraTabIds.size === 0) return desired;
 
   const tabs = await chrome.tabs.query({});
   for (const tab of tabs) {
@@ -145,7 +161,7 @@ async function getDesiredTabIds(rules: Rule[], rulesEnabled: boolean, listenStat
     if (!isDebuggableUrl(tab.url ?? tab.pendingUrl)) continue;
     const tabId = tab.id;
     const hasRuleForTab = cdpRules.some((r) => isRuleApplicableToTab(r, tabId, pageUrl));
-    if (hasRuleForTab || isListeningOnTab(listenState, tabId, 'cdp')) desired.add(tabId);
+    if (hasRuleForTab || isListeningOnTab(listenState, tabId, 'cdp') || extraTabIds.has(tabId)) desired.add(tabId);
   }
   return desired;
 }
@@ -184,7 +200,9 @@ async function runCdpReconciliation(): Promise<void> {
       const isListening = isListeningOnTab(listenState, tabId, 'cdp');
       const signature = JSON.stringify({ patterns, isListening });
       if (attachedTabIds.has(tabId) && patternsSignatureByTab.get(tabId) === signature) continue;
+      const wasAttached = attachedTabIds.has(tabId);
       await attachDebuggerToTab(tabId);
+      if (!wasAttached) await extraCdpTabs.onAttached(tabId).catch(() => undefined);
       // Fetch.enable de novo substitui os padrões anteriores; sem padrões, nada é pausado.
       if (patterns.length > 0) await sendCdpCommand(tabId, 'Fetch.enable', { patterns });
       else await sendCdpCommand(tabId, 'Fetch.disable').catch(() => undefined);

@@ -71,6 +71,7 @@ Tudo abaixo está pronto, testado de ponta a ponta num navegador de verdade, e n
 | **Prévia antes de salvar** | *Com a regra aplicada* compara a resposta real com o que a página vai receber: status original → novo, atraso e o body linha a linha (respeita a sequência e o *Só alterar quando*). Fechou o painel sem salvar? O rascunho volta ao reabrir. `Ctrl+S` salva, `Ctrl+Enter` envia. |
 | **Regras que falham com segurança** | Uma regra que não consegue ser aplicada deixa passar a resposta original — regra quebrada nunca quebra o site. |
 | **Injetar JS e CSS nas páginas** | Trechos que rodam em toda página cuja URL casa com um padrão — ligar uma feature flag no `localStorage`, esconder um banner, preencher um formulário de teste. O CSS entra nas abas abertas na hora e sai ao desligar; o JavaScript roda na página pela API de scripts de usuário do Chrome (ligue *Permitir scripts de usuário* nos detalhes da extensão — o editor mostra como). Mesmos grupos, exportadas junto com as regras. |
+| **Viagem no tempo por aba** | Força outra **data e hora** (congelada ou andando a partir de um instante; atalhos *+1 dia*, *+30 dias*, *fim do mês*, *véspera do horário de verão*), outro **fuso** (IANA, ex.: `America/Manaus`) e outro **idioma** (`navigator.language`, padrão do `Intl`, `Accept-Language`) só numa aba — pelo cartão do popup ou pela aba do painel, com presets salvos. O badge mostra ⏱; some quando a aba fecha. O motor Completo garante desde antes de qualquer script em qualquer página; o Página, em https/localhost. |
 
 ### Dois motores, três escopos
 

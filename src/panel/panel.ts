@@ -65,6 +65,7 @@ import {
   createMaskedDataNotice, getMaskedToastSuffix, initPrivacyMask, isSensitiveDataMaskEnabled, toggleSensitiveDataMask, watchSensitiveDataMaskChanges,
 } from './privacy-mask';
 import { renderHelpView } from './help-view';
+import { initTimeTravelView, redrawTimeTravelView } from './time-travel-view';
 import { initSidebarResizer } from './sidebar-resizer';
 import { initSettingsView, renderSettingsView } from './settings-view';
 import { initEnvironmentSelector, renderEnvironmentSelector } from './environment-selector';
@@ -97,7 +98,7 @@ const EXPORT_FORMAT = 'webhutt-rules';
 const EXPORT_VERSION = 2;
 const NO_GROUP_KEY = '';
 
-type PanelView = 'rules' | 'listen' | 'log' | 'settings' | 'help' | 'collections' | 'sessions' | 'pauses';
+type PanelView = 'rules' | 'listen' | 'log' | 'settings' | 'help' | 'collections' | 'sessions' | 'pauses' | 'timeTravel';
 
 /** Colunas da tabela do log (guarda a chave, não o texto: o idioma pode mudar com o painel aberto). */
 const LOG_COLUMN_KEYS: TranslationKey[] = [
@@ -1205,6 +1206,7 @@ function switchView(view: PanelView): void {
   setSessionsViewVisible(view === 'sessions');
   getElementById('collections-view').classList.toggle('hidden', view !== 'collections');
   if (view !== 'collections') flushCollectionsAutoSave();
+  getElementById('time-travel-view').classList.toggle('hidden', view !== 'timeTravel');
   if (view === 'log') void renderLog();
   const params = new URLSearchParams(location.search);
   if (view === 'rules') params.delete('view');
@@ -1493,7 +1495,7 @@ async function showPanelTarget(params: URLSearchParams, options: { isInitialLoad
     return;
   }
   if (view === 'listen' || view === 'log' || view === 'settings' || view === 'help' || view === 'collections' || view === 'sessions'
-    || view === 'pauses') {
+    || view === 'pauses' || view === 'timeTravel') {
     switchView(view);
     if (options.isInitialLoad) renderEmptyEditor();
     return;
@@ -1565,6 +1567,7 @@ function redrawPanelInCurrentLanguage(): void {
   void renderSettingsView();
   renderHelpView();
   redrawBreakpointView();
+  redrawTimeTravelView();
 }
 
 /** Botão-escudo "LGPD" do cabeçalho: verde com a máscara ligada; o título explica o estado. */
@@ -1730,6 +1733,7 @@ async function initPanel(): Promise<void> {
   void initBreakpointView({ showPausesView: () => switchView('pauses') });
   // Sem await: o layout da aba é montado na hora; só o estado da gravação chega depois.
   void initSessionsView();
+  initTimeTravelView();
   await initCollectionsView({ onCreateRule: (partial) => void openNewRuleFromPartial(partial, 'collections.ruleFromRequest') });
   void refreshLogTabCount();
   void getListenState().then((state) => setListenTabRecording(state.active));

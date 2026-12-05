@@ -21,6 +21,8 @@ export const BRIDGE_EVENTS = {
   scriptRunRequested: `${prefix}:script-run-requested`,
   /** ISOLATED → MAIN: resultado do código JS (body/status/headers ou o erro). */
   scriptRunCompleted: `${prefix}:script-run-completed`,
+  /** ISOLATED → MAIN: viagem no tempo desta aba (`{ config }`, null = desligada). */
+  timeTravelUpdated: `${prefix}:time-travel-updated`,
 } as const;
 
 interface OriginalBridgeApis {

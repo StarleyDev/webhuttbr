@@ -14,6 +14,7 @@ import {
   startSessionRecording, stopSessionRecording, stopSessionRecordingOnClosedTab,
 } from './session-recorder';
 import './page-injections';
+import { getPageTimeTravelForTab } from './time-travel';
 import './commands';
 import './first-run';
 import { startServiceWorkerLanguageSync } from './service-worker-language';
@@ -36,8 +37,11 @@ async function sendListenStateToTabs(state: ListenState): Promise<void> {
 
 /** `pageUrl`: URL da página de topo (enviada pelo content script; senão, a da aba). */
 async function getPageRulesForTab(tabId: number, pageUrl: string | undefined): Promise<PageRulesPayload> {
-  const [rules, settings, listenState] = await Promise.all([getCachedRules(), getCachedSettings(), getCachedListenState()]);
-  return buildPageRulesPayload(tabId, rules, settings, listenState, pageUrl);
+  const [rules, settings, listenState, timeTravel] = await Promise.all([
+    getCachedRules(), getCachedSettings(), getCachedListenState(), getPageTimeTravelForTab(tabId),
+  ]);
+  const payload = buildPageRulesPayload(tabId, rules, settings, listenState, pageUrl);
+  return timeTravel ? { ...payload, timeTravel } : payload;
 }
 
 /**

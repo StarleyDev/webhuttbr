@@ -71,6 +71,7 @@ Everything below is built, tested end to end in a real browser, and in the exten
 | **Preview before saving** | *With the rule applied* compares the real response with what the page will receive: original status → new, delay and the body line by line (honors the sequence and *Only when the server responds*). Closed the panel without saving? The draft comes back when you reopen it. `Ctrl+S` saves, `Ctrl+Enter` sends. |
 | **Rules that fail safe** | A rule that cannot be applied lets the original response through — a broken rule never breaks the site. |
 | **Inject JS and CSS into pages** | Snippets that run on every page whose URL matches a pattern — turn on a `localStorage` feature flag, hide a banner, fill in a test form. CSS applies to open tabs right away and leaves when turned off; JavaScript runs in the page through Chrome's user scripts API (turn on *Allow User Scripts* in the extension details — the editor shows how). Same groups, exported with the rules. |
+| **Time travel per tab** | Force another **date and time** (frozen or running from an instant; shortcuts *+1 day*, *+30 days*, *end of month*, *eve of a DST change*), **time zone** (IANA, e.g. `America/Manaus`) and **language** (`navigator.language`, `Intl` defaults, `Accept-Language`) on one tab only — from the popup card or the panel tab, with saved presets. The badge shows ⏱; it goes away when the tab closes. The Full engine guarantees it before any script on any page; Page does so on https/localhost. |
 
 ### Two engines, three scopes
 

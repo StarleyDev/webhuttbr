@@ -34,6 +34,9 @@ export const STORAGE_KEYS = {
   welcomeDismissed: 'webhutt.welcomeDismissed', // local — true (a boas-vindas da instalação já foi fechada; ausente = ainda não)
   releaseNotesVersion: 'webhutt.releaseNotesVersion', // local — string (versão com a faixa "Novidades" pendente; ausente = nenhuma)
   trafficAssertions: 'webhutt.trafficAssertions', // local — TrafficAssertion[] (asserções da escuta, na ordem da lista)
+  timeTravelByTab: 'webhutt.timeTravelByTab', // session — TimeTravelByTab (viagem no tempo ligada, por id da aba; sai quando a aba fecha)
+  timeTravelPresets: 'webhutt.timeTravelPresets', // local — TimeTravelPreset[] (configurações salvas da viagem no tempo, na ordem da lista)
+  timeTravelCdpScripts: 'webhutt.timeTravelCdpScripts', // session — Record<string, string> (id do script do Page.addScriptToEvaluateOnNewDocument, por id da aba)
 } as const;
 
 export const DEFAULT_LISTEN_STATE: ListenState = { active: false, scope: { type: 'global' }, engine: 'page' };
