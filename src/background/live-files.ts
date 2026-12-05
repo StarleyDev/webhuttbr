@@ -12,11 +12,11 @@ import { FILE_BODY_MAX_BYTES } from '../shared/file-body';
 import { getLiveFileErrorKind, getLiveFileIdOfResponse } from '../shared/live-file';
 import { getLiveFileStatuses, saveLiveFileStatus } from '../shared/live-file-status';
 import { getLiveFileHandle, getLiveFilePermission } from '../shared/live-file-handles';
-import { buildPageRulesPayload } from '../shared/page-rules';
+import { getPageEngineRuleForTab } from '../shared/page-rules';
 import { resolveRuleForHit } from '../shared/response-sequence';
 import type { LiveFileContent, LiveFileErrorKind, LiveFileStatus } from '../shared/types';
-import { getCachedListenState } from './capture-recorder';
-import { getCachedRules, getCachedSettings } from './rules-cache';
+import { getCachedRules } from './rules-cache';
+import { getCachedTabPageUrl } from './tab-page-urls';
 
 interface CachedLiveFile {
   size: number;
@@ -109,9 +109,9 @@ export async function refreshLiveFileNow(fileId: string): Promise<LiveFileStatus
  * chamada; o handle e o id do arquivo nunca saem do service worker.
  */
 export async function getLiveFileContentForTab(tabId: number, ruleId: string, hitCount: number): Promise<LiveFileContent | null> {
-  const [rules, settings, listenState] = await Promise.all([getCachedRules(), getCachedSettings(), getCachedListenState()]);
-  const isRuleForTab = buildPageRulesPayload(tabId, rules, settings, listenState).rules.some((rule) => rule.id === ruleId);
-  const rule = isRuleForTab ? rules.find((r) => r.id === ruleId) : undefined;
+  // Com a URL da página: sem ela, regra com escopo de domínio não vale e o motor servia a cópia guardada.
+  const [rules, pageUrl] = await Promise.all([getCachedRules(), getCachedTabPageUrl(tabId)]);
+  const rule = getPageEngineRuleForTab(rules, ruleId, tabId, pageUrl);
   if (!rule) return null;
   const fileId = getLiveFileIdOfResponse(resolveRuleForHit(rule, Math.max(1, Math.floor(hitCount))));
   return fileId ? getLiveFileContent(fileId) : null;

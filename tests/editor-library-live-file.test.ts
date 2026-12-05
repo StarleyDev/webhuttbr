@@ -5,6 +5,7 @@ import {
   attachLibraryResponsesToRules, convertImportedDataToLibraryEntries, convertLibraryReferencesToCopies, countLibraryEntryUsage,
   createLibraryEntry, filterLibraryEntries, getLibraryEntryIdsUsedByRule, getLibraryEntryProblems, mergeLibraryHeaders, parseLibraryTags,
 } from '../src/shared/response-library';
+import { getPageEngineRuleForTab } from '../src/shared/page-rules';
 import { resolveRuleForHit } from '../src/shared/response-sequence';
 import { convertImportedDataToRule, getRuleValidationErrors } from '../src/shared/rule-validation';
 import { createEmptyRule } from '../src/shared/storage';
@@ -151,6 +152,16 @@ describe('arquivo local sempre atualizado', () => {
     expect(applyLiveFileContent(fileRule, null)).toBe(fileRule);
     // Arquivo sem tipo (extensão desconhecida): fica o tipo da cópia.
     expect(applyLiveFileContent(fileRule, { name: 'x', mimeType: '', dataBase64: '', lastModified: 1 }).response.body).toMatchObject({ mimeType: 'application/json' });
+  });
+
+  it('acha a regra do motor página que vale na aba, inclusive com escopo de domínio', () => {
+    const pageRule = { ...fileRule, id: 'r-dominio', engine: 'page' as const, scope: { type: 'domain' as const, pattern: 'localhost:4200' } };
+    const rules = [pageRule, { ...fileRule, id: 'r-cdp', engine: 'cdp' as const }];
+    expect(getPageEngineRuleForTab(rules, 'r-dominio', 7, 'http://localhost:4200/home')?.id).toBe('r-dominio');
+    expect(getPageEngineRuleForTab(rules, 'r-dominio', 7, 'http://outro.com/')).toBeUndefined();
+    expect(getPageEngineRuleForTab(rules, 'r-dominio', 7, undefined)).toBeUndefined();
+    expect(getPageEngineRuleForTab(rules, 'r-cdp', 7, 'http://localhost:4200/')).toBeUndefined();
+    expect(getPageEngineRuleForTab([{ ...pageRule, enabled: false }], 'r-dominio', 7, 'http://localhost:4200/')).toBeUndefined();
   });
 
   it('tipo do erro a partir da exceção do navegador', () => {

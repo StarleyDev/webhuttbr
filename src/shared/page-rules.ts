@@ -69,6 +69,14 @@ export function isListeningOnTabInAnyEngine(state: ListenState, tabId: number): 
 }
 
 /**
+ * A regra do motor página que vale nesta aba (a mesma conta do `buildPageRulesPayload`). `pageUrl` é
+ * a URL da página de topo: sem ela, regra com escopo de domínio nunca vale.
+ */
+export function getPageEngineRuleForTab(rules: Rule[], ruleId: string, tabId: number, pageUrl: string | undefined): Rule | undefined {
+  return rules.find((r) => r.id === ruleId && r.enabled && r.engine === 'page' && isRuleApplicableToTab(r, tabId, pageUrl));
+}
+
+/**
  * O que o content script MAIN recebe: regras do motor página da aba e se deve gravar o tráfego.
  * `rules` precisa já vir com o estado dos grupos e o ambiente ativo aplicados (applyGroupStateToRules).
  * `pageUrl` é a URL da página de topo: só com ela entram as regras de escopo por domínio.
