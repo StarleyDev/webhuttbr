@@ -27,6 +27,8 @@ const entryPoints = {
   'traffic-search-worker': 'src/traffic-search/traffic-search-worker.ts',
   // Viagem no tempo pelo motor CDP: o service worker embrulha com a configuração (Page.addScriptToEvaluateOnNewDocument).
   'time-travel-page': 'src/content/time-travel-cdp.ts',
+  // Aba "WebHuttBr" no DevTools: a página do devtools_page só cria o painel (panel.html preso à aba).
+  devtools: 'src/devtools/devtools.ts',
 };
 
 /** @type {esbuild.BuildOptions} */

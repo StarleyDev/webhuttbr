@@ -105,6 +105,10 @@ export const HELP_SECTIONS: HelpSection[] = [
     itemKeys: ['help.featureFlagsProviders', 'help.featureFlagsUse', 'help.featureFlagsLimits'],
   },
   {
+    id: 'devtools', icon: 'activity', tone: 'incoming', titleKey: 'help.devtoolsTitle', paragraphKeys: ['help.devtoolsText'],
+    itemKeys: ['help.devtoolsPanel', 'help.devtoolsAnalytics', 'help.devtoolsJwt'],
+  },
+  {
     id: 'request', icon: 'clipboard-paste', tone: 'incoming', titleKey: 'help.requestTitle', paragraphKeys: ['help.requestText'],
     itemKeys: ['help.requestCurl', 'help.requestSend', 'help.requestTest', 'help.requestCurlToRule', 'help.requestCopyAs'],
   },

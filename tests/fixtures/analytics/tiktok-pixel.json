@@ -1,0 +1,1 @@
+{"event":"CompletePayment","event_id":"evt-1","timestamp":"2026-12-05T12:00:00.000Z","context":{"pixel":{"code":"CABCDEF1234567890"},"page":{"url":"https://loja.exemplo.com/checkout/sucesso","referrer":"https://loja.exemplo.com/"},"user":{"anonymous_id":"anon-123","email":"9f86d081884c7d659a2feaa0c55ad015"}},"properties":{"value":129.9,"currency":"BRL","content_id":"SKU-1"}}

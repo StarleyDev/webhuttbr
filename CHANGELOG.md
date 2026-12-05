@@ -2,6 +2,10 @@
 
 All notable changes to WebHuttBr. Versions follow the `version` in `src/static/manifest.json`.
 
+## Unreleased
+
+- **Inspection:** WebHuttBr tab inside DevTools (Listen and rules bound to the inspected tab), analytics inspector in Listen (GA4, Universal Analytics, GTM, Meta Pixel, Segment, TikTok, LinkedIn, Mixpanel, Amplitude) and JWT decoding with expired / other-claim / unsigned token rules.
+
 ## 0.4.0 — 2026-12-05
 
 - **New layout:** icon side rail (collapsible), rule editor in steps (When / Request / Response / Sequence / Advanced) with actions in its header, fixed live preview, Mode in a single compact row, status bar footer, and every side pane resizable (drag, keyboard, double-click resets; widths remembered).

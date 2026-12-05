@@ -150,6 +150,8 @@
         <span class="listen-count" id="listen-count"></span>
         <button type="button" class="listen-action-button" id="listen-assertions-toggle" aria-controls="listen-assertions" aria-expanded="false">Asserções</button>
         <button type="button" class="listen-action-button" id="listen-feature-flags-toggle" aria-controls="listen-feature-flags" aria-expanded="false">Feature flags</button>
+        <!-- Eventos de analytics vistos no tráfego (GA4, Meta Pixel, Segment…): analytics-panel.ts -->
+        <button type="button" class="listen-action-button" id="listen-analytics-toggle" aria-controls="listen-analytics" aria-expanded="false">Analytics</button>
         <button type="button" class="listen-action-button" id="listen-export-har" data-i18n-title="listen.exportHarTitle">Exportar HAR</button>
         <!-- Busca no conteúdo de todo o tráfego e relatório de bug: traffic-search-view.ts, bug-report-button.ts -->
         <button type="button" class="listen-action-button" id="listen-content-search-toggle" aria-controls="listen-content-search" aria-expanded="false" data-icon="text-search" data-tone="incoming" data-i18n="trafficSearch.toggle" data-i18n-title="trafficSearch.toggleTitle">Buscar no conteúdo</button>
@@ -161,6 +163,8 @@
     <div id="listen-content-search" class="listen-assertions traffic-search hidden" role="search" aria-labelledby="traffic-search-title"></div>
     <!-- Feature flags vistas no tráfego (forçar valores): feature-flags-panel.ts -->
     <div id="listen-feature-flags" class="listen-feature-flags hidden"></div>
+    <!-- Analytics (eventos decodificados por ferramenta, falhas): analytics-panel.ts -->
+    <div id="listen-analytics" class="listen-assertions listen-analytics hidden" role="region" aria-label="Analytics"></div>
     <div class="listen-split">
       <div id="listen-list"></div>
       <div id="listen-detail"></div>

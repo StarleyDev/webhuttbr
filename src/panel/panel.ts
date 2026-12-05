@@ -103,6 +103,7 @@ import { initCurlPasteShortcut, openCurlImportDialog } from './curl-import-dialo
 import { registerToolCommands } from './tool-commands';
 import { trimCrudAndRateLimit } from '../shared/crud-rate-limit-validation';
 import { renderRateLimitLogBadge } from './rate-limit-editor';
+import { getDevtoolsInspectedTabId, initDevtoolsMode, isDevtoolsMode, isRuleShownInDevtools, renderDevtoolsRulesHelp } from './devtools-mode';
 
 /** Formato do arquivo exportado (o identificador antigo continua, para importar exportações anteriores). */
 const EXPORT_FORMAT = 'webhutt-rules';
@@ -604,7 +605,7 @@ function renderRuleList(): void {
   // O filtro olha a regra como os motores a veem ("Só ativas" = regra e grupo ligados).
   const effectiveRules = applyGroupStateToRules(rules, groups);
   const visible = rules.filter((rule, index) =>
-    isRuleMatchingListFilter(effectiveRules[index], listFilter, ruleUsage) && isRuleMatchingSearch(rule, search),
+    isRuleMatchingListFilter(effectiveRules[index], listFilter, ruleUsage) && isRuleMatchingSearch(rule, search) && isRuleShownInDevtools(rule),
   );
 
   // O redesenho troca os elementos: o foco (teclado) volta para o equivalente na lista nova.
@@ -1627,6 +1628,7 @@ const WELCOME_ACTIONS: WelcomeActions = {
  */
 function redrawPanelInCurrentLanguage(): void {
   translateStaticElements();
+  renderDevtoolsRulesHelp();
   redrawMadeByCredit();
   void renderGlobalToggle();
   void renderEnvironmentSelector();
@@ -1809,6 +1811,8 @@ async function initPanel(): Promise<void> {
     translateStaticElements(); // também revela a página (sem ela, ficaria escondida)
   }
   insertIconsFromDataAttributes();
+  // Aba "WebHuttBr" do DevTools: compacta e presa à aba inspecionada (sem efeito no painel comum).
+  initDevtoolsMode({ onInspectedPageChanged: () => renderRuleList() });
   // Crédito "com ♥ de Starley - Mestre Jedi" + café + versão, à direita da barra de status.
   getElementById('made-by').replaceWith(createMadeByCredit());
   initRuleFilterChips();
@@ -1903,6 +1907,7 @@ async function initPanel(): Promise<void> {
     onCreateRule: (partial) => void openNewRuleFromPartial(partial, 'panel.ruleFromCapture'),
     onExchangeCountChanged: setListenTabCount,
     onAssertionFailureCountChanged: setListenTabAssertionFailures,
+    fixedTabId: getDevtoolsInspectedTabId(),
   });
   initTrafficSearchView({ showListenView: () => switchView('listen') });
   initListenBugReportButton();
@@ -1930,7 +1935,8 @@ async function initPanel(): Promise<void> {
   await renderGlobalToggle();
   // Lido antes de restaurar o rascunho: a restauração reescreve a URL.
   const params = new URLSearchParams(location.search);
-  const isDraftRestored = await restoreEditorDraft({ keepCurrentView: params.has('view') });
+  // No DevTools o rascunho fica com o painel comum (os dois editariam a mesma edição).
+  const isDraftRestored = !isDevtoolsMode() && await restoreEditorDraft({ keepCurrentView: params.has('view') });
   renderRuleList();
   // Com o rascunho de volta, só troca de regra se o destino pedir (e aí pergunta se descarta).
   if (!isDraftRestored || params.has('rule') || params.has('new') || params.has('newForTab') || params.has('view')
@@ -1938,7 +1944,8 @@ async function initPanel(): Promise<void> {
     void showPanelTarget(params, { isInitialLoad: !isDraftRestored });
   }
   initKeyboardShortcuts();
-  listenForPanelTargetMessages((await chrome.tabs.getCurrent())?.id);
+  // O popup reaproveita o painel aberto numa aba; o do DevTools não é aba e não responde.
+  if (!isDevtoolsMode()) listenForPanelTargetMessages((await chrome.tabs.getCurrent())?.id);
   // Por último e sem await: contagem de uso e lixeira chegam depois e redesenham a lista (esperar antes
   // atrasaria o storage.onChanged, e uma regra gravada nesse meio-tempo não apareceria).
   void refreshRuleUsage();

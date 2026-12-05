@@ -42,6 +42,12 @@ import { registerCommandProvider, showPanelView } from './command-registry';
 import { isProtobufExchange } from '../shared/protobuf-exchange';
 import { renderProtobufInspectorCard } from './protobuf-inspector';
 import { renderContractActionButtons, renderJsonShapeDiffTable } from './json-contract';
+import { isAnalyticsUrl } from '../shared/analytics-hits';
+import {
+  clearAnalyticsPanelCache, getAnalyticsBadgeText, initAnalyticsPanel, openAnalyticsPanel, redrawAnalyticsPanel, renderAnalyticsInspectorCard,
+  scheduleAnalyticsPanelRender,
+} from './analytics-panel';
+import { renderJwtInspectorCards } from './jwt-inspector';
 
 export interface ListenViewOptions {
   getOpenTabs: () => OpenTabOption[];
@@ -53,6 +59,8 @@ export interface ListenViewOptions {
   onExchangeCountChanged: (count: number) => void;
   /** Total de requisições com asserção falhando mudou (✕ no contador da aba Escuta). */
   onAssertionFailureCountChanged: (count: number) => void;
+  /** Aba fixa (painel do DevTools): só o tráfego dela, e a gravação começa nela. */
+  fixedTabId?: number;
 }
 
 /**
@@ -72,6 +80,7 @@ const TYPE_FILTERS: Record<string, {
   stream: { labelKey: 'listen.typeStream', types: ['websocket', 'eventsource'] },
   other: { labelKey: 'listen.typeOther', types: [] },
   grpc: { labelKey: 'listen.typeGrpc', types: null, matchesExchange: isProtobufExchange },
+  analytics: { labelKey: 'listen.typeAnalytics', types: null, matchesUrl: isAnalyticsUrl },
 };
 /** Faixas de status; `failed` = sem resposta (erro de rede, bloqueada, cancelada). */
 const STATUS_FILTERS: Record<string, { labelKey: TranslationKey; matches: (exchange: CapturedExchange) => boolean }> = {
@@ -224,14 +233,29 @@ function getFilteredExchanges(): CapturedExchange[] {
   return getExchangesMatchingSearchAndSelects().filter(QUICK_FILTERS[quickFilter].matches);
 }
 
+/** No DevTools só entra o tráfego da aba inspecionada. */
+function isExchangeInFixedTab(exchange: CapturedExchange): boolean {
+  return options.fixedTabId === undefined || exchange.tabId === options.fixedTabId;
+}
+
+/** Escopo da gravação preso à aba do DevTools (undefined no painel comum). */
+function getFixedListenScope(): Extract<ListenState['scope'], { type: 'tab' }> | undefined {
+  if (options.fixedTabId === undefined) return undefined;
+  const tab = options.getOpenTabs().find((openTab) => openTab.id === options.fixedTabId);
+  return { type: 'tab', tabId: options.fixedTabId, tabTitle: tab?.title, tabUrl: tab?.url };
+}
+
 // ───────────────────────────── controles ─────────────────────────────
 
 function renderListenControls(): void {
   const container = getElementById('listen-controls');
   const openTabs = options.getOpenTabs();
   const isActive = listenState.active;
+  const fixedScope = getFixedListenScope();
 
-  const scopeSelect = createElement('select', {
+  const scopeSelect = fixedScope ? createElement('select', { disabled: true, title: t('devtools.listenScopeTitle') },
+    createElement('option', { value: String(fixedScope.tabId), selected: true }, t('devtools.listenScope', { tabId: fixedScope.tabId })),
+  ) : createElement('select', {
     disabled: isActive,
     title: t('listen.allTabs'),
     onchange: (e: Event) => {
@@ -263,7 +287,7 @@ function renderListenControls(): void {
     onclick: async () => {
       const next: ListenState = isActive
         ? { ...listenState, active: false }
-        : { ...listenState, active: true, startedAt: Date.now() };
+        : { ...listenState, active: true, startedAt: Date.now(), ...(fixedScope ? { scope: fixedScope } : {}) };
       await saveListenState(next);
     },
   }, createIcon(isActive ? 'square' : 'radio'), ` ${isActive ? t('listen.stop') : t('listen.start')}`);
@@ -313,6 +337,7 @@ function renderListenControls(): void {
         new BroadcastChannel(CAPTURE_CHANNEL_NAME).postMessage(message);
         exchanges = [];
         graphqlOperationNames.clear();
+        clearAnalyticsPanelCache();
         assertionResultsByExchangeId.clear();
         showAssertionResultsChanged();
         options.onExchangeCountChanged(0);
@@ -428,6 +453,7 @@ function renderExchangeItem(exchange: CapturedExchange): HTMLElement {
     : exchange.durationMs === undefined ? '' : ` • ${exchange.durationMs} ms`;
   const size = formatSize(exchange.response?.size);
   const failedChecks = getExchangeFailedCheckCount(exchange.id);
+  const analyticsBadge = getAnalyticsBadgeText(exchange);
   return createElement('div', {
     class: `listen-item ${exchange.id === selectedExchangeId ? 'is-selected' : ''}`,
     role: 'button',
@@ -461,6 +487,7 @@ function renderExchangeItem(exchange: CapturedExchange): HTMLElement {
         }, t('listen.interceptedBadge')),
         isGraphql && createElement('span', { class: 'listen-graphql-badge', title: t('listen.graphqlBadgeTitle') },
           operationName ? `GQL: ${operationName}` : 'GQL'),
+        analyticsBadge && createElement('span', { class: 'listen-graphql-badge listen-analytics-badge', title: t('analytics.badgeTitle') }, analyticsBadge),
       ),
       createElement('span', { class: 'listen-item-meta' }, `${formatTime(exchange.startedAt)}${duration}`),
     ),
@@ -473,6 +500,7 @@ function renderExchangeList(): void {
   const matching = getExchangesMatchingSearchAndSelects();
   const filtered = matching.filter(QUICK_FILTERS[quickFilter].matches);
   renderQuickFilters(matching);
+  scheduleAnalyticsPanelRender();
   getElementById('listen-count').textContent = t('listen.count', { shown: filtered.length, total: exchanges.length });
 
   if (filtered.length === 0) {
@@ -681,7 +709,12 @@ async function renderExchangeDetail(): Promise<void> {
     getScopeForNewRule: () => getScopeForNewRule(exchange),
     onCreateRule: (partial) => options.onCreateRule({ ...partial, groupId: targetGroupId || undefined }),
   });
-  container.replaceChildren(summaryCard, ...renderAssertionResultsCard(exchange), ...protobufCards, responseCard, requestCard);
+  const jwtCards = renderJwtInspectorCards(exchange, bodies, {
+    getScopeForNewRule: () => getScopeForNewRule(exchange),
+    onCreateRule: (partial) => options.onCreateRule({ ...partial, groupId: targetGroupId || undefined }),
+  });
+  container.replaceChildren(summaryCard, ...renderAssertionResultsCard(exchange), ...renderAnalyticsInspectorCard(exchange, bodies), ...jwtCards,
+    ...protobufCards, responseCard, requestCard);
 }
 
 /** Cartão "Asserções" do inspetor: cada check com ✓/✕ e o motivo da falha. */
@@ -785,7 +818,7 @@ export function refreshListenControls(): void {
 }
 
 export async function refreshListenView(): Promise<void> {
-  exchanges = await getCapturedExchanges();
+  exchanges = (await getCapturedExchanges()).filter(isExchangeInFixedTab);
   options.onExchangeCountChanged(exchanges.length);
   renderListenControls();
   renderExchangeList();
@@ -846,6 +879,7 @@ export function getListenBugReportTabId(): number | undefined {
 /** Redesenha a escuta inteira no idioma atual (e com o estado atual da Máscara LGPD). */
 export function redrawListenView(): void {
   redrawAssertionsPanel();
+  redrawAnalyticsPanel();
   renderTypeFilterOptions();
   renderExportHarButton();
   renderListenControls();
@@ -868,10 +902,12 @@ export async function initListenView(viewOptions: ListenViewOptions): Promise<vo
     },
     getFailedExchangeCount: getFailedExchangeCountForAssertion,
   });
+  initAnalyticsPanel({ getExchanges: () => exchanges, showExchange: (exchangeId) => void showExchangeInInspector(exchangeId) });
   renderTypeFilterOptions();
   renderExportHarButton();
 
   new BroadcastChannel(CAPTURE_CHANNEL_NAME).addEventListener('message', (event: MessageEvent<CaptureChannelMessage>) => {
+    if (event.data.type !== 'exchangesCleared' && !isExchangeInFixedTab(event.data.exchange)) return;
     if (event.data.type === 'exchangeAdded') {
       exchanges.push(event.data.exchange);
       options.onExchangeCountChanged(exchanges.length);
@@ -889,6 +925,7 @@ export async function initListenView(viewOptions: ListenViewOptions): Promise<vo
     } else if (event.data.type === 'exchangesCleared') {
       exchanges = [];
       graphqlOperationNames.clear();
+      clearAnalyticsPanelCache();
       options.onExchangeCountChanged(0);
       assertionResultsByExchangeId.clear();
       showAssertionResultsChanged();
@@ -918,6 +955,14 @@ export async function initListenView(viewOptions: ListenViewOptions): Promise<vo
       id: 'listen.exportHar', category: 'listen', icon: 'upload', iconTone: 'outgoing', title: t('commandPalette.exportHar'),
       keywords: ['har', 'export', 'devtools'],
       run: () => exportVisibleExchangesAsHar(),
+    },
+    {
+      id: 'listen.analytics', category: 'listen', icon: 'activity', iconTone: 'incoming', title: t('commandPalette.openAnalytics'),
+      keywords: ['analytics', 'ga4', 'google analytics', 'pixel', 'segment', 'gtm', 'tag'],
+      run: () => {
+        showPanelView('listen');
+        openAnalyticsPanel();
+      },
     },
   ]);
 }
