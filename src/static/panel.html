@@ -101,6 +101,8 @@
     </nav>
     <div class="grow"></div>
     <div class="topbar-actions">
+      <!-- Paleta de comandos (Ctrl+Shift+P): command-palette.ts -->
+      <button class="btn btn-icon" id="open-command-palette" type="button" data-icon="command" title="Paleta de comandos (Ctrl+Shift+P; ⌘⇧P no Mac)" data-i18n-title="commandPalette.openTitle"></button>
       <span id="environment-selector"></span>
       <button class="btn privacy-toggle" id="privacy-toggle" type="button" data-icon="lock" data-i18n="privacy.toggleLabel">LGPD</button>
       <button class="btn" id="export-rules" data-icon="upload" data-tone="outgoing" data-i18n-title="panel.exportTitle" data-i18n="panel.export">Exportar</button>
@@ -145,6 +147,8 @@
         </select>
         <!-- Galeria de cenários prontos: scenario-gallery.ts -->
         <button class="btn" id="open-scenarios" type="button" data-icon="layout-template" data-tone="outgoing" title="Cenários prontos: API fora do ar, erro 500, API lenta…" data-i18n-title="scenarios.openTitle" data-i18n="scenarios.open">Cenários</button>
+        <!-- Colar cURL → regra ou coleção: curl-import-dialog.ts -->
+        <button class="btn btn-icon" id="paste-curl" type="button" data-icon="terminal" data-tone="incoming" title="Colar cURL: vira regra, mock ou requisição de coleção" data-i18n-title="curlImport.openTitle"></button>
         </div>
         <div class="help sidebar-help" data-i18n="panel.priorityHelp">A ordem é a prioridade: vale a primeira regra ativa que casar. Grupo desligado desliga todas as regras dele.</div>
       </div>

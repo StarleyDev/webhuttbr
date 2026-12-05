@@ -23,6 +23,8 @@ import {
 } from './http-request-editor';
 import { limitKvScrollAreas, restoreKvScrollPositions, saveKvScrollPositions } from './kv-scroll';
 import { getMaskedToastSuffix, isSensitiveDataMaskEnabled } from './privacy-mask';
+import { createCopyAsButton } from './copy-as-menu';
+import { registerCommandProvider, showPanelView, type PaletteCommand } from './command-registry';
 
 export interface CollectionsViewOptions {
   /** Abre o editor de regra com uma regra nova já preenchida (como a Escuta). */
@@ -515,6 +517,7 @@ function renderCollectionEditor(): void {
         showToast(t('request.curlCopied') + (isMaskEnabled ? getMaskedToastSuffix() : ''));
       },
     }, createIcon('copy')),
+    createCopyAsButton(() => request, { isIconOnly: true }),
   );
 
   const requestCard = createElement('div', { class: 'card stack' },
@@ -586,4 +589,48 @@ export async function initCollectionsView(viewOptions: CollectionsViewOptions): 
   });
   window.addEventListener('beforeunload', flushCollectionsAutoSave);
   renderCollectionsView();
+  registerCommandProvider('collections', buildCollectionCommands);
+}
+
+// ───────────────────────────── paleta de comandos ─────────────────────────────
+
+/** Mostra a requisição salva na aba Coleções (abre a coleção dela se estiver recolhida). */
+function showSavedRequest(collectionId: string, requestId: string): void {
+  collapsedCollectionIds.delete(collectionId);
+  showPanelView('collections');
+  selectSavedRequest(requestId);
+  editorContainer().querySelector<HTMLInputElement>('.pm-url')?.focus();
+}
+
+function buildCollectionCommands(): PaletteCommand[] {
+  const commands: PaletteCommand[] = [{
+    id: 'collections.new', category: 'collections', icon: 'folder-plus', iconTone: 'outgoing', title: t('commandPalette.newCollection'),
+    keywords: ['new collection', 'postman', 'criar'],
+    run: () => {
+      showPanelView('collections');
+      void createCollectionFromPrompt();
+    },
+  }];
+  for (const collection of collections) {
+    const [firstRequest] = collection.requests;
+    commands.push({
+      id: `collection.open:${collection.id}`, category: 'collections', icon: 'folder', iconTone: 'ref',
+      title: t('commandPalette.openCollection', { name: collection.name }),
+      detail: t('commandPalette.collectionRequestCount', { count: collection.requests.length }),
+      run: () => {
+        if (firstRequest) showSavedRequest(collection.id, firstRequest.id);
+        else showPanelView('collections');
+      },
+    });
+    for (const saved of collection.requests) {
+      commands.push({
+        id: `collection.request:${saved.id}`, category: 'collections', icon: 'send', iconTone: 'incoming',
+        title: t('commandPalette.openSavedRequest', { name: saved.name || saved.request.url }),
+        detail: `${collection.name} · ${saved.request.method} ${saved.request.url}`,
+        keywords: [saved.request.url],
+        run: () => showSavedRequest(collection.id, saved.id),
+      });
+    }
+  }
+  return commands;
 }

@@ -124,6 +124,8 @@ Tudo abaixo está pronto, testado de ponta a ponta num navegador de verdade, e n
 | **Listas longas ficam curtas** | Headers, params e operações JSON mostram seis linhas e rolam o resto: uma requisição com vinte headers não empurra o editor para longe. |
 | **Log** | Toda resposta alterada nesta sessão do navegador, com a regra que agiu. Clique para ver o **antes × depois**: status original, redirecionamento e o body linha a linha. **Exportar log (JSON)** baixa as entradas; a aba mostra quantas são. |
 | **Histórico, lixeira, uso, atalhos** | Cada salvamento guarda a versão anterior (até 20 por regra): **Histórico** no editor compara qualquer versão com a atual e restaura. Regra excluída fica **7 dias na lixeira** (*Desfazer* logo depois, ou *Lixeira* no fim da lista). Cada regra mostra quantas vezes agiu (`37×`: hoje, total, última vez) e o filtro **Nunca agiram** acha regras esquecidas. Atalhos globais: `Alt+Shift+W` liga/desliga a extensão, `Alt+Shift+P` abre o painel, e um (sem tecla padrão) para o último grupo usado. |
+| **Paleta de comandos** | `Ctrl+Shift+P` (`⌘⇧P` no Mac) busca qualquer ação pelo nome, aproximado e sem ligar para acento: ir para uma tela, nova regra/grupo/injeção, abrir regra, grupo ou coleção, ligar/desligar a extensão, um grupo, uma regra ou a Escuta, trocar ambiente, paleta ou idioma. Recentes primeiro, com o atalho ao lado de cada ação. |
+| **cURL ↔ regra** | Cole um cURL (formato bash ou cmd do Chrome) e ganhe uma regra que casa pela URL e método, um mock com o body que você digitar ou uma requisição de coleção. No caminho de volta, **Copiar como** cURL (bash/cmd), fetch, axios, HTTPie ou PowerShell — mascarado com a Máscara LGPD ligada. |
 
 ### O popup
 

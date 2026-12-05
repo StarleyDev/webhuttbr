@@ -124,6 +124,8 @@ Everything below is built, tested end to end in a real browser, and in the exten
 | **Long lists stay short** | Headers, params and JSON operations show six rows and scroll the rest, so a request with twenty headers does not push the editor away. |
 | **Log** | Every response changed in this browser session, with the rule that acted. Click to see **before × after**: original status, redirect and the body line by line. **Export log (JSON)** downloads the entries; the tab shows how many there are. |
 | **History, trash, usage, shortcuts** | Every save keeps the previous version (up to 20 per rule): **History** in the editor compares any version with the current one and restores it. Deleted rules stay **7 days in the trash** (*Undo* right after, or *Trash* at the end of the list). Each rule shows how many times it acted (`37×`: today, total, last time) and the **Never acted** filter finds forgotten rules. Global shortcuts: `Alt+Shift+W` turns the extension on/off, `Alt+Shift+P` opens the panel, plus one (no default key) for the last used group. |
+| **Command palette** | `Ctrl+Shift+P` (`⌘⇧P` on Mac) searches every action by name, fuzzy and accent-insensitive: go to a screen, new rule/group/injection, open a rule, group or collection, turn the extension, a group, a rule or Listen on/off, switch environment, palette or language. Recent first, shortcut shown next to each one. |
+| **cURL ↔ rule** | Paste a cURL (Chrome's bash or cmd format) and get a rule matching its URL and method, a mock with the body you type, or a collection request. Back the other way, **Copy as** cURL (bash/cmd), fetch, axios, HTTPie or PowerShell — masked when the LGPD Mask is on. |
 
 ### The popup
 

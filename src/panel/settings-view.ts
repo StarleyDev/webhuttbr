@@ -15,6 +15,7 @@ import {
 import type { Language, PaletteId, PrivacySettings } from '../shared/types';
 import { createEnvironmentsSection } from './environments-settings';
 import { createSettingsCard } from './settings-card';
+import { registerCommandProvider, type PaletteCommand } from './command-registry';
 
 /** Linha de opção: o texto à esquerda e o controle (checkbox, select) à direita. */
 function createSettingsOptionRow(text: Node, control: HTMLElement, tag: 'label' | 'div' = 'label'): HTMLElement {
@@ -212,4 +213,36 @@ export function initSettingsView(onLanguageApplied: () => void): void {
   });
   // Permissão concedida ou revogada (aqui, no editor ou em chrome://extensions): atualiza o status.
   watchOptionalPermissionChanges(() => void renderSettingsView());
+  registerCommandProvider('settings.appearance', buildAppearanceCommands);
+}
+
+// ───────────────────────────── paleta de comandos ─────────────────────────────
+
+/** Paleta de cores e idioma pela paleta de comandos (o mesmo efeito dos cartões e do seletor). */
+async function buildAppearanceCommands(): Promise<PaletteCommand[]> {
+  const [appearance, savedLanguage] = await Promise.all([getAppearance(), getLanguagePreference()]);
+  const paletteCommands: PaletteCommand[] = PALETTE_OPTIONS.map((option) => ({
+    id: `settings.palette:${option.id}`, category: 'settings', icon: 'palette',
+    title: t('commandPalette.usePalette', { name: t(option.nameKey) }),
+    detail: option.id === appearance.palette ? t('commandPalette.activeMark') : undefined,
+    keywords: ['theme', 'tema', 'cores', 'colors', 'aparência'],
+    run: async () => {
+      applyPaletteToDocument(option.id);
+      await saveAppearance({ ...(await getAppearance()), palette: option.id });
+      showToast(t('settings.paletteApplied', { name: t(option.nameKey) }));
+    },
+  }));
+  const languageCommands: PaletteCommand[] = LANGUAGE_OPTIONS.map((option) => ({
+    id: `settings.language:${option.id}`, category: 'settings', icon: 'globe',
+    title: t('commandPalette.useLanguage', { name: option.name }),
+    detail: option.id === (isLanguage(savedLanguage) ? savedLanguage : detectBrowserLanguage()) ? t('commandPalette.activeMark') : undefined,
+    keywords: ['language', 'idioma', 'língua', 'english', 'português'],
+    run: async () => {
+      setCurrentLanguage(option.id);
+      onLanguageAppliedInPanel();
+      await saveLanguagePreference(option.id);
+      showToast(t('settings.languageApplied'));
+    },
+  }));
+  return [...paletteCommands, ...languageCommands];
 }

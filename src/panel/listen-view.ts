@@ -37,6 +37,8 @@ import {
 import { createMaskedDataNotice, getMaskedToastSuffix, isSensitiveDataMaskEnabled } from './privacy-mask';
 import type { OpenTabOption } from './rule-editor';
 import { openSaveToCollectionDialog } from './save-to-collection-dialog';
+import { createCopyAsButton } from './copy-as-menu';
+import { registerCommandProvider, showPanelView } from './command-registry';
 
 export interface ListenViewOptions {
   getOpenTabs: () => OpenTabOption[];
@@ -621,6 +623,7 @@ async function renderExchangeDetail(): Promise<void> {
           showToast(t('request.curlCopied') + (isMaskEnabled ? getMaskedToastSuffix() : ''));
         },
       }, createIcon('copy'), ` ${t('listen.copyCurl')}`),
+      createCopyAsButton(() => convertExchangeToCurlRequest(exchange, bodies), { buttonClass: 'listen-action-button' }),
       createElement('button', {
         class: 'listen-action-button', title: t('collections.saveToCollectionTitle'), 'data-action': 'save-to-collection',
         onclick: () => void openSaveToCollectionDialog(convertExchangeToCurlRequest(exchange, bodies)),
@@ -866,4 +869,20 @@ export async function initListenView(viewOptions: ListenViewOptions): Promise<vo
   });
 
   await refreshListenView();
+  registerCommandProvider('listen', () => [
+    {
+      id: 'listen.toggle', category: 'listen', icon: listenState.active ? 'square' : 'radio', iconTone: listenState.active ? 'guard' : 'incoming',
+      title: t(listenState.active ? 'commandPalette.stopListening' : 'commandPalette.startListening'),
+      keywords: ['listen', 'record', 'gravar', 'capturar', 'network'],
+      run: async () => {
+        await saveListenState(listenState.active ? { ...listenState, active: false } : { ...listenState, active: true, startedAt: Date.now() });
+        showPanelView('listen');
+      },
+    },
+    {
+      id: 'listen.exportHar', category: 'listen', icon: 'upload', iconTone: 'outgoing', title: t('commandPalette.exportHar'),
+      keywords: ['har', 'export', 'devtools'],
+      run: () => exportVisibleExchangesAsHar(),
+    },
+  ]);
 }

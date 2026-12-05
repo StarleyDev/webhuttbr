@@ -91,6 +91,10 @@ import { getScenarioUrlSuggestion } from '../shared/scenario-templates';
 import { isScenarioGalleryPending, openScenarioGallery } from './scenario-gallery';
 import { showWelcomeIfNotDismissed, type WelcomeActions } from './welcome-dialog';
 import { initReleaseNotesBanner, renderReleaseNotesBanner } from './release-notes-banner';
+import { initCommandPalette, openCommandPalette } from './command-palette';
+import { setPanelViewNavigator } from './command-registry';
+import { registerPanelCommands } from './panel-commands';
+import { initCurlPasteShortcut, openCurlImportDialog } from './curl-import-dialog';
 
 /** Formato do arquivo exportado (o identificador antigo continua, para importar exportações anteriores). */
 const EXPORT_FORMAT = 'webhutt-rules';
@@ -1675,6 +1679,7 @@ async function initPanel(): Promise<void> {
     button.addEventListener('click', () => switchView(button.dataset.view as PanelView));
   });
   initKeyboardNavigation();
+  initCommandPaletteAndCurlImport();
   window.addEventListener('beforeunload', (e) => {
     if (isDraftDirty) e.preventDefault();
   });
@@ -1836,6 +1841,69 @@ function initKeyboardShortcuts(): void {
       clickShortcut('cancel-import');
     }
   });
+}
+
+// ───────────────────────────── paleta de comandos e cURL colado ─────────────────────────────
+
+/** Mostra o grupo na lista (aberto) e leva o foco até ele; se a busca o esconde, limpa a busca. */
+async function showGroupInRuleList(groupId: string): Promise<void> {
+  switchView('rules');
+  if (groups.find((g) => g.id === groupId)?.collapsed) await updateGroup(groupId, { collapsed: false });
+  const focusKey = `group-caret:${groupId}`;
+  pendingRuleListFocusKey = focusKey;
+  renderRuleList();
+  if (!focusElementByKey(getElementById('rule-list'), focusKey)) {
+    getElementById<HTMLInputElement>('rule-search').value = '';
+    getElementById<HTMLSelectElement>('scope-filter').value = 'all';
+    pendingRuleListFocusKey = focusKey;
+    renderRuleList();
+  }
+  document.activeElement?.scrollIntoView({ block: 'nearest' });
+}
+
+/** Registra os comandos do painel na paleta (Ctrl+Shift+P) e liga a janela "Colar cURL". */
+function initCommandPaletteAndCurlImport(): void {
+  const curlImportOptions = { onCreateRule: (partial: Partial<Rule>) => openNewRuleFromPartial(partial, 'curlImport.ruleCreated') };
+  setPanelViewNavigator((view) => switchView(view as PanelView));
+  registerPanelCommands({
+    getRules: () => rules,
+    getGroups: () => groups,
+    hasOpenRule: () => !!draft,
+    openRule: async (ruleId) => {
+      if (await selectRule(ruleId)) switchView('rules');
+    },
+    startNewRule: async () => {
+      if (await startNewRule()) switchView('rules');
+    },
+    saveOpenRule: async () => {
+      switchView('rules');
+      await saveDraft();
+    },
+    promptNewGroup: () => promptNewGroup(),
+    setRuleEnabled: (ruleId, enabled) => toggleRuleFromList(ruleId, enabled),
+    setGroupEnabled: (groupId, enabled) => updateGroup(groupId, { enabled }),
+    showGroup: showGroupInRuleList,
+    focusRuleSearch: () => {
+      switchView('rules');
+      const input = getElementById<HTMLInputElement>('rule-search');
+      input.focus();
+      input.select();
+    },
+    exportRules: () => exportRules(),
+    openImportFile: () => getElementById('import-file').click(),
+    openScenarios: () => openScenarioGalleryForTab(),
+    openCurlImport: () => openCurlImportDialog(curlImportOptions),
+    toggleSensitiveDataMask: toggleSensitiveDataMaskFromPanel,
+    isSensitiveDataMaskEnabled,
+    openEnvironmentSettings: () => {
+      switchView('settings');
+      document.getElementById(ENVIRONMENTS_SECTION_ID)?.scrollIntoView({ block: 'start' });
+    },
+  });
+  initCommandPalette();
+  document.getElementById('open-command-palette')?.addEventListener('click', () => void openCommandPalette());
+  document.getElementById('paste-curl')?.addEventListener('click', () => void openCurlImportDialog(curlImportOptions));
+  initCurlPasteShortcut(curlImportOptions);
 }
 
 void initPanel();

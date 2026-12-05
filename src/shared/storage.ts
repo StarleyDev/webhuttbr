@@ -34,6 +34,7 @@ export const STORAGE_KEYS = {
   welcomeDismissed: 'webhutt.welcomeDismissed', // local — true (a boas-vindas da instalação já foi fechada; ausente = ainda não)
   releaseNotesVersion: 'webhutt.releaseNotesVersion', // local — string (versão com a faixa "Novidades" pendente; ausente = nenhuma)
   trafficAssertions: 'webhutt.trafficAssertions', // local — TrafficAssertion[] (asserções da escuta, na ordem da lista)
+  commandPaletteRecents: 'webhutt.commandPaletteRecents', // local — string[] (ids dos comandos usados na paleta, o mais recente primeiro)
 } as const;
 
 export const DEFAULT_LISTEN_STATE: ListenState = { active: false, scope: { type: 'global' }, engine: 'page' };
@@ -610,4 +611,15 @@ export async function saveTrafficAssertion(assertion: TrafficAssertion): Promise
 
 export async function removeTrafficAssertion(assertionId: string): Promise<void> {
   await updateTrafficAssertions((assertions) => assertions.filter((a) => a.id !== assertionId));
+}
+
+/** Comandos usados por último na paleta (Ctrl+Shift+P), o mais recente primeiro. */
+export async function getCommandPaletteRecentIds(): Promise<string[]> {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.commandPaletteRecents);
+  const saved: unknown = data[STORAGE_KEYS.commandPaletteRecents];
+  return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : [];
+}
+
+export async function saveCommandPaletteRecentIds(commandIds: string[]): Promise<void> {
+  await chrome.storage.local.set({ [STORAGE_KEYS.commandPaletteRecents]: commandIds });
 }
