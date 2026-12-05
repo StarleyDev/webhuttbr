@@ -4,8 +4,10 @@ import { createMadeByCredit, redrawMadeByCredit } from '../shared/brand';
 import { CAPTURE_CHANNEL_NAME, getCapturedExchanges, type CaptureChannelMessage } from '../shared/capture-db';
 import { createIcon, insertIconsFromDataAttributes } from '../shared/icons';
 import { showConfirmDialog } from '../shared/app-dialog';
+import { mountPopupPersonas, redrawPopupPersonas } from './popup-personas';
 import { getCurrentLanguage, loadSavedLanguage, t, translateStaticElements, watchLanguageChanges } from '../shared/i18n';
 import { getEffectiveInjections, getInjectionsForPageUrl } from '../shared/injections';
+import { openBugReportWindow } from '../shared/bug-report-window';
 import { isRuleApplicableToTab } from '../shared/match';
 import { applyGroupStateToRules } from '../shared/page-rules';
 import {
@@ -652,6 +654,10 @@ function addPopupEventListeners(): void {
   getElementById('open-settings').addEventListener('click', () => void openPanel({ view: 'settings' }));
   getElementById('open-help').addEventListener('click', () => void openPanel({ view: 'help' }));
   getElementById('reload-without-cache').addEventListener('click', () => void reloadTabWithoutCache());
+  // Relatório de bug da aba atual: abre a janela própria e fecha o popup.
+  getElementById('bug-report').addEventListener('click', () => {
+    if (currentTab?.id !== undefined) void openBugReportWindow({ tabId: currentTab.id }).then(() => window.close());
+  });
   getElementById('listen-toggle').addEventListener('click', () => void switchListening());
   getElementById('session-toggle').addEventListener('click', () => void switchSessionRecording());
   getElementById('open-sessions').addEventListener('click', (e) => {
@@ -729,6 +735,7 @@ async function initPopup(): Promise<void> {
   watchCapturedExchanges();
   watchSessionChannel();
   await renderPopupContent();
+  void mountPopupPersonas(getElementById('personas-section'), currentTab);
   void mountTimeTravelCard(getElementById('time-travel-card'), currentTab, isCurrentTabAllowed());
   // Idioma trocado nas Configurações com o popup aberto: redesenha no idioma novo.
   watchLanguageChanges(() => {
@@ -737,6 +744,7 @@ async function initPopup(): Promise<void> {
     void mountTimeTravelCard(getElementById('time-travel-card'), currentTab, isCurrentTabAllowed());
     void renderPrivacyToggle();
     void renderPopupContent();
+    redrawPopupPersonas();
   });
 }
 

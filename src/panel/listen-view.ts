@@ -37,6 +37,9 @@ import {
 import { createMaskedDataNotice, getMaskedToastSuffix, isSensitiveDataMaskEnabled } from './privacy-mask';
 import type { OpenTabOption } from './rule-editor';
 import { openSaveToCollectionDialog } from './save-to-collection-dialog';
+import { isProtobufExchange } from '../shared/protobuf-exchange';
+import { renderProtobufInspectorCard } from './protobuf-inspector';
+import { renderContractActionButtons, renderJsonShapeDiffTable } from './json-contract';
 
 export interface ListenViewOptions {
   getOpenTabs: () => OpenTabOption[];
@@ -54,7 +57,9 @@ export interface ListenViewOptions {
  * Filtros de tipo; os tipos vêm do CDP (document, script…) ou do motor página (fetch, xhr).
  * `matchesUrl` filtra pela URL em vez do tipo (GraphQL).
  */
-const TYPE_FILTERS: Record<string, { labelKey: TranslationKey; types: string[] | null; matchesUrl?: (url: string) => boolean }> = {
+const TYPE_FILTERS: Record<string, {
+  labelKey: TranslationKey; types: string[] | null; matchesUrl?: (url: string) => boolean; matchesExchange?: (exchange: CapturedExchange) => boolean;
+}> = {
   all: { labelKey: 'listen.typeAll', types: null },
   api: { labelKey: 'listen.typeApi', types: ['fetch', 'xhr'] },
   graphql: { labelKey: 'listen.typeGraphql', types: null, matchesUrl: isGraphqlUrl },
@@ -64,6 +69,7 @@ const TYPE_FILTERS: Record<string, { labelKey: TranslationKey; types: string[] |
   image: { labelKey: 'listen.typeImage', types: ['image'] },
   stream: { labelKey: 'listen.typeStream', types: ['websocket', 'eventsource'] },
   other: { labelKey: 'listen.typeOther', types: [] },
+  grpc: { labelKey: 'listen.typeGrpc', types: null, matchesExchange: isProtobufExchange },
 };
 /** Faixas de status; `failed` = sem resposta (erro de rede, bloqueada, cancelada). */
 const STATUS_FILTERS: Record<string, { labelKey: TranslationKey; matches: (exchange: CapturedExchange) => boolean }> = {
@@ -202,6 +208,7 @@ function getExchangesMatchingSearchAndSelects(): CapturedExchange[] {
       return false;
     }
     if (typeFilter.matchesUrl && !typeFilter.matchesUrl(exchange.request.url)) return false;
+    if (typeFilter.matchesExchange && !typeFilter.matchesExchange(exchange)) return false;
     if (typeFilter.types) {
       const type = exchange.resourceType;
       const matchesType = typeFilter.types.length === 0 ? !KNOWN_TYPES.has(type) : typeFilter.types.includes(type);
@@ -551,6 +558,9 @@ function renderResponseBodyView(exchange: CapturedExchange, bodies: CapturedExch
   if (!response) {
     return createElement('div', { class: 'status-error small' }, exchange.error ? getExchangeErrorText(exchange.error) : t('listen.noResponse'));
   }
+  if (response.isBinary && bodies?.responseBodyBase64 !== undefined) {
+    return createElement('div', { class: 'muted small' }, t('protobuf.binaryBodyInCard', { type: response.mimeType }));
+  }
   if (response.isBinary) {
     return createElement('div', { class: 'muted small' }, t('listen.binaryBody', { type: response.mimeType || t('listen.noContentType') }));
   }
@@ -637,6 +647,7 @@ async function renderExchangeDetail(): Promise<void> {
         class: 'listen-action-button', title: t('assertions.createFromRequestTitle'), 'data-action': 'create-assertion',
         onclick: () => void createAssertion(buildTrafficAssertionFromExchange(exchange, bodies)), disabled: !response,
       }, createIcon('shield-check', { tone: 'guard' }), ` ${t('assertions.createFromRequest')}`),
+      ...renderContractActionButtons(exchange, bodies, { getAssertions: () => trafficAssertions, onReferenceCreated: (assertion) => void createAssertion(assertion) }),
     ),
     engineHint,
   );
@@ -663,7 +674,11 @@ async function renderExchangeDetail(): Promise<void> {
     bodies?.requestBody !== undefined && createElement('pre', { class: 'code listen-code' }, formatBodyForDisplay(bodies.requestBody)),
   );
 
-  container.replaceChildren(summaryCard, ...renderAssertionResultsCard(exchange), responseCard, requestCard);
+  const protobufCards = renderProtobufInspectorCard(exchange, bodies, {
+    getScopeForNewRule: () => getScopeForNewRule(exchange),
+    onCreateRule: (partial) => options.onCreateRule({ ...partial, groupId: targetGroupId || undefined }),
+  });
+  container.replaceChildren(summaryCard, ...renderAssertionResultsCard(exchange), ...protobufCards, responseCard, requestCard);
 }
 
 /** Cartão "Asserções" do inspetor: cada check com ✓/✕ e o motivo da falha. */
@@ -681,14 +696,14 @@ function renderAssertionResultsCard(exchange: CapturedExchange): HTMLElement[] {
       const assertion = trafficAssertions.find((item) => item.id === result.assertionId);
       return createElement('div', { class: 'stack listen-assertion-result' },
         createElement('strong', { class: 'small' }, result.assertionName || t('assertions.unnamed')),
-        ...result.checks.map((checkResult, index) => {
+        ...result.checks.flatMap((checkResult, index) => {
           const check = assertion?.checks[index];
           const reason = check ? describeAssertionFailure(check, checkResult) : '';
-          return createElement('div', { class: `listen-assertion-check-result ${checkResult.passed ? 'is-pass' : 'is-fail'}` },
+          return [createElement('div', { class: `listen-assertion-check-result ${checkResult.passed ? 'is-pass' : 'is-fail'}` },
             createIcon(checkResult.passed ? 'circle-check' : 'circle-x'),
             createElement('span', {}, check ? describeAssertionCheck(check) : '?'),
             reason ? createElement('span', { class: 'listen-assertion-reason' }, `— ${reason}`) : null,
-          );
+          ), checkResult.diffs?.length ? renderJsonShapeDiffTable(checkResult.diffs) : null];
         }),
       );
     }),
@@ -803,6 +818,26 @@ async function exportVisibleExchangesAsHar(): Promise<void> {
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
   downloadJsonFile(har, `webhuttbr-escuta-${stamp}.har`);
   showToast(t('listen.exportHarDone', { count: visible.length }) + (isMaskEnabled ? getMaskedToastSuffix() : ''));
+}
+
+/**
+ * Abre a requisição gravada no inspetor (busca no conteúdo, traffic-search-view.ts) e resolve
+ * depois que o detalhe foi desenhado. false = a gravação não existe mais.
+ */
+export async function showExchangeInInspector(exchangeId: string): Promise<boolean> {
+  if (!exchanges.some((exchange) => exchange.id === exchangeId)) return false;
+  selectedExchangeId = exchangeId;
+  renderExchangeList();
+  document.querySelector(`#listen-list [data-exchange-id="${CSS.escape(exchangeId)}"]`)?.scrollIntoView({ block: 'nearest' });
+  await renderExchangeDetail();
+  return selectedExchangeId === exchangeId;
+}
+
+/** Aba do relatório de bug a partir da Escuta: a da requisição aberta, ou a da gravação de uma aba só. */
+export function getListenBugReportTabId(): number | undefined {
+  const selected = exchanges.find((exchange) => exchange.id === selectedExchangeId);
+  if (selected) return selected.tabId;
+  return listenState?.scope.type === 'tab' ? listenState.scope.tabId : exchanges[exchanges.length - 1]?.tabId;
 }
 
 /** Redesenha a escuta inteira no idioma atual (e com o estado atual da Máscara LGPD). */

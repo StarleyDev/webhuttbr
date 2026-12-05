@@ -38,8 +38,16 @@ export const HELP_SECTIONS: HelpSection[] = [
     itemKeys: ['help.scriptContract', 'help.scriptTest', 'help.scriptIsolation', 'help.scriptPermission'],
   },
   {
+    id: 'crud-rate-limit', icon: 'file-json', tone: 'incoming', titleKey: 'help.crudRateLimitTitle', paragraphKeys: ['help.crudRateLimitText'],
+    itemKeys: ['help.crudRoutes', 'help.crudQuery', 'help.crudData', 'help.rateLimitHow', 'help.rateLimitCount'],
+  },
+  {
     id: 'graphql-mock', icon: 'code', tone: 'incoming', titleKey: 'help.graphqlMockTitle', paragraphKeys: ['help.graphqlMockText'],
     itemKeys: ['help.graphqlMockSchema', 'help.graphqlMockData', 'help.graphqlMockOverrides'],
+  },
+  {
+    id: 'br-data', icon: 'dices', tone: 'incoming', titleKey: 'help.brDataTitle', paragraphKeys: ['help.brDataText'],
+    itemKeys: ['help.brDataVariables', 'help.brDataLabels', 'help.brDataGenerators', 'help.brDataAi'],
   },
   {
     id: 'editor', icon: 'circle-check', tone: 'outgoing', titleKey: 'help.editorTitle', paragraphKeys: ['help.editorText'],
@@ -75,11 +83,26 @@ export const HELP_SECTIONS: HelpSection[] = [
   },
   {
     id: 'listen', icon: 'radio', tone: 'incoming', titleKey: 'help.listenTitle', paragraphKeys: ['help.listenText'],
-    itemKeys: ['help.listenStart', 'help.listenCreate', 'help.listenLimits', 'help.listenAssertions', 'help.listenStreams'],
+    itemKeys: ['help.listenStart', 'help.listenCreate', 'help.listenLimits', 'help.listenAssertions', 'help.listenContract', 'help.listenTypes', 'help.listenStreams', 'help.listenProtobuf'],
   },
   {
     id: 'sessions', icon: 'video', tone: 'incoming', titleKey: 'help.sessionsTitle', paragraphKeys: ['help.sessionsText'],
     itemKeys: ['help.sessionsStart', 'help.sessionsPlayer', 'help.sessionsExport', 'help.sessionsPrivacy', 'help.sessionsLimits'],
+  },
+  {
+    id: 'bug-report', icon: 'bug', tone: 'guard', titleKey: 'help.bugReportTitle', paragraphKeys: ['help.bugReportText'],
+    itemKeys: ['help.bugReportContents', 'help.bugReportOutputs', 'help.bugReportPrivacy'],
+  },
+  {
+    id: 'traffic-search', icon: 'text-search', tone: 'incoming', titleKey: 'help.trafficSearchTitle', paragraphKeys: ['help.trafficSearchText'],
+  },
+  {
+    id: 'personas', icon: 'users', tone: 'ref', titleKey: 'help.personasTitle', paragraphKeys: ['help.personasText'],
+    itemKeys: ['help.personasSave', 'help.personasEnter', 'help.personasManage', 'help.personasLimits'],
+  },
+  {
+    id: 'feature-flags', icon: 'flag', tone: 'outgoing', titleKey: 'help.featureFlagsTitle', paragraphKeys: ['help.featureFlagsText'],
+    itemKeys: ['help.featureFlagsProviders', 'help.featureFlagsUse', 'help.featureFlagsLimits'],
   },
   {
     id: 'request', icon: 'clipboard-paste', tone: 'incoming', titleKey: 'help.requestTitle', paragraphKeys: ['help.requestText'],

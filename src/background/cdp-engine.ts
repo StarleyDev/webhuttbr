@@ -35,7 +35,7 @@ import { mergeScriptHeaders } from '../shared/script-basics';
 import { renderRuleTemplates } from '../shared/template';
 import { getThrottleDurationMs, isThrottleActive } from '../shared/throttle';
 import type {
-  BreakpointDecision, BreakpointPause, BreakpointRequestData, BreakpointResponseData, CdpErrorInfo, CdpStatus, HeaderEntry,
+  BreakpointDecision, BreakpointPause, BreakpointRequestData, BreakpointResponseData, CdpErrorInfo, CdpStatus, CrudHttpResponse, HeaderEntry,
   HitChange, NetworkFailureReason, Rule, ScriptResult,
 } from '../shared/types';
 import { isListeningOnTab } from '../shared/page-rules';
@@ -44,6 +44,8 @@ import { clearPendingRequestsForTab, getCachedListenState, markNetworkRequestMod
 import { dropBreakpointPausesForTab, settleBreakpointPause, waitForBreakpointDecision } from './breakpoint-pauses';
 import { saveRuleHit } from './hit-log';
 import { runBodyScript } from './script-runner';
+import { runCrudRequest } from './crud-store';
+import { checkRuleRateLimit } from './rate-limiter';
 import { getCachedRules, getCachedSettings } from './rules-cache';
 import { getCachedTabPageUrl, getScopePageUrlOfTab, setCachedTabPageUrl } from './tab-page-urls';
 
@@ -110,7 +112,9 @@ function getCdpRulesForTab(rules: Rule[], tabId: number, pageUrl: string | undef
 function isRulePausingOnRequest(rule: Rule): boolean {
   return getRuleModes(rule).some((mode) => mode !== 'modify') || hasRequestChanges(rule.request)
     // Breakpoint na ida: precisa parar antes de a requisição sair.
-    || (isBreakpointActive(rule.breakpoint) && rule.breakpoint.onRequest);
+    || (isBreakpointActive(rule.breakpoint) && rule.breakpoint.onRequest)
+    // Limite de chamadas: o 429 sai antes de a requisição chegar ao servidor.
+    || !!rule.rateLimit;
 }
 
 /** Padrões do Fetch.enable: cada regra pausa na etapa em que age (ver isRulePausingOnRequest). */
@@ -260,6 +264,8 @@ async function continuePausedRequest(tabId: number, requestId: string, intercept
 interface PreparedRule {
   rule: Rule;
   hitCount: number;
+  /** A chamada passou do limite da regra: responde este 429 (a regra em si não roda). */
+  rateLimitResponse?: CrudHttpResponse;
 }
 
 /** Código JS da regra; erro ou tempo esgotado vira `error` (a resposta segue como estava). */
@@ -313,6 +319,24 @@ function buildPreparedBody(bodyBase64: string, bodyText: string | undefined): Pi
 /** Mock: monta a resposta inteira (código JS, arquivo local ou body da regra) e os Set-Cookie. */
 async function buildMockResponse(params: FetchRequestPausedParams, prepared: PreparedRule): Promise<PreparedResponse> {
   const { rule } = prepared;
+  if (rule.crud) {
+    // Mock com memória: os dados ficam no service worker, os mesmos do motor página.
+    const { url, method, postData, headers: requestHeaders } = params.request;
+    const crud = await runCrudRequest(rule.id, rule.crud, { url, method, headers: convertHeaderObjectToEntries(requestHeaders), bodyText: postData });
+    return {
+      status: crud.status,
+      statusPhrase: getStatusText(crud.status) || undefined,
+      headers: [
+        ...mergeResponseHeaders(crud.headers, rule, {
+          bodyChanged: true, finalBody: crud.body || undefined, requestOrigin: getHeaderValue(requestHeaders, 'Origin'),
+        }),
+        ...buildSetCookieHeaders(rule),
+      ],
+      ...buildPreparedBody(encodeTextToBase64(crud.body), crud.body),
+      isChangedByRule: true,
+      change: buildHitChange({ finalBody: crud.body }),
+    };
+  }
   const fileBody = rule.response.body.type === 'file' ? rule.response.body : undefined;
   const script = await runRuleScriptSafely(prepared, params);
   // Arquivo local: os bytes vão direto (vale para binário); o Log mostra o texto ou nome e tamanho.
@@ -507,8 +531,11 @@ function getCdpRuleMatcher(rules: Rule[]): RuleMatcher<Rule> {
   return matcher;
 }
 
-/** Procura a regra, conta a aplicação e troca as variáveis {{…}}. */
-async function findAndPrepareRule(tabId: number, params: FetchRequestPausedParams): Promise<PreparedRule | undefined> {
+/**
+ * Procura a regra, conta a aplicação e troca as variáveis {{…}}. Com `isRateLimitChecked` (só na
+ * ida), confere antes o limite de chamadas: passou dele, devolve o 429 sem contar a aplicação.
+ */
+async function findAndPrepareRule(tabId: number, params: FetchRequestPausedParams, isRateLimitChecked = false): Promise<PreparedRule | undefined> {
   const [rules, settings] = await Promise.all([getCachedRules(), getCachedSettings()]);
   if (!settings.enabled) return undefined;
   const scope = String(tabId);
@@ -520,16 +547,34 @@ async function findAndPrepareRule(tabId: number, params: FetchRequestPausedParam
     isWithinHitLimit: (r) => hitCounter.isWithinHitLimit(r, scope),
   });
   if (!rule) return undefined;
+  if (isRateLimitChecked && rule.rateLimit) {
+    const decision = await checkRuleRateLimit(rule, pageUrl, getHeaderValue(params.request.headers, 'Origin'));
+    if (decision.isLimited) return { rule, hitCount: 0, rateLimitResponse: decision.response };
+  }
   const hitCount = hitCounter.registerHit(rule, scope);
   return { rule: renderRuleTemplates(resolveRuleForHit(rule, hitCount), { url, method, headers, bodyText: postData, hitCount }), hitCount };
 }
 
-function recordRuleHit(tabId: number, params: FetchRequestPausedParams, rule: Rule, status: number, change?: HitChange): void {
+function recordRuleHit(tabId: number, params: FetchRequestPausedParams, rule: Rule, status: number, change?: HitChange, isRateLimited?: boolean): void {
   saveRuleHit({
     at: Date.now(), tabId, ruleId: rule.id, ruleName: rule.name, engine: 'cdp',
     method: params.request.method, url: params.request.url, status,
     ...(change ? { change } : {}),
+    ...(isRateLimited ? { isRateLimited: true } : {}),
   });
+}
+
+/** Passou do limite de chamadas: entrega o 429 (sem atraso nem limite de banda) e registra no Log. */
+async function fulfillRateLimitedRequest(tabId: number, params: FetchRequestPausedParams, rule: Rule, response: CrudHttpResponse): Promise<void> {
+  await sendCdpCommand(tabId, 'Fetch.fulfillRequest', {
+    requestId: params.requestId,
+    responseCode: response.status,
+    responsePhrase: getStatusText(response.status) || undefined,
+    responseHeaders: response.headers,
+    body: encodeTextToBase64(response.body),
+  });
+  markNetworkRequestModified(params.networkId, rule);
+  recordRuleHit(tabId, params, rule, response.status, buildHitChange({ finalBody: response.body }), true);
 }
 
 // ───────────────────────────── breakpoint ─────────────────────────────
@@ -648,9 +693,13 @@ export async function resolveBreakpointPause(pauseId: string, decision: Breakpoi
 
 /** Ida: mock e falha respondem aqui; modify altera a requisição (se pedir) e pede para pausar na volta. */
 async function processPausedRequestStage(tabId: number, params: FetchRequestPausedParams): Promise<void> {
-  const prepared = await findAndPrepareRule(tabId, params);
+  const prepared = await findAndPrepareRule(tabId, params, true);
   if (!prepared) {
     await continuePausedRequest(tabId, params.requestId);
+    return;
+  }
+  if (prepared.rateLimitResponse) {
+    await fulfillRateLimitedRequest(tabId, params, prepared.rule, prepared.rateLimitResponse);
     return;
   }
   const { rule, hitCount } = prepared;

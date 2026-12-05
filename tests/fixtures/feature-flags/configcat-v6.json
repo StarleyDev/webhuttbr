@@ -1,0 +1,21 @@
+{
+  "p": { "u": "https://cdn-global.configcat.com", "r": 0, "s": "zG8k1Vg6RIvSaGd6cn2Tx0ZqfvlW1pXX6p8vQLtR7Kg=" },
+  "s": [{ "n": "Beta", "r": [{ "a": "Email", "c": 2, "l": ["@exemplo.com"] }] }],
+  "f": {
+    "isPOCFeatureEnabled": {
+      "t": 0,
+      "v": { "b": false },
+      "i": "3e3c49e1",
+      "r": [{ "c": [{ "u": { "a": "Email", "c": 2, "l": ["@exemplo.com"] } }], "s": { "v": { "b": true }, "i": "9f21c24c" } }]
+    },
+    "welcomeText": { "t": 1, "v": { "s": "Olá" }, "i": "a1b2c3d4" },
+    "maxItems": {
+      "t": 2,
+      "v": { "i": 5 },
+      "i": "77aa1100",
+      "a": "Identifier",
+      "p": [{ "p": 50, "v": { "i": 10 }, "i": "aa01" }, { "p": 50, "v": { "i": 5 }, "i": "aa02" }]
+    },
+    "discountRate": { "t": 3, "v": { "d": 0.15 }, "i": "dd33" }
+  }
+}

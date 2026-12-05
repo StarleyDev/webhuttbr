@@ -5,6 +5,8 @@
 import { CAPTURE_CHANNEL_NAME, type CaptureChannelMessage, saveCapturedExchange } from '../shared/capture-db';
 import { CAPTURE_BODY_LIMIT, convertHeaderObjectToEntries, isTextMimeType } from '../shared/capture-to-rule';
 import { isListeningOnTab, isListeningOnTabInAnyEngine } from '../shared/page-rules';
+import { encodeBytesToBase64, encodeTextToBase64, decodeBase64ToBytes } from '../shared/base64';
+import { getContentTypeHeader, isProtobufContentType } from '../shared/protobuf-content-type';
 import { STORAGE_KEYS, getListenState, getTrafficAssertions } from '../shared/storage';
 import { getStreamExchangeId, isPageStreamCapturePayloadValid } from '../shared/stream-capture';
 import { evaluateTrafficAssertions, getFailedCheckCount, hasBodyCheck } from '../shared/traffic-assertions';
@@ -105,6 +107,8 @@ export async function savePageStreamCapture(tabId: number, capture: PageStreamCa
 interface PendingNetworkRequest {
   exchange: CapturedExchange;
   requestBody?: string;
+  /** Partes do body (`postDataEntries`) juntas em base64; só guardado em gRPC-web/Protobuf. */
+  postDataEntriesBase64?: string;
   /** Headers completos (com cookies) chegam à parte em requestWillBeSentExtraInfo. */
   extraRequestHeaders?: Record<string, string>;
   createdAt: number;
@@ -144,6 +148,8 @@ interface NetworkRequest {
   headers: Record<string, string>;
   postData?: string;
   hasPostData?: boolean;
+  /** Body enviado em partes, cada uma em base64 (Chrome recente). */
+  postDataEntries?: { bytes?: string }[];
 }
 
 interface NetworkResponse {
@@ -153,10 +159,26 @@ interface NetworkResponse {
   mimeType: string;
 }
 
+/** Partes do body em base64 → um base64 só (undefined se alguma parte não tem bytes). */
+function joinPostDataEntries(entries: { bytes?: string }[] | undefined): string | undefined {
+  if (!entries?.length || entries.some((entry) => entry.bytes === undefined)) return undefined;
+  if (entries.length === 1) return entries[0].bytes;
+  const parts = entries.map((entry) => decodeBase64ToBytes(entry.bytes!));
+  const joined = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
+  let offset = 0;
+  for (const part of parts) {
+    joined.set(part, offset);
+    offset += part.length;
+  }
+  return encodeBytesToBase64(joined);
+}
+
 function createPendingRequest(tabId: number, request: NetworkRequest, type: string | undefined): PendingNetworkRequest {
+  const isProtobufRequest = isProtobufContentType(getContentTypeHeader(convertHeaderObjectToEntries(request.headers)));
   return {
     createdAt: Date.now(),
     requestBody: request.postData,
+    postDataEntriesBase64: isProtobufRequest ? joinPostDataEntries(request.postDataEntries) : undefined,
     exchange: {
       id: crypto.randomUUID(),
       tabId,
@@ -185,6 +207,29 @@ function applyResponseToPendingRequest(pending: PendingNetworkRequest, response:
   };
 }
 
+/** Base64 cortado em `CAPTURE_BODY_LIMIT` bytes. */
+function limitBase64Bytes(base64: string): { base64: string; truncated: boolean } {
+  const bytes = decodeBase64ToBytes(base64);
+  if (bytes.byteLength <= CAPTURE_BODY_LIMIT) return { base64, truncated: false };
+  return { base64: encodeBytesToBase64(bytes.subarray(0, CAPTURE_BODY_LIMIT)), truncated: true };
+}
+
+/**
+ * Body enviado de gRPC-web/Protobuf em base64: das partes do requestWillBeSent ou, sem elas, do
+ * Network.getRequestPostData (o texto dele estraga bytes que não são UTF-8, então só com base64Encoded).
+ */
+async function getProtobufRequestBodyBase64(tabId: number, requestId: string, pending: PendingNetworkRequest): Promise<string | undefined> {
+  if (pending.postDataEntriesBase64) return limitBase64Bytes(pending.postDataEntriesBase64).base64;
+  try {
+    const result = (await chrome.debugger.sendCommand({ tabId }, 'Network.getRequestPostData', { requestId })) as {
+      postData: string; base64Encoded?: boolean;
+    };
+    return limitBase64Bytes(result.base64Encoded ? result.postData : encodeTextToBase64(result.postData)).base64;
+  } catch {
+    return undefined;
+  }
+}
+
 async function finishPendingRequest(
   tabId: number,
   requestId: string,
@@ -208,9 +253,24 @@ async function finishPendingRequest(
   }
 
   let responseBody: string | undefined;
+  let responseBodyBase64: string | undefined;
   const response = exchange.response;
   if (response) response.size = options.encodedDataLength;
-  if (response && !response.isBinary && !options.errorText) {
+  if (response && !options.errorText && isProtobufContentType(response.mimeType)) {
+    // gRPC-web/Protobuf: guarda os bytes em base64 (o inspetor decodifica as mensagens).
+    try {
+      const result = (await chrome.debugger.sendCommand({ tabId }, 'Network.getResponseBody', { requestId })) as {
+        body: string;
+        base64Encoded: boolean;
+      };
+      const limited = limitBase64Bytes(result.base64Encoded ? result.body : encodeTextToBase64(result.body));
+      responseBodyBase64 = limited.base64;
+      response.bodyTruncated = limited.truncated;
+      response.hasBody = true;
+    } catch {
+      // Sem body disponível.
+    }
+  } else if (response && !response.isBinary && !options.errorText) {
     try {
       const result = (await chrome.debugger.sendCommand({ tabId }, 'Network.getResponseBody', { requestId })) as {
         body: string;
@@ -229,6 +289,9 @@ async function finishPendingRequest(
       // Sem body (redirect, 204, recurso já descartado pelo navegador).
     }
   }
+  const requestBodyBase64 = exchange.request.hasBody && isProtobufContentType(getContentTypeHeader(exchange.request.headers))
+    ? await getProtobufRequestBodyBase64(tabId, requestId, pending)
+    : undefined;
   if (exchange.request.hasBody && pending.requestBody === undefined) {
     try {
       const result = (await chrome.debugger.sendCommand({ tabId }, 'Network.getRequestPostData', { requestId })) as { postData: string };
@@ -237,7 +300,7 @@ async function finishPendingRequest(
       // Body de envio não disponível (ex.: upload de arquivo grande).
     }
   }
-  await storeExchange(exchange, { id: exchange.id, requestBody: pending.requestBody, responseBody });
+  await storeExchange(exchange, { id: exchange.id, requestBody: pending.requestBody, responseBody, requestBodyBase64, responseBodyBase64 });
 }
 
 const IGNORED_URL_SCHEMES = /^(data|blob|chrome-extension|chrome|devtools|about):/i;

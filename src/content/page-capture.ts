@@ -2,7 +2,9 @@
  * Gravação do modo escuta pelo motor página (mundo MAIN): monta a troca de cada
  * fetch/XHR e manda ao content script ISOLATED, que repassa ao service worker.
  */
+import { encodeBytesToBase64 } from '../shared/base64';
 import { CAPTURE_BODY_LIMIT, isTextMimeType } from '../shared/capture-to-rule';
+import { getContentTypeHeader, isProtobufContentType } from '../shared/protobuf-content-type';
 import { NETWORK_FAILURE_ERROR } from '../shared/types';
 import type { HeaderEntry, PageCapturePayload, PageEngineRule } from '../shared/types';
 import { BRIDGE_EVENTS, dispatchBridgeEvent } from './bridge-events';
@@ -13,6 +15,8 @@ export interface CapturedRequestInfo {
   headers: HeaderEntry[];
   /** Body da requisição já em texto (ou promessa, quando vem de um Request). */
   body?: string | Promise<string | undefined>;
+  /** Só em gRPC-web/Protobuf: bytes do body em base64 (veja `readProtobufRequestBodyBase64`). */
+  bodyBase64?: Promise<string | undefined>;
   resourceType: 'fetch' | 'xhr';
   startedAt: number;
 }
@@ -49,6 +53,60 @@ export function convertHeadersToEntries(headers: HeadersInit | undefined): Heade
   return entries;
 }
 
+/** Bytes até o limite da escuta, em base64. */
+function encodeCapturedBytes(bytes: Uint8Array): { base64: string; truncated: boolean } {
+  const truncated = bytes.byteLength > CAPTURE_BODY_LIMIT;
+  return { base64: encodeBytesToBase64(truncated ? bytes.subarray(0, CAPTURE_BODY_LIMIT) : bytes), truncated };
+}
+
+/**
+ * Body enviado em gRPC-web/Protobuf, em base64 (o texto de `describeRequestBody` vira só `[N B]`).
+ * Sem Content-Type de Protobuf devolve undefined na hora: nenhum custo nas outras requisições.
+ * `body` pode ser o Request do fetch (lido de um clone, antes do fetch consumir o original).
+ */
+export function readProtobufRequestBodyBase64(headers: HeaderEntry[], body: unknown): Promise<string | undefined> | undefined {
+  if (!isProtobufContentType(getContentTypeHeader(headers))) return undefined;
+  const readBytes = async (): Promise<Uint8Array | undefined> => {
+    if (typeof body === 'string') return new TextEncoder().encode(body);
+    if (body instanceof ArrayBuffer) return new Uint8Array(body);
+    if (ArrayBuffer.isView(body)) return new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
+    if (body instanceof Blob) return new Uint8Array(await body.arrayBuffer());
+    if (body instanceof Request) return new Uint8Array(await body.clone().arrayBuffer());
+    return undefined;
+  };
+  try {
+    const pending = readBytes();
+    return pending.then((bytes) => (bytes ? encodeCapturedBytes(bytes).base64 : undefined)).catch(() => undefined);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Lê os bytes até o limite e cancela o resto. */
+async function readBytesUpToLimit(response: Response): Promise<{ bytes: Uint8Array; truncated: boolean; size: number }> {
+  if (!response.body) return { bytes: new Uint8Array(0), truncated: false, size: 0 };
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    size += value.byteLength;
+    if (size > CAPTURE_BODY_LIMIT) {
+      await reader.cancel().catch(() => undefined);
+      break;
+    }
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { bytes, truncated: size > CAPTURE_BODY_LIMIT, size };
+}
+
 /** Lê o body até o limite e cancela o resto (não trava em stream infinito, ex.: SSE). */
 async function readTextUpToLimit(response: Response): Promise<{ text: string; truncated: boolean; size: number }> {
   if (!response.body) return { text: '', truncated: false, size: 0 };
@@ -77,10 +135,17 @@ export async function captureFetchExchange(info: CapturedRequestInfo, response: 
     const isStream = /text\/event-stream/i.test(mimeType);
     const isBinary = !isTextMimeType(mimeType);
     let responseBody: string | undefined;
+    let responseBodyBase64: string | undefined;
     let truncated = false;
     let size: number | undefined = Number(response.headers.get('content-length')) || undefined;
 
-    if (isStream) {
+    if (isProtobufContentType(mimeType)) {
+      // gRPC-web/Protobuf: guarda os bytes (o inspetor da escuta decodifica as mensagens).
+      const result = await readBytesUpToLimit(response);
+      responseBodyBase64 = encodeCapturedBytes(result.bytes).base64;
+      truncated = result.truncated;
+      size = result.size;
+    } else if (isStream) {
       void response.body?.cancel().catch(() => undefined);
       truncated = true;
     } else if (!isBinary) {
@@ -93,6 +158,7 @@ export async function captureFetchExchange(info: CapturedRequestInfo, response: 
     }
 
     const requestBody = await info.body;
+    const requestBodyBase64 = await info.bodyBase64;
     sendCaptureToExtension({
       exchange: {
         source: 'page',
@@ -106,14 +172,14 @@ export async function captureFetchExchange(info: CapturedRequestInfo, response: 
           headers: convertHeadersToEntries(response.headers),
           mimeType,
           size,
-          hasBody: responseBody !== undefined,
+          hasBody: responseBody !== undefined || responseBodyBase64 !== undefined,
           isBinary,
           bodyTruncated: truncated,
         },
         appliedRuleId: rule?.id,
         appliedRuleName: rule?.name,
       },
-      bodies: { requestBody, responseBody },
+      bodies: { requestBody, responseBody, requestBodyBase64, responseBodyBase64 },
     });
   } catch {
     // Gravação é melhor-esforço: nunca pode quebrar a página.
@@ -123,6 +189,7 @@ export async function captureFetchExchange(info: CapturedRequestInfo, response: 
 /** `rule` = regra do modo falha que derrubou a requisição. */
 export async function captureFailedExchange(info: CapturedRequestInfo, error: unknown, rule?: PageEngineRule): Promise<void> {
   const requestBody = await Promise.resolve(info.body).catch(() => undefined);
+  const requestBodyBase64 = await info.bodyBase64;
   sendCaptureToExtension({
     exchange: {
       source: 'page',
@@ -133,7 +200,7 @@ export async function captureFailedExchange(info: CapturedRequestInfo, error: un
       error: error instanceof Error ? error.message : String(error),
       ...(rule ? { appliedRuleId: rule.id, appliedRuleName: rule.name } : {}),
     },
-    bodies: { requestBody },
+    bodies: { requestBody, requestBodyBase64 },
   });
 }
 
@@ -158,7 +225,11 @@ export function captureXhrExchange(xhr: XMLHttpRequest, info: CapturedRequestInf
     const mimeType = xhr.getResponseHeader('content-type') ?? '';
     let responseBody: string | undefined;
     let isBinary = !isTextMimeType(mimeType);
-    if (xhr.responseType === '' || xhr.responseType === 'text') {
+    // gRPC-web/Protobuf: bytes da resposta (lidos agora; o objeto pode ser reaberto pela página).
+    const protobufResponse = isProtobufContentType(mimeType) ? readXhrResponseBytes(xhr) : undefined;
+    if (protobufResponse) {
+      // O texto não serve para binário: só os bytes, em base64.
+    } else if (xhr.responseType === '' || xhr.responseType === 'text') {
       responseBody = xhr.responseText;
       isBinary = false;
     } else if (xhr.responseType === 'json') {
@@ -168,9 +239,8 @@ export function captureXhrExchange(xhr: XMLHttpRequest, info: CapturedRequestInf
       responseBody = new XMLSerializer().serializeToString(xhr.responseXML);
       isBinary = false;
     }
-    const truncated = (responseBody?.length ?? 0) > CAPTURE_BODY_LIMIT;
-
-    sendCaptureToExtension({
+    const truncatedText = (responseBody?.length ?? 0) > CAPTURE_BODY_LIMIT;
+    const payload: PageCapturePayload = {
       exchange: {
         source: 'page',
         resourceType: info.resourceType,
@@ -185,17 +255,48 @@ export function captureXhrExchange(xhr: XMLHttpRequest, info: CapturedRequestInf
           size: responseBody?.length,
           hasBody: responseBody !== undefined,
           isBinary,
-          bodyTruncated: truncated,
+          bodyTruncated: truncatedText,
         },
         appliedRuleId: rule?.id,
         appliedRuleName: rule?.name,
       },
       bodies: {
         requestBody: typeof info.body === 'string' ? info.body : undefined,
-        responseBody: truncated ? responseBody!.slice(0, CAPTURE_BODY_LIMIT) : responseBody,
+        responseBody: truncatedText ? responseBody!.slice(0, CAPTURE_BODY_LIMIT) : responseBody,
       },
-    });
+    };
+    if (!protobufResponse && !info.bodyBase64) {
+      sendCaptureToExtension(payload);
+      return;
+    }
+    void Promise.all([protobufResponse, info.bodyBase64]).then(([bytes, requestBodyBase64]) => {
+      payload.bodies.requestBodyBase64 = requestBodyBase64;
+      if (bytes && payload.exchange.response) {
+        const encoded = encodeCapturedBytes(bytes);
+        payload.bodies.responseBodyBase64 = encoded.base64;
+        Object.assign(payload.exchange.response, { size: bytes.byteLength, hasBody: true, isBinary: true, bodyTruncated: encoded.truncated });
+      }
+      sendCaptureToExtension(payload);
+    }).catch(() => undefined);
   } catch {
     // Gravação é melhor-esforço.
   }
+}
+
+/**
+ * Bytes da resposta de um XHR de gRPC-web/Protobuf, conforme o `responseType`. Texto com
+ * `overrideMimeType('…; charset=x-user-defined')` (truque antigo para ler binário) volta a bytes
+ * pelo código de cada caractere; texto comum (grpc-web-text, base64) vira UTF-8.
+ */
+function readXhrResponseBytes(xhr: XMLHttpRequest): Promise<Uint8Array | undefined> {
+  const value: unknown = xhr.response;
+  if (value instanceof ArrayBuffer) return Promise.resolve(new Uint8Array(value.slice(0)));
+  if (value instanceof Blob) return value.arrayBuffer().then((buffer) => new Uint8Array(buffer));
+  if (typeof value === 'string') {
+    // x-user-defined: bytes 0x80–0xFF chegam como U+F780–U+F7FF.
+    const isUserDefined = /[\uf780-\uf7ff]/.test(value);
+    if (isUserDefined) return Promise.resolve(Uint8Array.from(value, (char) => char.charCodeAt(0) & 0xff));
+    return Promise.resolve(new TextEncoder().encode(value));
+  }
+  return Promise.resolve(undefined);
 }

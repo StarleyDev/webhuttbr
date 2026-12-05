@@ -5,11 +5,12 @@
  */
 import { parseJsonPath, parsePatchValue } from './body-transform';
 import { getUrlWithoutQuery } from './capture-to-rule';
+import { compareJsonWithShape, copyJsonShape, getContractUrlPattern, inferJsonShape, isJsonShapeValid, mergeJsonShapes } from './json-shape';
 import { isNameValueConditionMatching, isUrlMatching, isUrlMatchType } from './match';
 import { parseStatusFilter } from './response-sequence';
 import { stringifyWithSortedKeys } from './stable-json';
 import type {
-  AssertionCheck, AssertionCheckResult, AssertionResult, CapturedExchange, CapturedExchangeBodies, JsonValueType, TrafficAssertion,
+  AssertionCheck, AssertionCheckResult, AssertionResult, CapturedExchange, CapturedExchangeBodies, JsonShape, JsonValueType, TrafficAssertion,
 } from './types';
 
 export const JSON_VALUE_TYPES: readonly JsonValueType[] = ['string', 'number', 'boolean', 'object', 'array', 'null'];
@@ -43,6 +44,8 @@ export function createAssertionCheck(type: AssertionCheck['type']): AssertionChe
     case 'header': return { type, name: '', value: '' };
     case 'jsonField': return { type, path: '', condition: 'exists' };
     case 'bodyContains': return { type, text: '' };
+    // Contrato só nasce de uma resposta gravada ("Salvar como referência de contrato"): vazio fica incompleto.
+    case 'jsonShape': return { type, shape: { types: [] }, sampleCount: 0, urlPattern: '' };
   }
 }
 
@@ -56,7 +59,7 @@ export function isAssertionMatchingExchange(assertion: TrafficAssertion, exchang
 
 /** Algum check precisa do body da resposta (o painel só carrega o body quando precisa). */
 export function hasBodyCheck(assertion: TrafficAssertion): boolean {
-  return assertion.checks.some((check) => check.type === 'jsonField' || check.type === 'bodyContains');
+  return assertion.checks.some((check) => check.type === 'jsonField' || check.type === 'bodyContains' || check.type === 'jsonShape');
 }
 
 export function getJsonValueType(value: unknown): JsonValueType {
@@ -118,6 +121,14 @@ function evaluateJsonFieldCheck(check: Extract<AssertionCheck, { type: 'jsonFiel
   return { passed: true };
 }
 
+function evaluateJsonShapeCheck(check: Extract<AssertionCheck, { type: 'jsonShape' }>, body: ResponseBodyView): AssertionCheckResult {
+  if (body.text === undefined) return { passed: false, reason: 'noBody' };
+  const parsed = getParsedJson(body);
+  if (!parsed.ok) return { passed: false, reason: body.isTruncated ? 'truncated' : 'notJson' };
+  const diffs = compareJsonWithShape(parsed.value, check.shape);
+  return diffs.length === 0 ? { passed: true } : { passed: false, actual: String(diffs.length), diffs };
+}
+
 function evaluateAssertionCheck(check: AssertionCheck, exchange: CapturedExchange, body: ResponseBodyView): AssertionCheckResult {
   const response = exchange.response;
   switch (check.type) {
@@ -148,6 +159,9 @@ function evaluateAssertionCheck(check: AssertionCheck, exchange: CapturedExchang
       if (body.text.includes(check.text)) return { passed: true };
       return body.isTruncated ? { passed: false, reason: 'truncated' } : { passed: false };
     }
+    case 'jsonShape':
+      if (!response) return { passed: false, reason: 'noResponse' };
+      return evaluateJsonShapeCheck(check, body);
   }
 }
 
@@ -234,6 +248,8 @@ export function isAssertionCheckValid(check: AssertionCheck): boolean {
         && (check.condition !== 'type' || JSON_VALUE_TYPES.includes(check.valueType as JsonValueType));
     case 'bodyContains':
       return check.text.length > 0;
+    case 'jsonShape':
+      return check.shape.types.length > 0 && check.sampleCount > 0;
   }
 }
 
@@ -272,6 +288,12 @@ function convertImportedDataToAssertionCheck(data: unknown): AssertionCheck | un
     case 'bodyContains':
       if (typeof data.text === 'string') check = { type: 'bodyContains', text: data.text };
       break;
+    case 'jsonShape':
+      if (isJsonShapeValid(data.shape) && typeof data.sampleCount === 'number' && Number.isInteger(data.sampleCount)
+        && typeof data.urlPattern === 'string') {
+        check = { type: 'jsonShape', shape: copyJsonShape(data.shape), sampleCount: data.sampleCount, urlPattern: data.urlPattern };
+      }
+      break;
   }
   return check && isAssertionCheckValid(check) ? check : undefined;
 }
@@ -300,4 +322,101 @@ export function convertImportedDataToTrafficAssertion(data: unknown): TrafficAss
     match: { url, matchType, methods: ((methods as string[] | undefined) ?? []).map((method) => method.trim().toUpperCase()).filter(Boolean) },
     checks: checks as AssertionCheck[],
   });
+}
+
+// ───────────────────────────── referência de contrato ─────────────────────────────
+
+/** O JSON da resposta gravada (undefined quando não há body, é binário, truncado ou não é JSON). */
+export function getExchangeResponseJson(exchange: CapturedExchange, bodies: CapturedExchangeBodies | undefined): { value: unknown } | undefined {
+  const response = exchange.response;
+  if (!response || response.isBinary || response.bodyTruncated || bodies?.responseBody === undefined) return undefined;
+  try {
+    return { value: JSON.parse(bodies.responseBody) };
+  } catch {
+    return undefined;
+  }
+}
+
+/** A asserção é a referência de contrato desta rota (mesmo método + padrão de URL)? */
+function isContractReferenceForRoute(assertion: TrafficAssertion, regex: string, method: string): boolean {
+  return assertion.match.matchType === 'regex' && assertion.match.url === regex
+    && assertion.match.methods.length === 1 && assertion.match.methods[0] === method
+    && assertion.checks.some((check) => check.type === 'jsonShape');
+}
+
+/**
+ * "Salvar como referência de contrato": se já existe a referência desta rota (mesmo método e
+ * padrão de URL com ids generalizados), a amostra é combinada nela; senão, nasce uma asserção nova
+ * com o check `jsonShape`. Devolve a lista nova e a asserção criada/atualizada.
+ */
+export function saveContractSampleInAssertions(
+  assertions: TrafficAssertion[],
+  exchange: CapturedExchange,
+  json: unknown,
+): { assertions: TrafficAssertion[]; assertion: TrafficAssertion; isNew: boolean } {
+  const method = exchange.request.method.toUpperCase();
+  const { pattern, path, regex } = getContractUrlPattern(exchange.request.url);
+  const sampleShape = inferJsonShape(json);
+  const existing = assertions.find((assertion) => isContractReferenceForRoute(assertion, regex, method));
+  if (existing) {
+    const updated: TrafficAssertion = {
+      ...existing,
+      checks: existing.checks.map((check) => (check.type === 'jsonShape'
+        ? { ...check, shape: mergeJsonShapes(check.shape, sampleShape), sampleCount: check.sampleCount + 1 }
+        : check)),
+      updatedAt: Date.now(),
+    };
+    return { assertions: assertions.map((assertion) => (assertion.id === existing.id ? updated : assertion)), assertion: updated, isNew: false };
+  }
+  const assertion = createEmptyTrafficAssertion({
+    name: `${method} ${path}`,
+    match: { url: regex, matchType: 'regex', methods: [method] },
+    checks: [{ type: 'jsonShape', shape: sampleShape, sampleCount: 1, urlPattern: pattern }],
+  });
+  return { assertions: [...assertions, assertion], assertion, isNew: true };
+}
+
+/**
+ * Formato para "Gerar tipos": a referência de contrato que casa com a troca (várias amostras),
+ * combinada com a resposta atual; sem referência, só a resposta atual (`referenceSampleCount` 0).
+ */
+export function getJsonShapeForTypes(
+  assertions: TrafficAssertion[],
+  exchange: CapturedExchange,
+  json: unknown,
+): { shape: JsonShape; referenceSampleCount: number } {
+  const sampleShape = inferJsonShape(json);
+  const method = exchange.request.method.toUpperCase();
+  for (const assertion of assertions) {
+    const methods = assertion.match.methods.map((item) => item.toUpperCase());
+    if (methods.length > 0 && !methods.includes(method)) continue;
+    if (!isUrlMatching(exchange.request.url, assertion.match.url.trim(), assertion.match.matchType)) continue;
+    const check = assertion.checks.find((item) => item.type === 'jsonShape');
+    if (check?.type === 'jsonShape' && check.shape.types.length > 0) {
+      return { shape: mergeJsonShapes(check.shape, sampleShape), referenceSampleCount: check.sampleCount };
+    }
+  }
+  return { shape: sampleShape, referenceSampleCount: 0 };
+}
+
+/**
+ * Edição do painel × amostra de contrato combinada por fora: o rascunho do editor foi copiado antes
+ * da combinação, e salvá-lo inteiro apagaria a amostra nova. Os checks `jsonShape` do rascunho dão
+ * lugar aos gravados quando estes têm mais amostras; o resto (nome, URL, outros checks) fica como o
+ * usuário editou. Devolve o próprio `edited` quando não há nada a trazer.
+ */
+export function mergeStoredContractSamples(edited: TrafficAssertion, stored: TrafficAssertion | undefined): TrafficAssertion {
+  if (!stored || stored.id !== edited.id) return edited;
+  let hasChanged = false;
+  const checks = edited.checks.map((check, index) => {
+    if (check.type !== 'jsonShape') return check;
+    const sameIndex = stored.checks[index];
+    const storedCheck = sameIndex?.type === 'jsonShape' && sameIndex.urlPattern === check.urlPattern
+      ? sameIndex
+      : stored.checks.find((item) => item.type === 'jsonShape' && item.urlPattern === check.urlPattern);
+    if (storedCheck?.type !== 'jsonShape' || storedCheck.sampleCount <= check.sampleCount) return check;
+    hasChanged = true;
+    return { ...check, shape: storedCheck.shape, sampleCount: storedCheck.sampleCount };
+  });
+  return hasChanged ? { ...edited, checks } : edited;
 }

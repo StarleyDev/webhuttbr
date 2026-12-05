@@ -102,6 +102,16 @@ export async function getCapturedExchangeBodies(id: string): Promise<CapturedExc
   return getRequestResult(store.get(id) as IDBRequest<CapturedExchangeBodies | undefined>);
 }
 
+/** Bodies de várias gravações numa transação só (a busca no conteúdo lê em lotes). */
+export async function getCapturedExchangeBodiesByIds(ids: string[]): Promise<Map<string, CapturedExchangeBodies>> {
+  const db = await openCaptureDb();
+  const store = db.transaction(BODIES_STORE).objectStore(BODIES_STORE);
+  const found = await Promise.all(ids.map((id) => getRequestResult(store.get(id) as IDBRequest<CapturedExchangeBodies | undefined>)));
+  const bodiesById = new Map<string, CapturedExchangeBodies>();
+  found.forEach((bodies) => { if (bodies) bodiesById.set(bodies.id, bodies); });
+  return bodiesById;
+}
+
 export async function clearCapturedExchanges(): Promise<void> {
   const db = await openCaptureDb();
   const transaction = db.transaction([EXCHANGES_STORE, BODIES_STORE], 'readwrite');
