@@ -336,7 +336,7 @@ async function refreshSessionMetas(): Promise<void> {
 }
 
 function setSessionsTabRecording(isActive: boolean): void {
-  document.querySelector('.view-tabs .btn[data-view="sessions"]')?.classList.toggle('is-recording', isActive);
+  document.querySelector('.app-rail .rail-item[data-view="sessions"]')?.classList.toggle('is-recording', isActive);
 }
 
 /** Uma sessão mudou (lote novo, parada): atualiza a lista e, se ela terminou, abre o player. */

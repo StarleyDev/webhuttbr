@@ -53,7 +53,7 @@ import { applyGroupStateToRules } from '../shared/page-rules';
 import { convertImportedDataToGraphqlSchemas } from '../shared/graphql-mock';
 import { attachGraphqlSchemasToRules, getGraphqlSchemaIdsUsedByRule } from '../shared/graphql-schema-rules';
 import { getCachedGraphqlSchemas, startGraphqlSchemasSync } from './graphql-schema-editor';
-import { isRuleListFilter, isRuleMatchingListFilter, isRuleMatchingSearch } from '../shared/panel-lists';
+import { isRuleListFilter, isRuleMatchingListFilter, isRuleMatchingSearch, type RuleListFilter } from '../shared/panel-lists';
 import { normalizeDomainPattern } from '../shared/domain-scope';
 import { getRuleHazards, type RuleHazard } from '../shared/rule-hazards';
 import { maskRuleCurl, maskSensitiveText } from '../shared/sensitive-data';
@@ -151,6 +151,7 @@ function setAutoSaveStatus(text: string, tone: 'ok' | 'warn' | 'muted'): void {
   const status = document.getElementById('autosave-status');
   if (!status) return;
   status.textContent = text;
+  status.title = text; // o texto pode sair cortado no cabeçalho
   status.className = `small autosave-status ${tone === 'ok' ? 'status-ok' : tone === 'warn' ? 'status-warn' : 'muted'}`;
 }
 
@@ -587,8 +588,7 @@ function renderGroupHeader(group: RuleGroup, groupRules: Rule[]): HTMLElement {
 function renderRuleList(): void {
   const list = getElementById('rule-list');
   const search = getElementById<HTMLInputElement>('rule-search').value.trim();
-  const filterValue = getElementById<HTMLSelectElement>('scope-filter').value;
-  const listFilter = isRuleListFilter(filterValue) ? filterValue : 'all';
+  const listFilter = getRuleListFilter();
   const isFiltering = !!search || listFilter !== 'all';
 
   // O filtro olha a regra como os motores a veem ("Só ativas" = regra e grupo ligados).
@@ -795,18 +795,29 @@ function renderRuleHazardBanner(): void {
   banner.classList.remove('hidden');
 }
 
-// ───────────────────────────── contadores das abas ─────────────────────────────
+// ───────────────────────────── barra lateral (áreas) e contadores ─────────────────────────────
 
-/** Pílula com o total na aba do topo (some com 0). Vai em data-count: o CSS desenha. */
+/** Item da barra lateral de ícones que abre a área `view`. */
+function getRailItem(view: PanelView): HTMLButtonElement | null {
+  return document.querySelector<HTMLButtonElement>(`.app-rail .rail-item[data-view="${view}"]`);
+}
+
+/** Nome da área (tooltip do item da barra lateral sem contador). */
+const VIEW_LABEL_KEYS: Record<PanelView, TranslationKey> = {
+  rules: 'tab.rules', listen: 'tab.listen', collections: 'tab.collections', sessions: 'tab.sessions',
+  log: 'tab.log', pauses: 'tab.pauses', settings: 'tab.settings', help: 'tab.help',
+};
+
+/** Pílula com o total no item da barra lateral (some com 0). Vai em data-count: o CSS desenha. */
 function setViewTabCount(view: PanelView, count: number, titleKey: TranslationKey): void {
-  const button = document.querySelector<HTMLButtonElement>(`.view-tabs .btn[data-view="${view}"]`);
+  const button = getRailItem(view);
   if (!button) return;
   if (count > 0) {
     button.dataset.count = count > 999 ? '999+' : String(count);
     button.title = t(titleKey, { count });
   } else {
     delete button.dataset.count;
-    button.removeAttribute('title');
+    button.title = t(VIEW_LABEL_KEYS[view]);
   }
 }
 
@@ -819,10 +830,10 @@ function setListenTabCount(count: number): void {
   setListenTabAssertionFailures(listenAssertionFailureCount);
 }
 
-/** ✕N vermelho junto do contador da aba Escuta: requisições com asserção falhando (o CSS desenha). */
+/** ✕N vermelho no item Escuta: requisições com asserção falhando (o CSS desenha). */
 function setListenTabAssertionFailures(count: number): void {
   listenAssertionFailureCount = count;
-  const button = document.querySelector<HTMLButtonElement>('.view-tabs .btn[data-view="listen"]');
+  const button = getRailItem('listen');
   if (!button) return;
   if (count > 0 && listenExchangeCount > 0) {
     button.dataset.failures = count > 999 ? '999+' : String(count);
@@ -832,13 +843,48 @@ function setListenTabAssertionFailures(count: number): void {
   }
 }
 
-/** Ponto verde pulsando na aba Escuta enquanto a gravação está ligada (o CSS troca o ícone). */
+/** Ponto verde pulsando no item Escuta enquanto a gravação está ligada (o CSS troca o ícone). */
 function setListenTabRecording(isRecording: boolean): void {
-  document.querySelector('.view-tabs .btn[data-view="listen"]')?.classList.toggle('is-recording', isRecording);
+  getRailItem('listen')?.classList.toggle('is-recording', isRecording);
 }
 
+/** Entradas no log desta sessão (contador do Log e "respostas alteradas" da barra de status). */
+let hitLogCount = 0;
+
 async function refreshLogTabCount(): Promise<void> {
-  setViewTabCount('log', (await getHitLog()).length, 'panel.tabCountLog');
+  hitLogCount = (await getHitLog()).length;
+  setViewTabCount('log', hitLogCount, 'panel.tabCountLog');
+  renderStatusBar();
+}
+
+// ───────────────────────────── barra de status (rodapé) ─────────────────────────────
+
+/** Requisições pausadas agora por breakpoint (vem do breakpoint-view.ts). */
+let pausedRequestCount = 0;
+
+/**
+ * Rodapé: regras ativas, regras no motor CDP, pausas e respostas alteradas nesta sessão. Os itens
+ * de pausas e respostas abrem a área correspondente. O crédito e a versão ficam à direita (#made-by).
+ */
+function renderStatusBar(): void {
+  const container = document.getElementById('status-bar-items');
+  if (!container) return;
+  const activeRules = isExtensionEnabled ? applyGroupStateToRules(rules, groups).filter((rule) => rule.enabled) : [];
+  const cdpRuleCount = activeRules.filter((rule) => rule.engine === 'cdp').length;
+  const item = (className: string, ...children: Array<Node | string>) =>
+    createElement('span', { class: `status-bar-item ${className}` }, ...children);
+  const linkItem = (className: string, view: PanelView, text: string) => createElement('button', {
+    type: 'button', class: `status-bar-item status-bar-link ${className}`, onclick: () => switchView(view),
+  }, text);
+  container.replaceChildren(
+    isExtensionEnabled
+      ? item('status-bar-active', createElement('span', { class: 'status-bar-dot', 'aria-hidden': 'true' }),
+        t('statusBar.activeRules', { count: activeRules.length }))
+      : item('status-bar-off', createElement('span', { class: 'status-bar-dot', 'aria-hidden': 'true' }), t('panel.extensionOff')),
+    item('status-bar-cdp', cdpRuleCount > 0 ? t('statusBar.cdpRules', { count: cdpRuleCount }) : t('statusBar.cdpOff')),
+    pausedRequestCount > 0 ? linkItem('status-bar-paused', 'pauses', t('statusBar.paused', { count: pausedRequestCount })) : '',
+    linkItem('status-bar-hits', 'log', t('statusBar.changedResponses', { count: hitLogCount })),
+  );
 }
 
 // ───────────────────────────── editor ─────────────────────────────
@@ -1192,9 +1238,13 @@ async function exportHitLog(): Promise<void> {
 }
 
 function switchView(view: PanelView): void {
-  document.querySelectorAll<HTMLButtonElement>('.view-tabs .btn').forEach((b) => {
-    b.classList.toggle('active', b.dataset.view === view);
-    b.setAttribute('aria-selected', String(b.dataset.view === view));
+  // Barra lateral: a área aberta fica marcada (aria-current) e é a única no Tab (as setas andam pelas outras).
+  document.querySelectorAll<HTMLButtonElement>('.app-rail .rail-item').forEach((b) => {
+    const isCurrent = b.dataset.view === view;
+    b.classList.toggle('active', isCurrent);
+    if (isCurrent) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+    b.tabIndex = isCurrent ? 0 : -1;
   });
   getElementById('rules-view').classList.toggle('hidden', view !== 'rules');
   getElementById('listen-view').classList.toggle('hidden', view !== 'listen');
@@ -1457,6 +1507,7 @@ async function renderGlobalToggle(): Promise<void> {
   getElementById('global-label').textContent = settings.enabled ? t('panel.extensionOn') : t('panel.extensionOff');
   isExtensionEnabled = settings.enabled;
   renderRuleHazardBanner();
+  renderStatusBar();
 }
 
 async function refreshRulesFromStorage(): Promise<void> {
@@ -1474,6 +1525,7 @@ async function refreshRulesFromStorage(): Promise<void> {
   }
   renderRuleList();
   renderRuleHazardBanner();
+  renderStatusBar();
   refreshListenControls();
 }
 
@@ -1556,6 +1608,7 @@ function redrawPanelInCurrentLanguage(): void {
   void renderEnvironmentSelector();
   void renderReleaseNotesBanner();
   renderPrivacyToggle();
+  renderRuleFilterChips();
   renderRuleList();
   renderEditor();
   setListenTabCount(listenExchangeCount);
@@ -1610,20 +1663,30 @@ function listenForPanelTargetMessages(ownTabId: number | undefined): void {
 }
 
 /**
- * Teclado: setas ←/→ nas abas do topo (padrão de tablist), ↑/↓ entre as regras e os grupos da
- * lista, nome acessível nos botões só com ícone. Enter/Espaço nas linhas: `makeElementKeyboardClickable`.
+ * Teclado: setas ↑/↓ (e Home/End) na barra lateral de áreas, com o foco num item só por vez
+ * (Enter/Espaço abrem), ↑/↓ entre as regras e os grupos da lista, nome acessível nos botões só com
+ * ícone. Enter/Espaço nas linhas: `makeElementKeyboardClickable`.
  */
 function initKeyboardNavigation(): void {
-  const tabList = document.querySelector<HTMLElement>('.view-tabs');
-  tabList?.addEventListener('keydown', (e) => {
-    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-    const tabs = [...tabList.querySelectorAll<HTMLButtonElement>('[role="tab"]')].filter((tab) => !tab.classList.contains('hidden'));
-    const index = tabs.indexOf(e.target as HTMLButtonElement);
+  const rail = document.querySelector<HTMLElement>('.app-rail');
+  rail?.addEventListener('keydown', (e) => {
+    const keys = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'];
+    if (!keys.includes(e.key)) return;
+    const items = [...rail.querySelectorAll<HTMLButtonElement>('.rail-item')].filter((item) => !item.classList.contains('hidden'));
+    const index = items.indexOf(e.target as HTMLButtonElement);
     if (index === -1) return;
     e.preventDefault();
-    const next = tabs[(index + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
-    next.focus();
-    next.click();
+    const step = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1;
+    const nextIndex = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : (index + step + items.length) % items.length;
+    items.forEach((item, i) => { item.tabIndex = i === nextIndex ? 0 : -1; });
+    items[nextIndex].focus();
+  });
+  // Saiu da barra sem abrir nada: o Tab volta a parar na área aberta.
+  rail?.addEventListener('focusout', (e) => {
+    if (rail.contains(e.relatedTarget as Node | null)) return;
+    rail.querySelectorAll<HTMLButtonElement>('.rail-item').forEach((item) => {
+      item.tabIndex = item.getAttribute('aria-current') === 'page' ? 0 : -1;
+    });
   });
   const ruleList = getElementById('rule-list');
   ruleList.addEventListener('keydown', (e) => {
@@ -1631,6 +1694,84 @@ function initKeyboardNavigation(): void {
     moveFocusBetweenItems(ruleList, '.rule-row, .group-header .caret', e);
   });
   watchIconOnlyButtonLabels();
+}
+
+// ───────────────────────────── filtro da lista (chips) ─────────────────────────────
+
+/** Rótulo curto de cada filtro nos chips (o título leva a descrição completa). Os 4 primeiros ficam sempre à mostra. */
+const RULE_FILTER_CHIPS: Array<{ value: RuleListFilter; labelKey: TranslationKey; titleKey: TranslationKey; isPrimary?: boolean }> = [
+  { value: 'all', labelKey: 'panel.filterChipAll', titleKey: 'panel.filterAll', isPrimary: true },
+  { value: 'active', labelKey: 'panel.filterChipActive', titleKey: 'panel.filterActive', isPrimary: true },
+  { value: 'tab', labelKey: 'panel.filterChipTab', titleKey: 'panel.filterTab', isPrimary: true },
+  { value: 'mockOrFail', labelKey: 'panel.filterChipMockOrFail', titleKey: 'panel.filterMockOrFail', isPrimary: true },
+  { value: 'global', labelKey: 'panel.filterChipGlobal', titleKey: 'panel.filterGlobal' },
+  { value: 'domain', labelKey: 'panel.filterChipDomain', titleKey: 'panel.filterDomain' },
+  { value: 'delayed', labelKey: 'panel.filterChipDelayed', titleKey: 'panel.filterDelayed' },
+  { value: 'neverHit', labelKey: 'panel.filterChipNeverHit', titleKey: 'panel.filterNeverHit' },
+];
+
+/** "Mais filtros" aberto: os chips além dos 4 principais aparecem (também quando um deles está escolhido). */
+let areMoreRuleFiltersShown = false;
+
+/** Filtro escolhido; fica também em data-value do contêiner (injections-view.ts lê de lá). */
+function getRuleListFilter(): RuleListFilter {
+  const value = document.getElementById('rule-filter-chips')?.dataset.value ?? 'all';
+  return isRuleListFilter(value) ? value : 'all';
+}
+
+function setRuleListFilter(filter: RuleListFilter, { isFocusMoved = false } = {}): void {
+  getElementById('rule-filter-chips').dataset.value = filter;
+  renderRuleFilterChips();
+  if (isFocusMoved) document.querySelector<HTMLElement>(`#rule-filter-chips [data-filter="${filter}"]`)?.focus();
+  renderRuleList();
+}
+
+function isSecondaryRuleFilterChosen(): boolean {
+  const current = getRuleListFilter();
+  return RULE_FILTER_CHIPS.some((chip) => chip.value === current && !chip.isPrimary);
+}
+
+function getVisibleRuleFilterChips(): typeof RULE_FILTER_CHIPS {
+  const isAllShown = areMoreRuleFiltersShown || isSecondaryRuleFilterChosen();
+  return RULE_FILTER_CHIPS.filter((chip) => chip.isPrimary || isAllShown);
+}
+
+/** Chips do filtro: um grupo de rádio (só o escolhido entra no Tab; setas trocam) + o botão "+N filtros"/"Menos". */
+function renderRuleFilterChips(): void {
+  const container = getElementById('rule-filter-chips');
+  const current = getRuleListFilter();
+  container.dataset.value = current;
+  const visible = getVisibleRuleFilterChips();
+  container.replaceChildren(...visible.map((chip) => createElement('button', {
+    type: 'button', class: `rule-filter-chip ${chip.value === current ? 'active' : ''}`, role: 'radio',
+    'aria-checked': String(chip.value === current), tabindex: chip.value === current ? '0' : '-1',
+    'data-filter': chip.value, title: t(chip.titleKey),
+    onclick: () => setRuleListFilter(chip.value),
+  }, t(chip.labelKey))));
+  const isExpanded = visible.length === RULE_FILTER_CHIPS.length;
+  const toggle = getElementById('rule-filter-more');
+  toggle.textContent = isExpanded ? t('panel.filterLess') : t('panel.filterMore', { count: RULE_FILTER_CHIPS.length - visible.length });
+  toggle.setAttribute('aria-expanded', String(isExpanded));
+  // Com um filtro extra escolhido os chips extras não podem sumir (o escolhido sumiria junto).
+  toggle.classList.toggle('hidden', isSecondaryRuleFilterChosen());
+}
+
+function initRuleFilterChips(): void {
+  const container = getElementById('rule-filter-chips');
+  getElementById('rule-filter-more').addEventListener('click', () => {
+    areMoreRuleFiltersShown = !areMoreRuleFiltersShown;
+    renderRuleFilterChips();
+  });
+  renderRuleFilterChips();
+  container.addEventListener('keydown', (e) => {
+    const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const visible = getVisibleRuleFilterChips();
+    const index = visible.findIndex((chip) => chip.value === getRuleListFilter());
+    const next = visible[(index + step + visible.length) % visible.length];
+    setRuleListFilter(next.value, { isFocusMoved: true });
+  });
 }
 
 async function initPanel(): Promise<void> {
@@ -1641,7 +1782,9 @@ async function initPanel(): Promise<void> {
     translateStaticElements(); // também revela a página (sem ela, ficaria escondida)
   }
   insertIconsFromDataAttributes();
+  // Crédito "com ♥ de Starley - Mestre Jedi" + café + versão, à direita da barra de status.
   getElementById('made-by').replaceWith(createMadeByCredit());
+  initRuleFilterChips();
   // Junto, o cache das permissões opcionais: o editor desenha os avisos sem esperar.
   [rules, groups, openTabs, activeEnvironment] = await Promise.all([
     getRules(), getGroups(), getOpenTabs(), getActiveEnvironment(), getOptionalPermissionStates(),
@@ -1657,8 +1800,11 @@ async function initPanel(): Promise<void> {
   getElementById('new-group').addEventListener('click', () => void promptNewGroup());
   getElementById('open-scenarios').addEventListener('click', () => void openScenarioGalleryForTab());
   initReleaseNotesBanner();
-  getElementById('rule-search').addEventListener('input', renderRuleList);
-  getElementById('scope-filter').addEventListener('change', renderRuleList);
+  // A busca fica no topo: digitar em outra área leva para Regras, onde o resultado aparece.
+  getElementById('rule-search').addEventListener('input', () => {
+    if (getElementById('rules-view').classList.contains('hidden')) switchView('rules');
+    renderRuleList();
+  });
   getElementById('clear-log').addEventListener('click', async () => {
     await clearHitLog();
     void renderLog();
@@ -1674,7 +1820,7 @@ async function initPanel(): Promise<void> {
   getElementById<HTMLInputElement>('global-toggle').addEventListener('change', async (e) => {
     await saveSettings({ ...(await getSettings()), enabled: (e.target as HTMLInputElement).checked });
   });
-  document.querySelectorAll<HTMLButtonElement>('.view-tabs .btn').forEach((button) => {
+  document.querySelectorAll<HTMLButtonElement>('.app-rail .rail-item').forEach((button) => {
     button.addEventListener('click', () => switchView(button.dataset.view as PanelView));
   });
   initKeyboardNavigation();
@@ -1732,7 +1878,10 @@ async function initPanel(): Promise<void> {
   initTrafficSearchView({ showListenView: () => switchView('listen') });
   initListenBugReportButton();
   // Sem await: a lista de pausas chega depois, sem atrasar a abertura do editor.
-  void initBreakpointView({ showPausesView: () => switchView('pauses') });
+  void initBreakpointView({
+    showPausesView: () => switchView('pauses'),
+    onPauseCountChanged: (count) => { pausedRequestCount = count; renderStatusBar(); },
+  });
   // Sem await: o layout da aba é montado na hora; só o estado da gravação chega depois.
   void initSessionsView();
   await initCollectionsView({ onCreateRule: (partial) => void openNewRuleFromPartial(partial, 'collections.ruleFromRequest') });
@@ -1793,12 +1942,11 @@ async function restoreEditorDraft({ keepCurrentView }: { keepCurrentView: boolea
   return true;
 }
 
-/** Campo de busca da aba visível (Regras ou Escuta); as outras abas não têm busca. */
-function getVisibleSearchInput(): HTMLInputElement | undefined {
-  if (!getElementById('rules-view').classList.contains('hidden')) return getElementById<HTMLInputElement>('rule-search');
+/** Campo de busca da área visível: Escuta e Coleções têm a sua; nas outras, a busca de regras do topo. */
+function getVisibleSearchInput(): HTMLInputElement {
   if (!getElementById('listen-view').classList.contains('hidden')) return getElementById<HTMLInputElement>('listen-search');
   if (!getElementById('collections-view').classList.contains('hidden')) return getElementById<HTMLInputElement>('collection-search');
-  return undefined;
+  return getElementById<HTMLInputElement>('rule-search');
 }
 
 /**
@@ -1819,7 +1967,6 @@ function initKeyboardShortcuts(): void {
     }
     if (isModifier && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
       const searchInput = getVisibleSearchInput();
-      if (!searchInput) return;
       e.preventDefault(); // sem isso o Chrome leva o foco para a barra de endereço
       searchInput.focus();
       searchInput.select();
