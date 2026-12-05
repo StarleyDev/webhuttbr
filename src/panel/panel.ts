@@ -13,6 +13,7 @@ import {
   getActiveEnvironment,
   getEnvironments,
   getGroups,
+  getInjections,
   getHitLog,
   getListenState,
   getEditorDraft,
@@ -25,6 +26,7 @@ import {
   saveRule,
   updateGroups,
   updateEnvironments,
+  updateInjections,
   updateRules,
   saveSettings,
 } from '../shared/storage';
@@ -52,6 +54,10 @@ import { initEnvironmentSelector, renderEnvironmentSelector } from './environmen
 import { ENVIRONMENTS_SECTION_ID } from './environments-settings';
 import { convertImportedDataToEnvironments } from '../shared/environments';
 import { type OpenTabOption, renderRuleEditor } from './rule-editor';
+import {
+  closeInjectionEditor, initInjectionsView, isInjectionEditorOpen, redrawInjectionEditor, renderInjectionSection, saveInjectionDraftNow,
+} from './injections-view';
+import { convertImportedDataToInjection } from '../shared/injection-validation';
 
 /** Formato do arquivo exportado (o identificador antigo continua, para importar exportações anteriores). */
 const EXPORT_FORMAT = 'webhutt-rules';
@@ -498,7 +504,7 @@ function renderRuleList(): void {
 
   list.replaceChildren();
   if (rules.length === 0 && groups.length === 0) {
-    list.append(createElement('div', { class: 'empty' }, t('panel.noRulesYet')));
+    list.append(createElement('div', { class: 'empty' }, t('panel.noRulesYet')), renderInjectionSection());
     return;
   }
 
@@ -543,6 +549,8 @@ function renderRuleList(): void {
   if (isFiltering && visible.length === 0) {
     list.append(createElement('div', { class: 'empty' }, t('panel.noRulesInFilter')));
   }
+  // Injeções de JS/CSS: seção própria no fim da lista (injections-view.ts).
+  list.append(renderInjectionSection());
 }
 
 // ───────────────────────────── aviso de regras arriscadas ─────────────────────────────
@@ -661,6 +669,10 @@ function renderEmptyEditor(): void {
 }
 
 function renderEditor(): void {
+  if (!draft && isInjectionEditorOpen()) {
+    redrawInjectionEditor();
+    return;
+  }
   if (!draft) {
     renderEmptyEditor();
     return;
@@ -683,7 +695,7 @@ function renderEditor(): void {
 /** Abre a regra no editor. Retorna false se o usuário não quis descartar a edição atual. */
 function selectRule(ruleId: string): boolean {
   if (ruleId === selectedRuleId) return true;
-  if (!confirmDiscardChanges()) return false;
+  if (!confirmDiscardChanges() || !closeInjectionEditor()) return false;
   const rule = rules.find((r) => r.id === ruleId);
   if (!rule) return false;
   selectedRuleId = ruleId;
@@ -698,7 +710,7 @@ function selectRule(ruleId: string): boolean {
 
 /** Abre o editor com uma regra nova. Retorna false se o usuário não quis descartar a edição atual. */
 function startNewRule(partial: Partial<Rule> = {}): boolean {
-  if (!confirmDiscardChanges()) return false;
+  if (!confirmDiscardChanges() || !closeInjectionEditor()) return false;
   draft = createEmptyRule({ name: t('rule.defaultName'), ...partial });
   selectedRuleId = undefined;
   isDraftNew = true;
@@ -789,6 +801,18 @@ async function deleteDraft(): Promise<void> {
   markDraftClean();
   history.replaceState(null, '', location.pathname);
   renderEditor();
+}
+
+/** Uma injeção vai ocupar o editor: fecha a regra aberta (salva ou pergunta). false = ficou na regra. */
+function closeRuleEditor(): boolean {
+  if (!confirmDiscardChanges()) return false;
+  clearTimeout(autoSaveTimer);
+  draft = undefined;
+  selectedRuleId = undefined;
+  isDraftNew = false;
+  markDraftClean();
+  renderRuleList();
+  return true;
 }
 
 function duplicateDraft(): void {
@@ -988,9 +1012,12 @@ async function exportRules(groupId?: string): Promise<void> {
   const isMaskEnabled = isSensitiveDataMaskEnabled();
   const exportedRules = isMaskEnabled ? groupRules.map(maskRuleCurl) : groupRules;
   const environments = group ? undefined : await getEnvironments();
+  const allInjections = await getInjections();
+  const injections = group ? allInjections.filter((injection) => injection.groupId === group.id) : allInjections;
   const data = {
     format: EXPORT_FORMAT, version: EXPORT_VERSION, exportedAt: new Date().toISOString(), groups: exportedGroups, rules: exportedRules,
     ...(environments?.length ? { environments } : {}),
+    ...(injections.length ? { injections } : {}),
   };
   downloadJsonFile(data, group ? `webhuttbr-grupo-${toFileNamePart(group.name)}-${date}.json` : `webhuttbr-regras-${date}.json`);
   const maskedSuffix = isMaskEnabled && exportedRules.some((rule) => rule.curl) ? getMaskedToastSuffix() : '';
@@ -1004,7 +1031,7 @@ async function exportRules(groupId?: string): Promise<void> {
  */
 async function importRulesFromFile(file: File): Promise<void> {
   try {
-    const data = JSON.parse(await file.text()) as { format?: string; rules?: unknown; groups?: RuleGroup[]; environments?: unknown };
+    const data = JSON.parse(await file.text()) as { format?: string; rules?: unknown; groups?: RuleGroup[]; environments?: unknown; injections?: unknown };
     if (isHarFile(data)) {
       await importHarFile(data, file.name);
       return;
@@ -1034,15 +1061,26 @@ async function importRulesFromFile(file: File): Promise<void> {
       const rule = convertImportedDataToRule(data);
       if (rule) importedRules.push({ ...rule, groupId: rule.groupId ? groupIdMap.get(rule.groupId) : undefined });
     }
-    const skippedCount = dataRules.length - importedRules.length;
+    // Injeções (JS/CSS) também conferidas campo a campo; entram com ids novos e o grupo remapeado.
+    const dataInjections: unknown[] = Array.isArray(data.injections) ? data.injections : [];
+    const importedInjections = dataInjections.flatMap((item) => {
+      const injection = convertImportedDataToInjection(item);
+      if (!injection) return [];
+      const groupId = injection.groupId ? groupIdMap.get(injection.groupId) : undefined;
+      const { groupId: _originalGroupId, ...rest } = injection;
+      return [groupId ? { ...rest, groupId } : rest];
+    });
+    const skippedCount = dataRules.length - importedRules.length + dataInjections.length - importedInjections.length;
     // Ambientes são ADICIONADOS (ids novos); o ativo de quem importa não muda.
     const importedEnvironments = convertImportedDataToEnvironments(data.environments);
     await updateGroups((current) => [...current, ...importedGroups]);
     await updateRules((current) => [...current, ...importedRules]);
     if (importedEnvironments.length) await updateEnvironments((current) => [...current, ...importedEnvironments]);
+    if (importedInjections.length) await updateInjections((current) => [...current, ...importedInjections]);
     showToast(
       t('panel.importDone', { rules: importedRules.length, groups: importedGroups.length })
         + (importedEnvironments.length ? ` ${t('panel.importEnvironments', { count: importedEnvironments.length })}` : '')
+        + (importedInjections.length ? ` ${t('injection.importDone', { count: importedInjections.length })}` : '')
         + (skippedCount > 0 ? ` ${t('panel.importSkipped', { count: skippedCount })}` : ''),
       skippedCount > 0 ? 'error' : 'ok',
     );
@@ -1250,6 +1288,9 @@ async function initPanel(): Promise<void> {
   });
 
   void initSidebarResizer();
+  await initInjectionsView({
+    getGroups: () => groups, getEditorContainer: editorContainer, closeRuleEditor, onCreateGroup: createGroupWithName,
+  });
   initSettingsView(redrawPanelInCurrentLanguage);
   initEnvironmentSelector(() => {
     switchView('settings');
@@ -1331,6 +1372,7 @@ function initKeyboardShortcuts(): void {
     if (isModifier && e.key.toLowerCase() === 's') {
       e.preventDefault(); // sem isso o navegador abre "Salvar página como"
       if (isRulesViewVisible && draft) void saveDraft();
+      else if (isRulesViewVisible && isInjectionEditorOpen()) void saveInjectionDraftNow();
       return;
     }
     if (isModifier && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {

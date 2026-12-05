@@ -1333,6 +1333,116 @@ try {
     await setRules([]);
   }
 
+  // ── Injeções de JS/CSS: CSS criado pelo editor muda a cor ao vivo; JS pelo chrome.userScripts grava no localStorage ──
+  {
+    const getInjections = () => worker.evaluate(async () => (await chrome.storage.local.get('webhutt.injections'))['webhutt.injections'] ?? []);
+    const setInjections = (list) => worker.evaluate((l) => chrome.storage.local.set({ 'webhutt.injections': l }), list);
+    const injPanel = await browser.newPage();
+    await injPanel.setViewport({ width: 1400, height: 900 });
+    const injPanelErrors = [];
+    injPanel.on('pageerror', (e) => injPanelErrors.push(e.message));
+    await injPanel.goto(`chrome-extension://${extensionId}/panel.html`);
+    await delay(500);
+    // Injeção CSS criada pelo editor (salvamento automático ao sair do campo).
+    await injPanel.click('#new-injection');
+    await injPanel.waitForSelector('.injection-editor', { timeout: 3000 });
+    await injPanel.click('.injection-editor .editor-title-input', { clickCount: 3 });
+    await injPanel.keyboard.type('Título vermelho');
+    await injPanel.type('.injection-pattern', '/page?inj=');
+    await injPanel.type('.injection-code', '#t { color: rgb(255, 0, 0) !important; }');
+    await injPanel.click('.injection-editor h3');
+    await delay(1600);
+    const [cssInjection] = await getInjections();
+    check('injeção/editor: CSS novo salvo sozinho ao sair do campo', cssInjection?.kind === 'css' && cssInjection.name === 'Título vermelho'
+      && cssInjection.match.url === '/page?inj=' && cssInjection.code.includes('rgb(255, 0, 0)'), JSON.stringify(cssInjection));
+    const sectionRows = await injPanel.$$eval('.injection-section .injection-row .rule-title', (titles) => titles.map((title) => title.textContent));
+    check('injeção/lista: aparece na seção "Injeções" da lista lateral', sectionRows.join() === 'Título vermelho', JSON.stringify(sectionRows));
+    await injPanel.screenshot({ path: path.join(screenshotDir, 'painel-injecao-css.png') });
+
+    const injPage = await browser.newPage();
+    const readTitleColor = () => injPage.$eval('#t', (el) => getComputedStyle(el).color);
+    await injPage.goto(`${origin}/page?inj=1`);
+    await delay(400);
+    check('injeção/CSS: muda a cor do elemento na página que casa', (await readTitleColor()) === 'rgb(255, 0, 0)', await readTitleColor());
+    await injPage.goto(`${origin}/page?outra=1`);
+    await delay(400);
+    check('injeção/CSS: página que não casa fica como está', (await readTitleColor()) !== 'rgb(255, 0, 0)', await readTitleColor());
+    await injPage.goto(`${origin}/page?inj=1`);
+    await delay(400);
+    await injPanel.bringToFront(); // aba em segundo plano não processa o clique
+    await injPanel.click('.injection-row .switch');
+    await delay(700);
+    const colorWhenOff = await readTitleColor();
+    await injPanel.click('.injection-row .switch');
+    await delay(700);
+    const colorWhenOnAgain = await readTitleColor();
+    check('injeção/CSS: desligar remove o CSS da aba aberta e religar devolve', colorWhenOff !== 'rgb(255, 0, 0)' && colorWhenOnAgain === 'rgb(255, 0, 0)',
+      JSON.stringify({ colorWhenOff, colorWhenOnAgain }));
+    const previousGroups = await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.groups'))['webhutt.groups']);
+    await worker.evaluate((groups) => chrome.storage.local.set({ 'webhutt.groups': [...(groups ?? []), {
+      id: 'grupo-injecao', name: 'Grupo da injeção', enabled: false, collapsed: false, createdAt: Date.now(),
+    }] }), previousGroups);
+    await setInjections([{ ...(await getInjections())[0], groupId: 'grupo-injecao' }]);
+    await delay(700);
+    check('injeção/grupo: grupo desligado tira o CSS da página', (await readTitleColor()) !== 'rgb(255, 0, 0)', await readTitleColor());
+    await worker.evaluate((groups) => (groups ? chrome.storage.local.set({ 'webhutt.groups': groups }) : chrome.storage.local.remove('webhutt.groups')), previousGroups);
+
+    // JS: fica parado (com aviso no editor) até liberar os scripts de usuário.
+    const now = Date.now();
+    const jsInjection = {
+      id: 'injecao-js', name: 'Flag no localStorage', enabled: true, match: { url: '/page?inj=', matchType: 'contains' }, kind: 'js',
+      code: "localStorage.setItem('webhuttbr-flag', 'ligada');\nwindow.__webhuttbrInjected = (window.__webhuttbrInjected ?? 0) + 1; // comentário na última linha",
+      runAt: 'document_start', createdAt: now, updatedAt: now,
+    };
+    const brokenInjection = { ...jsInjection, id: 'injecao-com-erro', name: 'Com erro', code: "throw new Error('boom');" };
+    await setInjections([jsInjection, brokenInjection]);
+    await delay(400);
+    await injPanel.evaluate(() => [...document.querySelectorAll('.injection-row')].find((row) => row.textContent.includes('Flag no localStorage'))?.click());
+    await delay(300);
+    const isNoticeShown = await injPanel.$('.injection-blocked') !== null;
+    check('injeção/JS: sem "Permitir scripts de usuário", o editor mostra o aviso com o passo a passo', isNoticeShown);
+    await injPanel.screenshot({ path: path.join(screenshotDir, 'painel-injecao-js-bloqueada.png') });
+    // Liga a chave "Permitir scripts de usuário" como o usuário faria em chrome://extensions.
+    const extensionsPage = await browser.newPage();
+    await extensionsPage.goto(`chrome://extensions/?id=${extensionId}`);
+    await delay(500);
+    const allowResult = await extensionsPage.evaluate((id) => chrome.developerPrivate.updateExtensionConfiguration({ extensionId: id, userScriptsAccess: true })
+      .then(() => 'ok', (error) => String(error)), extensionId).catch((error) => String(error));
+    await extensionsPage.close();
+    if (allowResult !== 'ok') {
+      check('injeção/JS: liberar scripts de usuário no headless', false, allowResult);
+    } else {
+      await injPanel.bringToFront();
+      await injPanel.evaluate(() => [...document.querySelectorAll('.injection-blocked .btn')].at(-1)?.click()); // "Verificar de novo"
+      await delay(600);
+      const isNoticeGone = await injPanel.$('.injection-blocked') === null;
+      const registeredIds = await worker.evaluate(async () => (await chrome.userScripts.getScripts()).map((script) => script.id));
+      check('injeção/JS: "Verificar de novo" some com o aviso e registra os scripts', isNoticeGone
+        && registeredIds.includes('webhuttbr-injection-injecao-js'), JSON.stringify({ isNoticeGone, registeredIds }));
+      await injPage.bringToFront();
+      await injPage.goto(`${origin}/page?inj=2`);
+      await delay(300);
+      const jsResult = await injPage.evaluate(() => ({
+        flag: localStorage.getItem('webhuttbr-flag'), runs: window.__webhuttbrInjected, title: document.querySelector('#t')?.textContent,
+      }));
+      check('injeção/JS: grava no localStorage da página, uma vez, e o erro de outra injeção não quebra a página',
+        jsResult.flag === 'ligada' && jsResult.runs === 1 && jsResult.title === 'ORIGINAL', JSON.stringify(jsResult));
+      await injPage.evaluate(() => localStorage.removeItem('webhuttbr-flag'));
+      await injPage.goto(`${origin}/page?outra=2`);
+      await delay(300);
+      const jsOutside = await injPage.evaluate(() => ({ flag: localStorage.getItem('webhuttbr-flag'), runs: window.__webhuttbrInjected ?? null }));
+      check('injeção/JS: página que não casa não roda o script', jsOutside.flag === null && jsOutside.runs === null, JSON.stringify(jsOutside));
+      await setInjections([{ ...jsInjection, enabled: false }]);
+      await delay(500);
+      const idsAfterOff = await worker.evaluate(async () => (await chrome.userScripts.getScripts()).map((script) => script.id));
+      check('injeção/JS: desligar tira o registro do chrome.userScripts', idsAfterOff.length === 0, JSON.stringify(idsAfterOff));
+    }
+    check('injeção/painel: sem erros de JavaScript', injPanelErrors.length === 0, injPanelErrors.join(' | '));
+    await setInjections([]);
+    await injPage.close();
+    await injPanel.close();
+  }
+
   // HAR do DevTools → mocks num grupo novo desligado; editor com lista longa rola depois de 6 linhas.
   const harPath = path.join(userDataDir, 'tela.har');
   await writeFile(harPath, JSON.stringify({ log: { entries: [

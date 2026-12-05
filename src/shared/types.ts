@@ -367,7 +367,17 @@ export type RuntimeMessage =
   /** Content script → service worker: rodar o código JS da regra do motor página (o código não passa pela página). */
   | { type: 'runRuleScript'; run: RuleScriptRunRequest }
   /** Service worker → documento offscreen: rodar o código na sandbox. */
-  | { type: 'runScriptInOffscreen'; code: string; args: ScriptArguments; timeoutMs: number };
+  | { type: 'runScriptInOffscreen'; code: string; args: ScriptArguments; timeoutMs: number }
+  /**
+   * Content script (frame principal) → service worker: aplica o CSS das injeções que valem para a
+   * página até o momento `stage`. `insertedStyles` é o que já foi inserido neste documento (para remover
+   * o que deixou de valer). Responde a nova lista inserida.
+   */
+  | { type: 'syncPageInjectionStyles'; stage: InjectionRunAt; insertedStyles: InsertedInjectionStyle[] }
+  /** Service worker → content scripts: injeções, grupos ou o liga/desliga geral mudaram. */
+  | { type: 'pageInjectionsChanged' }
+  /** Painel → service worker: o usuário liberou os scripts de usuário; registra as injeções JS já. */
+  | { type: 'syncUserScripts' };
 
 /**
  * Pedido do motor página para rodar o código JS de uma regra. Leva o id da regra e a chamada
@@ -503,4 +513,38 @@ export interface CapturedExchangeBodies {
 export interface PageCapturePayload {
   exchange: Omit<CapturedExchange, 'id' | 'tabId'>;
   bodies: Omit<CapturedExchangeBodies, 'id'>;
+}
+
+// ───────────────────────────── injeções de JS/CSS ─────────────────────────────
+
+/** Quando a injeção entra na página (os mesmos momentos dos content scripts). */
+export type InjectionRunAt = 'document_start' | 'document_end' | 'document_idle';
+
+export type InjectionKind = 'js' | 'css';
+
+/**
+ * Trecho de JavaScript ou CSS que entra nas páginas cuja URL casa com o padrão. Diferente da
+ * regra: casa pela URL da página (frame principal), não pela requisição.
+ * JS: registrado com chrome.userScripts no mundo MAIN (exige "Permitir scripts de usuário").
+ * CSS: chrome.scripting.insertCSS, aplicado ao carregar a página e removido ao desligar.
+ */
+export interface PageInjection {
+  id: string;
+  name: string;
+  /** Só vale se ela E o grupo estiverem ativos. */
+  enabled: boolean;
+  /** Sem grupo = undefined. Os grupos são os mesmos das regras. */
+  groupId?: string;
+  match: { url: string; matchType: UrlMatchType };
+  kind: InjectionKind;
+  code: string;
+  runAt: InjectionRunAt;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** CSS de uma injeção já inserido num documento (para o service worker remover depois). */
+export interface InsertedInjectionStyle {
+  injectionId: string;
+  css: string;
 }

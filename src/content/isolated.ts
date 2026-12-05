@@ -4,6 +4,7 @@ import type {
   HitLogEntry, PageCapturePayload, PageRulesPayload, RuleScriptRunRequest, RuleScriptRunResponse, RuntimeMessage,
 } from '../shared/types';
 import { BRIDGE_EVENTS, dispatchBridgeEvent, isAlreadyInjected, parseBridgeEventDetail } from './bridge-events';
+import { startPageInjectionStyles } from './page-injection-styles';
 
 /**
  * URL da página de topo da aba, para o escopo por domínio. No frame de topo é a própria URL; num
@@ -110,4 +111,7 @@ function installContentBridge(): void {
   void refreshPageRulesFromExtension();
 }
 
-if (!isAlreadyInjected('isolated')) installContentBridge();
+if (!isAlreadyInjected('isolated')) {
+  installContentBridge();
+  startPageInjectionStyles();
+}

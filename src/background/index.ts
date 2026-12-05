@@ -8,6 +8,7 @@ import { runRuleScriptForTab } from './script-runner';
 import { openPanelWithTarget } from './panel-opener';
 import { resetHitCountForTab, saveRuleHit, setGlobalBadgeForSettings } from './hit-log';
 import { addRulesChangeListener, getCachedRules, getCachedSettings } from './rules-cache';
+import './page-injections';
 
 // storage.session (log com URLs de todas as abas, estado do debugger) fica só para as páginas da
 // extensão. Os content scripts recebem o estado da escuta por mensagem (listenStateChanged).

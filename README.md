@@ -68,6 +68,7 @@ Everything below is built, tested end to end in a real browser, and in the exten
 | **Cookies, User-Agent, local file** | Set or remove the **cookies sent** and set **cookies on the response** (path, max-age, SameSite); swap the **User-Agent** with a preset (iPhone, Android, Googlebot, IE11) or your own; serve a **file from disk** (up to 2 MB) as the response, with its Content-Type — a local `.js` or `.json` in place of production. With the Full engine all of it is real headers and works for scripts, images and fonts; with Page the browser only allows `document.cookie` (same host, no HttpOnly), no User-Agent, and files on fetch/XHR. |
 | **Preview before saving** | *With the rule applied* compares the real response with what the page will receive: original status → new, delay and the body line by line (honors the sequence and *Only when the server responds*). Closed the panel without saving? The draft comes back when you reopen it. `Ctrl+S` saves, `Ctrl+Enter` sends. |
 | **Rules that fail safe** | A rule that cannot be applied lets the original response through — a broken rule never breaks the site. |
+| **Inject JS and CSS into pages** | Snippets that run on every page whose URL matches a pattern — turn on a `localStorage` feature flag, hide a banner, fill in a test form. CSS applies to open tabs right away and leaves when turned off; JavaScript runs in the page through Chrome's user scripts API (turn on *Allow User Scripts* in the extension details — the editor shows how). Same groups, exported with the rules. |
 
 ### Two engines, three scopes
 
