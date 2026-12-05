@@ -20,7 +20,16 @@ export function setCachedListenState(state: ListenState): void {
   cachedListenState = state;
 }
 
+type StoredExchangeListener = (exchange: CapturedExchange, bodies: CapturedExchangeBodies) => void;
+const storedExchangeListeners: StoredExchangeListener[] = [];
+
+/** Avisa a cada troca gravada pela escuta (a gravação de sessão usa as do CDP). */
+export function addStoredExchangeListener(listener: StoredExchangeListener): void {
+  storedExchangeListeners.push(listener);
+}
+
 async function storeExchange(exchange: CapturedExchange, bodies: CapturedExchangeBodies): Promise<void> {
+  for (const listener of storedExchangeListeners) listener(exchange, bodies);
   try {
     await saveCapturedExchange(exchange, bodies);
     const message: CaptureChannelMessage = { type: 'exchangeAdded', exchange };

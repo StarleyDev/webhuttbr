@@ -93,6 +93,7 @@ Everything below is built, tested end to end in a real browser, and in the exten
 | **Straight into a scenario** | Pick the group new rules go into, and a whole test scenario comes out of one recording. |
 | **Copy as cURL** | Any recorded request, ready for the terminal or a teammate. |
 | **Filter and export** | By text, type (including **GraphQL**, marked with a GQL badge), status range or only those changed by a rule; what is on screen goes out as **HAR**, which opens in DevTools and comes back through Import. The tab shows how many requests were recorded. |
+| **Record a session for a bug report** | *Record session* in the popup films the tab — a DOM video (rrweb) with its network calls and console messages — and the **Sessions** tab plays it back with both lists synced to the timeline; export it as JSON or as a self-contained **HTML player** that opens in any browser. Passwords are never recorded and the LGPD mask also covers text fields, CPF and tokens. |
 
 ### A request card, Postman-style
 

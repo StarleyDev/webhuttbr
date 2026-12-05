@@ -1,3 +1,4 @@
+import type { SessionRecordingState } from './session-recording';
 import type { ApiCollection, Appearance, CdpStatus, EditorDraft, Environment, PrivacySettings, Language, PanelLayout, HitLogEntry, ListenState, PageInjection, Rule, RuleGroup, Settings } from './types';
 
 /**
@@ -18,6 +19,7 @@ export const STORAGE_KEYS = {
   environments: 'webhutt.environments', // local — Environment[] (ambientes cadastrados, na ordem da lista)
   activeEnvironmentId: 'webhutt.activeEnvironmentId', // local — string (id do ambiente ativo; ausente = nenhum)
   privacy: 'webhutt.privacy', // local — PrivacySettings (máscara LGPD)
+  sessionRecording: 'webhutt.sessionRecording', // session — SessionRecordingState (gravação de sessão em andamento; ausente = nenhuma)
   apiCollections: 'webhutt.apiCollections', // local — ApiCollection[] (coleções de requisições, na ordem da lista)
   injections: 'webhutt.injections', // local — PageInjection[] (JS/CSS injetados nas páginas, na ordem da lista)
 } as const;
@@ -299,6 +301,20 @@ export function createEmptyRule(partial: Partial<Rule> = {}): Rule {
     updatedAt: now,
     ...partial,
   };
+}
+
+/** Gravação de sessão em andamento (só uma por vez); undefined = nenhuma. */
+export async function getSessionRecordingState(): Promise<SessionRecordingState | undefined> {
+  const data = await chrome.storage.session.get(STORAGE_KEYS.sessionRecording);
+  return data[STORAGE_KEYS.sessionRecording] as SessionRecordingState | undefined;
+}
+
+export async function saveSessionRecordingState(state: SessionRecordingState): Promise<void> {
+  await chrome.storage.session.set({ [STORAGE_KEYS.sessionRecording]: state });
+}
+
+export async function removeSessionRecordingState(): Promise<void> {
+  await chrome.storage.session.remove(STORAGE_KEYS.sessionRecording);
 }
 
 // ───────────────────────────── injeções de JS/CSS ─────────────────────────────

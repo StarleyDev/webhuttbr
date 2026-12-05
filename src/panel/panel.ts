@@ -45,6 +45,7 @@ import { getRuleHazards, type RuleHazard } from '../shared/rule-hazards';
 import { maskRuleCurl, maskSensitiveText } from '../shared/sensitive-data';
 import { openGroupVariablesDialog } from './group-variables-dialog';
 import { initListenView, redrawListenView, refreshListenControls } from './listen-view';
+import { initSessionsView, redrawSessionsView, setSessionsViewVisible } from './sessions-view';
 import {
   createMaskedDataNotice, getMaskedToastSuffix, initPrivacyMask, isSensitiveDataMaskEnabled, toggleSensitiveDataMask, watchSensitiveDataMaskChanges,
 } from './privacy-mask';
@@ -70,7 +71,7 @@ const EXPORT_FORMAT = 'webhutt-rules';
 const EXPORT_VERSION = 2;
 const NO_GROUP_KEY = '';
 
-type PanelView = 'rules' | 'listen' | 'log' | 'settings' | 'help' | 'collections' | 'pauses';
+type PanelView = 'rules' | 'listen' | 'log' | 'settings' | 'help' | 'collections' | 'sessions' | 'pauses';
 
 /** Colunas da tabela do log (guarda a chave, não o texto: o idioma pode mudar com o painel aberto). */
 const LOG_COLUMN_KEYS: TranslationKey[] = [
@@ -996,6 +997,8 @@ function switchView(view: PanelView): void {
   getElementById('help-view').classList.toggle('hidden', view !== 'help');
   getElementById('pauses-view').classList.toggle('hidden', view !== 'pauses');
   setBreakpointViewVisible(view === 'pauses');
+  getElementById('sessions-view').classList.toggle('hidden', view !== 'sessions');
+  setSessionsViewVisible(view === 'sessions');
   getElementById('collections-view').classList.toggle('hidden', view !== 'collections');
   if (view !== 'collections') flushCollectionsAutoSave();
   if (view === 'log') void renderLog();
@@ -1211,7 +1214,8 @@ function showPanelTarget(params: URLSearchParams, options: { isInitialLoad: bool
   const ruleId = params.get('rule');
   const newForTab = params.get('newForTab');
   const view = params.get('view');
-  if (view === 'listen' || view === 'log' || view === 'settings' || view === 'help' || view === 'collections' || view === 'pauses') {
+  if (view === 'listen' || view === 'log' || view === 'settings' || view === 'help' || view === 'collections' || view === 'sessions'
+    || view === 'pauses') {
     switchView(view);
     if (options.isInitialLoad) renderEmptyEditor();
     return;
@@ -1247,6 +1251,7 @@ function redrawPanelInCurrentLanguage(): void {
   void refreshLogTabCount();
   if (!getElementById('log-view').classList.contains('hidden')) void renderLog();
   redrawListenView();
+  redrawSessionsView();
   redrawCollectionsView();
   void renderSettingsView();
   renderHelpView();
@@ -1272,6 +1277,7 @@ async function toggleSensitiveDataMaskFromPanel(): Promise<void> {
 function redrawSensitiveDataViews(): void {
   renderPrivacyToggle();
   redrawListenView();
+  redrawSessionsView();
   if (!getElementById('log-view').classList.contains('hidden')) void renderLog();
 }
 
@@ -1378,6 +1384,8 @@ async function initPanel(): Promise<void> {
   });
   // Sem await: a lista de pausas chega depois, sem atrasar a abertura do editor.
   void initBreakpointView({ showPausesView: () => switchView('pauses') });
+  // Sem await: o layout da aba é montado na hora; só o estado da gravação chega depois.
+  void initSessionsView();
   await initCollectionsView({ onCreateRule: (partial) => openNewRuleFromPartial(partial, 'collections.ruleFromRequest') });
   void refreshLogTabCount();
   void getListenState().then((state) => setListenTabRecording(state.active));

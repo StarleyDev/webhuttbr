@@ -1485,6 +1485,106 @@ a.popup-icon-btn { display: inline-flex; align-items: center; justify-content: c
 .help.breakpoint-rule-note { color: var(--warn); }
 
 
+
+/* ───── Gravar sessão (popup, aba Sessões e player exportado) ───── */
+/* Popup: botão "Gravar sessão" na seção da aba atual, separado da Escuta. */
+.popup-session-row { display: flex; align-items: center; gap: 12px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+.popup-page .session-button { flex-shrink: 0; gap: 8px; padding: 8px 14px; font-weight: 600; }
+.popup-page .session-button.is-recording { background: #dc2626; border-color: #dc2626; color: #fff; }
+.popup-page .session-button.is-recording:hover:not(:disabled) { background: #b91c1c; border-color: #b91c1c; }
+.popup-session-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.popup-page .listen-status.is-near-limit { color: var(--warn); font-weight: 600; }
+
+/* Aba Sessões: lista à esquerda, player e Rede/Console à direita. */
+#sessions-view { flex: 1; display: flex; min-height: 0; }
+.sessions-layout { flex: 1; display: grid; grid-template-columns: 340px minmax(0, 1fr); min-height: 0; }
+.sessions-sidebar { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--sidebar-border, var(--border)); background: var(--sidebar-bg, var(--bg)); }
+.sessions-head { padding: 16px 16px 0; margin-bottom: 12px; align-items: flex-start; }
+.sessions-list { flex: 1; overflow: auto; padding: 0 12px 16px; display: flex; flex-direction: column; gap: 8px; }
+.session-item { padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; cursor: pointer; font-size: 12px; }
+.session-item:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
+.session-item.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.session-item:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 1px; }
+.session-item-head { display: flex; align-items: center; gap: 6px; }
+.session-item-title { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-item-url { color: var(--text-muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-item-meta { color: var(--text-soft); font-size: 11px; }
+.session-item-counts { color: var(--text-muted); font-size: 11px; }
+.session-badges { display: flex; flex-wrap: wrap; gap: 4px; }
+.session-badges:empty { display: none; }
+.badge.session-badge-recording { color: #fff; background: #dc2626; border-color: #dc2626; }
+.badge.session-badge-stopped { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); border-color: color-mix(in srgb, var(--warn) 30%, transparent); text-transform: none; }
+.badge.session-badge-masked { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); border-color: color-mix(in srgb, var(--ok) 30%, transparent); }
+.session-remove { opacity: .6; }
+.session-item:hover .session-remove, .session-remove:focus-visible { opacity: 1; }
+.sessions-detail { overflow: auto; padding: 16px 20px 32px; min-width: 0; }
+.session-detail-header { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+.session-detail-titles { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.session-detail-titles h2 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-export-actions { display: flex; gap: 8px; flex-shrink: 0; }
+
+/* Player (painel e HTML exportado). `.session-player-host` repetido: o CSS do rrweb-player usa 3 classes por regra e é carregado depois. */
+.session-viewer { display: flex; flex-direction: column; gap: 12px; }
+.session-player-host { width: 100%; min-height: 120px; }
+.session-viewer .session-player-host.session-player-host .rr-player { background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; box-shadow: none; }
+.session-viewer .session-player-host.session-player-host .rr-player__frame { background: #fff; }
+.session-viewer .session-player-host.session-player-host .rr-controller { background: var(--bg-elevated); border-radius: 0; }
+.session-viewer .session-player-host.session-player-host .rr-timeline__time { color: var(--text-soft); font-family: var(--mono); font-size: 11px; }
+.session-viewer .session-player-host.session-player-host .rr-progress { background: var(--bg-input); border-color: var(--bg-elevated); }
+.session-viewer .session-player-host.session-player-host .rr-progress__step { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+.session-viewer .session-player-host.session-player-host .rr-progress__handler { background: var(--accent); }
+.session-viewer .session-player-host.session-player-host .rr-controller__btns { color: var(--text); gap: 2px; }
+.session-viewer .session-player-host.session-player-host .rr-controller__btns button { color: var(--text); }
+.session-viewer .session-player-host.session-player-host .rr-controller__btns button svg { fill: currentColor; }
+.session-viewer .session-player-host.session-player-host .rr-controller__btns button.active { background: var(--accent); color: var(--accent-contrast); }
+.session-viewer .session-player-host.session-player-host .rr-controller__btns button:active { background: var(--bg-input); }
+/* O "pular inatividade" do rrweb-player usa .switch: desfaz o interruptor da extensão nele. */
+.session-viewer .session-player-host.session-player-host .switch { width: auto; height: 1em; position: static; display: flex; color: var(--text-muted); }
+.session-viewer .session-player-host.session-player-host .switch span { position: static; inset: auto; background: none; border-radius: 0; cursor: default; }
+.session-viewer .session-player-host.session-player-host .switch span::before { content: none; }
+.session-no-video { padding: 32px; text-align: center; color: var(--text-muted); border: 1px dashed var(--border); border-radius: var(--radius-lg); font-size: 12px; }
+
+.session-sync { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.session-sync-tabs { align-self: flex-start; }
+.session-sync-list {
+  max-height: 280px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-sunken);
+  display: flex; flex-direction: column; position: relative;
+}
+.session-sync-row {
+  display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 5px 10px; text-align: left; cursor: pointer;
+  background: transparent; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  color: var(--text); font: 12px/1.5 var(--sans); transition: opacity .15s, background-color .15s;
+}
+.session-sync-row:hover { background: var(--bg-hover); }
+.session-sync-row.is-future { opacity: .38; }
+.session-sync-row.is-current { background: color-mix(in srgb, var(--accent) 12%, transparent); box-shadow: inset 2px 0 0 var(--accent); }
+.session-sync-row.selected { background: var(--bg-selected); }
+.session-sync-time { color: var(--text-muted); font-size: 11px; flex-shrink: 0; width: 54px; }
+.session-sync-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.session-network-status { flex-shrink: 0; width: 44px; font-size: 11px; font-weight: 600; }
+.session-network-status.is-2xx { color: var(--ok); }
+.session-network-status.is-3xx { color: var(--tone-ref); }
+.session-network-status.is-4xx { color: var(--warn); }
+.session-network-status.is-5xx, .session-network-status.is-failed { color: var(--danger); }
+.session-network-method { flex-shrink: 0; width: 52px; font-size: 11px; color: var(--text-soft); }
+.session-console-level { flex-shrink: 0; width: 64px; font-size: 11px; color: var(--text-muted); text-transform: uppercase; }
+.session-sync-row.is-warn .session-console-level, .session-sync-row.is-warn .session-sync-text { color: var(--warn); }
+.session-sync-row.is-error .session-console-level, .session-sync-row.is-error .session-sync-text { color: var(--danger); }
+.session-sync-empty { padding: 16px; color: var(--text-muted); font-size: 12px; text-align: center; }
+.session-entry-detail { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-elevated); padding: 12px; }
+.session-detail-body { display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
+.session-detail-head { font-size: 12px; font-weight: 600; word-break: break-all; }
+.session-detail-meta { color: var(--text-muted); font-size: 11px; }
+.session-detail-pre { margin: 6px 0 0; padding: 8px 10px; max-height: 240px; overflow: auto; background: var(--bg-sunken); border-radius: 8px; font-size: 11px; white-space: pre-wrap; word-break: break-all; }
+
+/* HTML exportado: página inteira, sem a moldura do painel. */
+.session-export-page { margin: 0; padding: 20px; max-width: 1200px; margin-inline: auto; }
+.session-export-header { display: flex; flex-direction: column; gap: 4px; margin-bottom: 16px; }
+.session-export-header h1 { margin: 0; font-size: 18px; }
+.session-export-brand { color: var(--accent-text); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+.session-export-url { color: var(--text-muted); font-size: 12px; word-break: break-all; }
+.session-export-meta { color: var(--text-soft); font-size: 12px; }
+@media (max-width: 860px) { .sessions-layout { grid-template-columns: 1fr; } .sessions-sidebar { max-height: 40vh; } }
 /* ───── Coleções de API e importadores ───── */
 #collection-list { flex: 1; overflow: auto; padding: 12px 10px 12px 12px; display: flex; flex-direction: column; gap: 8px; }
 .collection-request-row .rule-body { gap: 2px; }

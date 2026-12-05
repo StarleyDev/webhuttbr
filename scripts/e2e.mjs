@@ -2,7 +2,7 @@
 // Uso: npm run build && node scripts/e2e.mjs [caminho-do-navegador]
 import { createHash } from 'node:crypto';
 import http from 'node:http';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import puppeteer from 'puppeteer-core';
@@ -19,7 +19,15 @@ function check(name, condition, detail = '') {
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
-  if (url.pathname === '/page') {
+  if (url.pathname === '/session-page') {
+    // Página da gravação de sessão: senha, CPF no texto e um botão que faz fetch e console.error.
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end('<!doctype html><title>sessão</title><h1>Cadastro</h1><p>CPF 123.456.789-09</p>'
+      + '<input id="senha" type="password"><button id="acao">Salvar</button><button id="quebra">Quebrar</button><p id="saida"></p>'
+      + '<script>document.getElementById("acao").onclick = async () => { const r = await fetch("/api/data?origem=sessao");'
+      + ' document.getElementById("saida").textContent = (await r.json()).user.name; console.error("erro de teste da sessão", { codigo: 42 }); };'
+      + ' document.getElementById("quebra").onclick = () => setTimeout(() => { throw new Error("erro nao tratado de teste"); });</script>');
+  } else if (url.pathname === '/page') {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
     res.end('<!doctype html><title>teste</title><h1 id="t">ORIGINAL</h1>');
   } else if (url.pathname === '/api/data') {
@@ -1561,6 +1569,154 @@ try {
     await worker.evaluate(() => chrome.storage.session.remove('webhutt.editorDraft'));
   }
 
+  // ── Gravar sessão: popup grava a aba (DOM + rede + console), painel abre o player e exporta o HTML ──
+  {
+    const sessionPage = await browser.newPage();
+    const sessionPageErrors = [];
+    sessionPage.on('pageerror', (e) => sessionPageErrors.push(e.message));
+    await sessionPage.goto(`${origin}/session-page`);
+    const sessionTabId = await getTabId('/session-page');
+    const sessionPopup = await browser.newPage();
+    const sessionPopupErrors = [];
+    sessionPopup.on('pageerror', (e) => sessionPopupErrors.push(e.message));
+    await sessionPopup.setViewport({ width: 376, height: 900 });
+    await sessionPopup.goto(`chrome-extension://${extensionId}/popup.html`);
+    await sessionPage.bringToFront();
+    await sessionPopup.reload();
+    await sessionPopup.waitForSelector('#session-toggle:not([disabled])', { timeout: 3000 });
+    const idleLabel = await sessionPopup.$eval('#session-toggle', (el) => el.textContent.trim());
+    // Clique pelo DOM: o popup está atrás da página gravada (a "aba atual" já foi lida ao recarregar).
+    const clickSessionToggle = () => sessionPopup.evaluate(() => document.getElementById('session-toggle').click());
+    await clickSessionToggle();
+    await delay(800);
+    const recordingState = await worker.evaluate(async () => (await chrome.storage.session.get('webhutt.sessionRecording'))['webhutt.sessionRecording']);
+    const recordingLabel = await sessionPopup.$eval('#session-toggle', (el) => el.textContent.trim());
+    check('sessão/popup: "Gravar sessão" vira "Parar (mm:ss)" e grava a aba', idleLabel === 'Gravar sessão'
+      && /^Parar \(\d\d:\d\d\)$/.test(recordingLabel) && recordingState?.tabId === sessionTabId,
+      JSON.stringify({ idleLabel, recordingLabel, recordingState }));
+    await sessionPopup.screenshot({ path: path.join(screenshotDir, 'popup-sessao.png'), fullPage: true });
+
+    // Na página: digita a senha, clica no botão (fetch + console.error) e lança um erro não tratado.
+    await sessionPage.bringToFront();
+    await sessionPage.type('#senha', 'segredo-123');
+    await sessionPage.click('#acao');
+    await delay(400);
+    await sessionPage.click('#quebra');
+    await delay(1600);
+    await clickSessionToggle();
+    await delay(1200);
+    const stateAfterStop = await worker.evaluate(async () => (await chrome.storage.session.get('webhutt.sessionRecording'))['webhutt.sessionRecording'] ?? null);
+
+    const reader = await browser.newPage();
+    await reader.goto(`chrome-extension://${extensionId}/panel.html?view=sessions`);
+    const stored = await reader.evaluate(() => new Promise((resolve) => {
+      const open = indexedDB.open('webhutt-sessions');
+      open.onsuccess = () => {
+        const tx = open.result.transaction(['sessions', 'chunks']);
+        const sessions = tx.objectStore('sessions').getAll();
+        const chunks = tx.objectStore('chunks').getAll();
+        tx.oncomplete = () => resolve({ sessions: sessions.result, chunks: chunks.result });
+      };
+    }));
+    const meta = stored.sessions.find((s) => s.id === recordingState?.sessionId);
+    const domEvents = stored.chunks.flatMap((c) => c.dom);
+    const network = stored.chunks.flatMap((c) => c.network);
+    const consoleEntries = stored.chunks.flatMap((c) => c.console);
+    const sessionFetch = network.find((n) => n.url.includes('/api/data?origem=sessao'));
+    check('sessão: parou e gravou metadados (aba, duração, tamanho)', stateAfterStop === null && meta?.tabId === sessionTabId
+      && meta.endedAt > meta.startedAt && meta.sizeBytes > 0 && meta.stopReason === 'user',
+      JSON.stringify({ stateAfterStop, meta }));
+    check('sessão: eventos do DOM (meta + snapshot completo + interação)', domEvents.some((e) => e.type === 4)
+      && domEvents.some((e) => e.type === 2) && domEvents.some((e) => e.type === 3), `${domEvents.length} eventos`);
+    check('sessão: a requisição do botão, com horário e resposta', sessionFetch?.method === 'GET' && sessionFetch.status === 200
+      && sessionFetch.startedAt >= meta?.startedAt && sessionFetch.responseBody?.includes('Ana'), JSON.stringify(sessionFetch));
+    check('sessão: console.error e erro não tratado da página', consoleEntries.some((c) => c.level === 'error' && c.text.includes('erro de teste da sessão'))
+      && consoleEntries.some((c) => c.source === 'error' && c.text.includes('erro nao tratado de teste')), JSON.stringify(consoleEntries));
+    check('sessão: senha digitada não aparece na gravação', !JSON.stringify(domEvents).includes('segredo-123'));
+    check('sessão: LGPD ligada mascara o CPF do texto da página', meta?.isMasked === true
+      && !JSON.stringify(domEvents).includes('123.456.789-09') && JSON.stringify(domEvents).includes('123.***.***-09'));
+    await reader.close();
+
+    // Painel → Sessões: lista, player sem erro de JS, Rede e Console sincronizados.
+    const sessionsPanel = await browser.newPage();
+    const sessionsPanelErrors = [];
+    sessionsPanel.on('pageerror', (e) => sessionsPanelErrors.push(e.message));
+    await sessionsPanel.setViewport({ width: 1400, height: 1000 });
+    await sessionsPanel.goto(`chrome-extension://${extensionId}/panel.html?view=sessions`);
+    await sessionsPanel.waitForSelector('.session-player-host .rr-player', { timeout: 6000 }).catch(() => undefined);
+    await delay(600);
+    const sessionsUi = await sessionsPanel.evaluate(() => ({
+      items: document.querySelectorAll('.session-item').length,
+      player: !!document.querySelector('.session-player-host .rr-player iframe'),
+      networkRows: [...document.querySelectorAll('[data-session-list="network"] .session-sync-row')].map((row) => row.textContent),
+      consoleRows: document.querySelectorAll('[data-session-list="console"] .session-sync-row').length,
+      futureRows: document.querySelectorAll('[data-session-list="network"] .session-sync-row.is-future').length,
+    }));
+    check('painel/Sessões: lista, player do rrweb e as listas de Rede e Console', sessionsUi.items >= 1 && sessionsUi.player
+      && sessionsUi.networkRows.some((text) => text.includes('/api/data?origem=sessao')) && sessionsUi.consoleRows >= 2,
+      JSON.stringify(sessionsUi));
+    // Clicar na requisição pula o vídeo para aquele momento: o que veio antes deixa de ficar "no futuro".
+    await sessionsPanel.evaluate(() => [...document.querySelectorAll('[data-session-list="network"] .session-sync-row')]
+      .find((row) => row.textContent.includes('/api/data?origem=sessao')).click());
+    await delay(500);
+    const afterJump = await sessionsPanel.evaluate(() => {
+      const row = [...document.querySelectorAll('[data-session-list="network"] .session-sync-row')].find((r) => r.textContent.includes('origem=sessao'));
+      return {
+        current: row.classList.contains('is-current') && !row.classList.contains('is-future'),
+        progress: document.querySelector('.rr-progress__step')?.style.width,
+        detail: document.querySelector('.session-entry-detail:not(.hidden) .session-detail-head')?.textContent,
+      };
+    });
+    check('painel/Sessões: clicar na requisição pula o vídeo e mostra o detalhe', afterJump.current && !!afterJump.progress && afterJump.progress !== '0%'
+      && afterJump.detail?.includes('/api/data?origem=sessao'), JSON.stringify(afterJump));
+    await sessionsPanel.screenshot({ path: path.join(screenshotDir, 'painel-sessoes.png') });
+
+    // Exportar HTML: arquivo autocontido abre fora da extensão com o player e sem erro de JS.
+    const downloadDir = await mkdtemp(path.join(tmpdir(), 'webhutt-session-'));
+    const downloadSession = await sessionsPanel.createCDPSession();
+    await downloadSession.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloadDir });
+    await sessionsPanel.click('#session-export-html');
+    let exportedHtml;
+    for (let i = 0; i < 30 && !exportedHtml; i++) {
+      await delay(200);
+      exportedHtml = (await readdir(downloadDir)).find((name) => name.endsWith('.html'));
+    }
+    let exportedState = { file: exportedHtml };
+    if (exportedHtml) {
+      const html = await readFile(path.join(downloadDir, exportedHtml), 'utf8');
+      const exportedPage = await browser.newPage();
+      const exportedErrors = [];
+      exportedPage.on('pageerror', (e) => exportedErrors.push(e.message));
+      const externalRequests = [];
+      exportedPage.on('request', (request) => {
+        if (!/^(file|data|about|blob):/.test(request.url()) && !request.url().startsWith(origin)) externalRequests.push(request.url());
+      });
+      await exportedPage.goto(`file://${path.join(downloadDir, exportedHtml)}`);
+      await exportedPage.waitForSelector('.rr-player iframe', { timeout: 6000 }).catch(() => undefined);
+      exportedState = {
+        file: exportedHtml,
+        player: await exportedPage.$eval('.rr-player iframe', () => true).catch(() => false),
+        networkRows: await exportedPage.$$eval('[data-session-list="network"] .session-sync-row', (rows) => rows.length),
+        hasExternalScript: /<script[^>]+src=/.test(html),
+        errors: exportedErrors,
+        externalRequests,
+      };
+      await exportedPage.screenshot({ path: path.join(screenshotDir, 'sessao-exportada.png') });
+      await exportedPage.close();
+    }
+    check('sessão/HTML exportado: player abre fora da extensão, sem CDN e sem erro de JS', exportedState.player === true
+      && exportedState.networkRows >= 1 && !exportedState.hasExternalScript && exportedState.errors.length === 0
+      && exportedState.externalRequests.length === 0, JSON.stringify(exportedState));
+    await rm(downloadDir, { recursive: true, force: true });
+
+    check('sessão: sem erros de JavaScript (página, popup e painel)', sessionPageErrors.filter((m) => !m.includes('erro nao tratado de teste')).length === 0
+      && sessionPopupErrors.length === 0 && sessionsPanelErrors.length === 0,
+      [...sessionPageErrors, ...sessionPopupErrors, ...sessionsPanelErrors].join(' | '));
+    await sessionsPanel.close();
+    await sessionPopup.close();
+    await sessionPage.close();
+  }
+
   // ── Breakpoint (pausar e editar, motor CDP) e limite de banda (os dois motores) ──
   {
     const slowRule = (engine) => makeRule({
@@ -2105,7 +2261,7 @@ try {
     saved: (await chrome.storage.local.get('webhutt.language'))['webhutt.language'],
   }));
   check('idioma: painel troca para inglês na hora e salva a escolha', panelInEnglish.lang === 'en' && panelInEnglish.saved === 'en'
-    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Collections|Log|Settings|Help' && panelInEnglish.search === 'Search (Ctrl+K)'
+    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Collections|Sessions|Log|Settings|Help' && panelInEnglish.search === 'Search (Ctrl+K)'
     && panelInEnglish.credit?.includes('with ♥ from Starley - Mestre Jedi') && panelInEnglish.settingsTitle === 'Settings',
     JSON.stringify(panelInEnglish));
   const popupInEnglish = await popupForLanguage.evaluate(() => ({

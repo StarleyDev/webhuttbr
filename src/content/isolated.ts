@@ -4,6 +4,7 @@ import type {
   HitLogEntry, PageCapturePayload, PageRulesPayload, RuleScriptRunRequest, RuleScriptRunResponse, RuntimeMessage,
 } from '../shared/types';
 import { BRIDGE_EVENTS, dispatchBridgeEvent, isAlreadyInjected, parseBridgeEventDetail } from './bridge-events';
+import { installSessionCapture } from './session-capture';
 import { startPageInjectionStyles } from './page-injection-styles';
 
 /**
@@ -20,11 +21,20 @@ function getTopPageUrl(): string | undefined {
 /** Ponte entre a página (MAIN) e a extensão: regras para o MAIN, acertos e gravações para o service worker. */
 function installContentBridge(): void {
   let lastPayload: PageRulesPayload | undefined;
+  /** Gravação de sessão nesta aba (session-capture.ts): vai junto do payload para o MAIN. */
+  let isRecordingSession = false;
 
   function sendRulesToMainWorld(payload: PageRulesPayload): void {
     lastPayload = payload;
-    dispatchBridgeEvent(BRIDGE_EVENTS.rulesUpdated, payload);
+    dispatchBridgeEvent(BRIDGE_EVENTS.rulesUpdated, isRecordingSession ? { ...payload, recordSession: true } : payload);
   }
+
+  installSessionCapture({
+    onRecordingChanged: (isRecording) => {
+      isRecordingSession = isRecording;
+      if (lastPayload) sendRulesToMainWorld(lastPayload);
+    },
+  });
 
   function sendMessageToExtension(message: RuntimeMessage): void {
     // Extensão recarregada: este content script ficou órfão e o envio falha. Ignora.

@@ -1,3 +1,5 @@
+import type { SessionBatch, SessionRecordingTarget, SessionStopReason } from './session-recording';
+
 /**
  * Onde a regra vale: em todas as abas, só numa aba específica ou nas abas cuja página (documento de
  * topo) é de um host que casa com `pattern` (`*.meusite.com`, `localhost:3000`; ver domain-scope.ts).
@@ -402,6 +404,20 @@ export type RuntimeMessage =
   | { type: 'resolveBreakpointPause'; pauseId: string; decision: BreakpointDecision }
   /** Service worker → painel/popup: a lista de pausas mudou. */
   | { type: 'breakpointPausesChanged'; pauses: BreakpointPause[] }
+  /** Popup → service worker: começar a gravar a sessão da aba (para a que estiver gravando). */
+  | { type: 'startSessionRecording'; tabId: number }
+  /** Popup/painel/content script → service worker: parar a gravação da sessão (sem motivo = o usuário parou). */
+  | { type: 'stopSessionRecording'; reason?: SessionStopReason }
+  /** Content script (frame principal) → service worker: esta aba está gravando sessão? Responde SessionRecordingTarget | null. */
+  | { type: 'getSessionRecordingForSender' }
+  /** Content script → service worker: injetar o gravador do DOM (rrweb) só agora, que a gravação começou. */
+  | { type: 'injectSessionRecorder' }
+  /** Content script → service worker: lote de eventos da sessão (DOM, rede e console). */
+  | { type: 'saveSessionBatch'; sessionId: string; batch: SessionBatch }
+  /** Service worker → content script: a gravação de sessão desta aba começou (target) ou parou (null). */
+  | { type: 'sessionRecordingChanged'; target: SessionRecordingTarget | null }
+  /** Service worker → content script: pare de gravar e devolva o último lote (SessionBatch). */
+  | { type: 'stopSessionRecordingInTab' }
   /** Content script → service worker: rodar o código JS da regra do motor página (o código não passa pela página). */
   | { type: 'runRuleScript'; run: RuleScriptRunRequest }
   /** Service worker → documento offscreen: rodar o código na sandbox. */
@@ -478,6 +494,8 @@ export interface PageRulesPayload {
   pageUrl?: string;
   /** Escuta ativa pelo motor página nesta aba: o MAIN grava as trocas de fetch/XHR. */
   capture: boolean;
+  /** Gravação de sessão nesta aba (só o frame principal): o MAIN grava fetch/XHR e o console. */
+  recordSession?: boolean;
 }
 
 export interface CdpStatus {

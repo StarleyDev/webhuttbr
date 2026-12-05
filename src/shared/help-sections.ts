@@ -66,6 +66,10 @@ export const HELP_SECTIONS: HelpSection[] = [
     itemKeys: ['help.listenStart', 'help.listenCreate', 'help.listenLimits'],
   },
   {
+    id: 'sessions', icon: 'video', tone: 'incoming', titleKey: 'help.sessionsTitle', paragraphKeys: ['help.sessionsText'],
+    itemKeys: ['help.sessionsStart', 'help.sessionsPlayer', 'help.sessionsExport', 'help.sessionsPrivacy', 'help.sessionsLimits'],
+  },
+  {
     id: 'request', icon: 'clipboard-paste', tone: 'incoming', titleKey: 'help.requestTitle', paragraphKeys: ['help.requestText'],
     itemKeys: ['help.requestCurl', 'help.requestSend', 'help.requestTest'],
   },
