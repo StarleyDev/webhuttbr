@@ -37,6 +37,7 @@ import {
 import { createMaskedDataNotice, getMaskedToastSuffix, isSensitiveDataMaskEnabled } from './privacy-mask';
 import type { OpenTabOption } from './rule-editor';
 import { openSaveToCollectionDialog } from './save-to-collection-dialog';
+import { renderContractActionButtons, renderJsonShapeDiffTable } from './json-contract';
 
 export interface ListenViewOptions {
   getOpenTabs: () => OpenTabOption[];
@@ -637,6 +638,7 @@ async function renderExchangeDetail(): Promise<void> {
         class: 'listen-action-button', title: t('assertions.createFromRequestTitle'), 'data-action': 'create-assertion',
         onclick: () => void createAssertion(buildTrafficAssertionFromExchange(exchange, bodies)), disabled: !response,
       }, createIcon('shield-check', { tone: 'guard' }), ` ${t('assertions.createFromRequest')}`),
+      ...renderContractActionButtons(exchange, bodies, { getAssertions: () => trafficAssertions, onReferenceCreated: (assertion) => void createAssertion(assertion) }),
     ),
     engineHint,
   );
@@ -681,14 +683,14 @@ function renderAssertionResultsCard(exchange: CapturedExchange): HTMLElement[] {
       const assertion = trafficAssertions.find((item) => item.id === result.assertionId);
       return createElement('div', { class: 'stack listen-assertion-result' },
         createElement('strong', { class: 'small' }, result.assertionName || t('assertions.unnamed')),
-        ...result.checks.map((checkResult, index) => {
+        ...result.checks.flatMap((checkResult, index) => {
           const check = assertion?.checks[index];
           const reason = check ? describeAssertionFailure(check, checkResult) : '';
-          return createElement('div', { class: `listen-assertion-check-result ${checkResult.passed ? 'is-pass' : 'is-fail'}` },
+          return [createElement('div', { class: `listen-assertion-check-result ${checkResult.passed ? 'is-pass' : 'is-fail'}` },
             createIcon(checkResult.passed ? 'circle-check' : 'circle-x'),
             createElement('span', {}, check ? describeAssertionCheck(check) : '?'),
             reason ? createElement('span', { class: 'listen-assertion-reason' }, `— ${reason}`) : null,
-          );
+          ), checkResult.diffs?.length ? renderJsonShapeDiffTable(checkResult.diffs) : null];
         }),
       );
     }),

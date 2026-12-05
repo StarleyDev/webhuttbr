@@ -2044,3 +2044,34 @@ input[type='checkbox']:focus-visible, input[type='radio']:focus-visible {
 /* ───── desempenho da lista de regras ───── */
 /* Com centenas de regras, só as linhas visíveis passam por layout e pintura (as outras guardam a altura). */
 .rule-row { content-visibility: auto; contain-intrinsic-size: auto 66px; }
+
+/* ───── Contrato de JSON e "Gerar tipos" (src/panel/json-contract.ts, src/shared/json-shape.ts) ───── */
+.contract-diff-table {
+  width: 100%; border-collapse: collapse; margin: 2px 0 4px 19px; max-width: calc(100% - 19px);
+  font-size: 11px; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden;
+}
+.contract-diff-caption { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.contract-diff-table th {
+  text-align: left; padding: 5px 8px; background: var(--bg-sunken); color: var(--text-muted);
+  font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em;
+}
+.contract-diff-table td { padding: 5px 8px; border-top: 1px solid var(--border); overflow-wrap: anywhere; vertical-align: top; }
+.contract-diff-table td.mono { font-family: var(--mono); }
+.contract-diff-table tr.is-missing td:nth-child(2), .contract-diff-table tr.is-typeChanged td:nth-child(2),
+.contract-diff-table tr.is-unexpectedNull td:nth-child(2) { color: var(--danger); }
+.contract-diff-table tr.is-added td:nth-child(2) { color: var(--warn); }
+.contract-check-summary { color: var(--text-muted); }
+.contract-types-button { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; font-size: 12px; }
+dialog.json-types-dialog {
+  width: min(720px, calc(100vw - 32px)); max-height: calc(100vh - 48px);
+  border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-elevated); color: var(--text); padding: 18px;
+  box-shadow: 0 20px 25px -5px rgb(0 0 0 / .25), 0 8px 10px -6px rgb(0 0 0 / .2);
+}
+dialog.json-types-dialog::backdrop { background: rgb(0 0 0 / 55%); }
+.json-types-content { gap: 10px; }
+.json-types-title { margin: 0; font-size: 14px; font-weight: 700; text-transform: none; letter-spacing: 0; }
+.json-types-source { margin: 0; }
+.json-types-controls { align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.json-types-controls .field { min-width: 180px; }
+pre.code.json-types-output { margin: 0; max-height: min(52vh, 460px); overflow: auto; white-space: pre; tab-size: 2; font-size: 12px; }
+pre.code.json-types-output:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

@@ -742,7 +742,43 @@ export type AssertionCheck =
   | { type: 'duration'; maxMs: number }
   | { type: 'header'; name: string; value: string }
   | { type: 'jsonField'; path: string; condition: 'exists' | 'type' | 'equals'; valueType?: JsonValueType; value?: string }
-  | { type: 'bodyContains'; text: string };
+  | { type: 'bodyContains'; text: string }
+  /**
+   * Referência de contrato: o formato inferido das respostas salvas (json-shape.ts). Cada resposta
+   * que casa é comparada com ele (campo que sumiu, campo novo, tipo trocado, null inesperado).
+   * `urlPattern` é o padrão legível (`https://api.test/users/:id`); `sampleCount`, quantas respostas
+   * foram combinadas.
+   */
+  | { type: 'jsonShape'; shape: JsonShape; sampleCount: number; urlPattern: string };
+
+/**
+ * Formato inferido de um valor JSON (sem valores, só nomes de campo e tipos). `types` é a união dos
+ * tipos vistos; vazio = nada visto (itens de um array que sempre veio vazio).
+ */
+export interface JsonShape {
+  types: JsonValueType[];
+  /** Campos, quando `types` tem 'object' (na ordem em que apareceram). */
+  fields?: JsonShapeField[];
+  /** Tipo dos itens, quando `types` tem 'array'; ausente = só vieram arrays vazios. */
+  items?: JsonShape;
+  /** Todas as strings vistas eram datas ISO 8601. */
+  format?: 'date-time' | 'date';
+}
+
+export interface JsonShapeField {
+  name: string;
+  /** Faltou em alguma amostra. */
+  optional: boolean;
+  shape: JsonShape;
+}
+
+/** Diferença entre uma resposta e a referência de contrato. `path` vazio = raiz. */
+export interface JsonShapeDiff {
+  path: string;
+  kind: 'missing' | 'added' | 'typeChanged' | 'unexpectedNull';
+  expected?: string;
+  actual?: string;
+}
 
 /** Asserção da escuta: um mini monitor de contrato sobre o tráfego gravado. */
 export interface TrafficAssertion {
@@ -768,6 +804,8 @@ export interface AssertionCheckResult {
   passed: boolean;
   actual?: string;
   reason?: 'noResponse' | 'noBody' | 'notJson' | 'missing' | 'truncated';
+  /** Check de contrato (`jsonShape`): as diferenças encontradas. */
+  diffs?: JsonShapeDiff[];
 }
 
 /** Resultado de uma asserção numa troca (só das asserções ligadas que casam a URL e o método). */

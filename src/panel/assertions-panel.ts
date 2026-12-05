@@ -14,6 +14,7 @@ import {
   ASSERTION_CHECK_TYPES, JSON_VALUE_TYPES, createAssertionCheck, createEmptyTrafficAssertion, isAssertionCheckValid,
 } from '../shared/traffic-assertions';
 import type { AssertionCheck, AssertionCheckResult, JsonValueType, TrafficAssertion, UrlMatchType } from '../shared/types';
+import { describeJsonShapeCheck, renderJsonShapeCheckFields } from './json-contract';
 
 export interface AssertionsPanelOptions {
   /** A lista mudou (salva aqui, importada ou em outra janela): a escuta reavalia o tráfego. */
@@ -30,6 +31,7 @@ const CHECK_TYPE_LABELS: Record<AssertionCheck['type'], TranslationKey> = {
   header: 'assertions.checkHeader',
   jsonField: 'assertions.checkJsonField',
   bodyContains: 'assertions.checkBodyContains',
+  jsonShape: 'assertions.checkJsonShape',
 };
 
 const MATCH_TYPE_LABELS: Record<UrlMatchType, TranslationKey> = {
@@ -67,6 +69,8 @@ export function describeAssertionCheck(check: AssertionCheck): string {
       return t('assertions.describeJsonExists', { path: check.path });
     case 'bodyContains':
       return t('assertions.describeBodyContains', { text: check.text });
+    case 'jsonShape':
+      return describeJsonShapeCheck(check);
   }
 }
 
@@ -76,6 +80,7 @@ export function describeAssertionFailure(check: AssertionCheck, result: Assertio
   if (result.reason) return t(`assertions.reason.${result.reason}` as TranslationKey);
   if (check.type === 'duration' && result.actual !== undefined) return t('assertions.reasonTook', { ms: result.actual });
   if (check.type === 'bodyContains') return t('assertions.reasonTextNotFound');
+  if (check.type === 'jsonShape') return t('contract.diffCount', { count: result.diffs?.length ?? 0 });
   return result.actual !== undefined ? t('assertions.reasonGot', { value: result.actual }) : '';
 }
 
@@ -211,6 +216,8 @@ function renderCheckFields(check: AssertionCheck): HTMLElement[] {
       ].filter((element): element is HTMLInputElement | HTMLSelectElement => element !== null);
     case 'bodyContains':
       return [renderTextInput('assertion-check-text', check.text, t('assertions.bodyTextPlaceholder'), (value) => { check.text = value; })];
+    case 'jsonShape':
+      return renderJsonShapeCheckFields(check, draft?.name ?? '');
   }
 }
 
@@ -225,7 +232,8 @@ function renderCheckRow(current: TrafficAssertion, check: AssertionCheck, index:
         current.checks[index] = createAssertionCheck((e.target as HTMLSelectElement).value as AssertionCheck['type']);
         commitDraftStructure();
       },
-    }, ...ASSERTION_CHECK_TYPES.map((type) => createElement('option', { value: type, selected: type === check.type }, t(CHECK_TYPE_LABELS[type])))),
+    // Contrato só nasce de uma resposta gravada: o tipo só aparece no check que já é de contrato.
+    }, ...(check.type === 'jsonShape' ? [...ASSERTION_CHECK_TYPES, check.type] : ASSERTION_CHECK_TYPES).map((type) => createElement('option', { value: type, selected: type === check.type }, t(CHECK_TYPE_LABELS[type])))),
     ...renderCheckFields(check),
     createElement('div', { class: 'grow' }),
     createElement('button', {
