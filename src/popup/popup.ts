@@ -3,6 +3,7 @@ import { applySavedPaletteAndWatchChanges } from '../shared/appearance';
 import { createMadeByCredit, redrawMadeByCredit } from '../shared/brand';
 import { CAPTURE_CHANNEL_NAME, getCapturedExchanges, type CaptureChannelMessage } from '../shared/capture-db';
 import { createIcon, insertIconsFromDataAttributes } from '../shared/icons';
+import { showConfirmDialog } from '../shared/app-dialog';
 import { getCurrentLanguage, loadSavedLanguage, t, translateStaticElements, watchLanguageChanges } from '../shared/i18n';
 import { getEffectiveInjections, getInjectionsForPageUrl } from '../shared/injections';
 import { isRuleApplicableToTab } from '../shared/match';
@@ -201,7 +202,10 @@ async function getBreakpointPauseCount(): Promise<number> {
 
 /** "Zerar": depois de confirmar, os atrasos ≥1 s dessas regras (e dos passos da sequência) viram 0. */
 async function clearHighDelaysOnTab(ruleIds: string[]): Promise<void> {
-  if (!confirm(t('popup.confirmClearDelays', { count: ruleIds.length }))) return;
+  if (!await showConfirmDialog({
+    title: t('dialog.clearDelaysTitle'), message: t('popup.confirmClearDelays', { count: ruleIds.length }),
+    confirmLabel: t('dialog.clearDelays'), tone: 'primary',
+  })) return;
   const ids = new Set(ruleIds);
   await updateRules((rules) => rules.map((rule) => (ids.has(rule.id) ? { ...removeHighDelaysFromRule(rule), updatedAt: Date.now() } : rule)));
 }

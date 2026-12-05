@@ -8,6 +8,7 @@ import {
   isApiCollectionsExport,
 } from '../shared/api-collections';
 import { CurlParseError, buildCurlCommand, parseCurlCommand } from '../shared/curl-parser';
+import { showConfirmDialog, showPromptDialog } from '../shared/app-dialog';
 import { createElement, downloadJsonFile, getElementById, showToast, truncateText } from '../shared/dom';
 import { convertPostmanCollection, isPostmanCollection } from '../shared/importers';
 import { createIcon } from '../shared/icons';
@@ -123,7 +124,10 @@ function selectSavedRequest(requestId: string): void {
 }
 
 async function createCollectionFromPrompt(): Promise<void> {
-  const name = prompt(t('collections.newCollectionPrompt'), t('collections.defaultName'))?.trim();
+  const name = await showPromptDialog({
+    title: t('dialog.newCollectionTitle'), label: t('collections.newCollectionPrompt'), defaultValue: t('collections.defaultName'),
+    confirmLabel: t('dialog.createCollection'),
+  });
   if (!name) return;
   const collection = createApiCollection(name);
   await changeCollections((current) => [...current, collection]);
@@ -138,20 +142,27 @@ async function addRequestToCollection(collectionId: string): Promise<void> {
 }
 
 async function renameCollection(collection: ApiCollection): Promise<void> {
-  const name = prompt(t('collections.renamePrompt'), collection.name)?.trim();
+  const name = await showPromptDialog({
+    title: t('dialog.renameCollectionTitle'), label: t('collections.renamePrompt'), defaultValue: collection.name, confirmLabel: t('dialog.rename'),
+  });
   if (!name || name === collection.name) return;
   await changeCollections((current) => current.map((c) => (c.id === collection.id ? { ...c, name } : c)));
 }
 
 async function deleteCollection(collection: ApiCollection): Promise<void> {
-  if (!confirm(t('collections.confirmDelete', { name: collection.name, count: collection.requests.length }))) return;
+  if (!await showConfirmDialog({
+    title: t('dialog.deleteCollectionTitle'), message: t('collections.confirmDelete', { name: collection.name, count: collection.requests.length }),
+    confirmLabel: t('dialog.delete'), tone: 'danger',
+  })) return;
   if (collection.requests.some((r) => r.id === selectedRequestId)) selectedRequestId = undefined;
   dirtyCollectionIds.delete(collection.id);
   await changeCollections((current) => current.filter((c) => c.id !== collection.id));
 }
 
 async function deleteSavedRequest(collectionId: string, saved: SavedRequest): Promise<void> {
-  if (!confirm(t('collections.confirmDeleteRequest', { name: saved.name }))) return;
+  if (!await showConfirmDialog({
+    title: t('dialog.deleteRequestTitle'), message: t('collections.confirmDeleteRequest', { name: saved.name }), confirmLabel: t('dialog.delete'), tone: 'danger',
+  })) return;
   if (saved.id === selectedRequestId) selectedRequestId = undefined;
   await changeCollections((current) => current.map((c) => (c.id === collectionId ? { ...c, requests: c.requests.filter((r) => r.id !== saved.id) } : c)));
 }

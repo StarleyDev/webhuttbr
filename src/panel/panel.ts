@@ -44,6 +44,7 @@ import { normalizeDomainPattern } from '../shared/domain-scope';
 import { getRuleHazards, type RuleHazard } from '../shared/rule-hazards';
 import { maskRuleCurl, maskSensitiveText } from '../shared/sensitive-data';
 import { openGroupVariablesDialog } from './group-variables-dialog';
+import { showConfirmDialog, showPromptDialog } from '../shared/app-dialog';
 import { initListenView, redrawListenView, refreshListenControls } from './listen-view';
 import { initSessionsView, redrawSessionsView, setSessionsViewVisible } from './sessions-view';
 import {
@@ -66,7 +67,7 @@ import {
 } from './injections-view';
 import { convertImportedDataToInjection } from '../shared/injection-validation';
 import { getScenarioUrlSuggestion } from '../shared/scenario-templates';
-import { openScenarioGallery } from './scenario-gallery';
+import { isScenarioGalleryPending, openScenarioGallery } from './scenario-gallery';
 import { showWelcomeIfNotDismissed, type WelcomeActions } from './welcome-dialog';
 import { initReleaseNotesBanner, renderReleaseNotesBanner } from './release-notes-banner';
 
@@ -191,7 +192,8 @@ async function getOpenTabs(): Promise<OpenTabOption[]> {
     .map((tab) => ({ id: tab.id!, title: tab.title ?? '', url: tab.url ?? '' }));
 }
 
-function confirmDiscardChanges(): boolean {
+/** Regra com alteração pendente: salva se válida, senão pergunta. false = o usuário quis continuar nela. */
+async function confirmDiscardChanges(): Promise<boolean> {
   if (!isDraftDirty || !draft) return true;
   // Alteração válida ainda não salva (dentro da espera do salvamento automático): salva e segue.
   const rule = trimEmptyEntries(draft);
@@ -202,7 +204,9 @@ function confirmDiscardChanges(): boolean {
     markDraftClean();
     return true;
   }
-  return confirm(t('panel.confirmDiscard'));
+  return showConfirmDialog({
+    title: t('dialog.discardTitle'), message: t('panel.confirmDiscard'), confirmLabel: t('dialog.discard'), tone: 'danger',
+  });
 }
 
 /** Grupo da regra (vazio se não tem grupo ou se o grupo foi excluído). */
@@ -219,7 +223,9 @@ async function createGroupWithName(name: string): Promise<RuleGroup> {
 }
 
 async function promptNewGroup(): Promise<void> {
-  const name = prompt(t('panel.promptGroupName'))?.trim();
+  const name = await showPromptDialog({
+    title: t('dialog.newGroupTitle'), label: t('panel.promptGroupName'), confirmLabel: t('dialog.createGroup'),
+  });
   if (name) await createGroupWithName(name);
 }
 
@@ -228,7 +234,9 @@ async function updateGroup(groupId: string, changes: Partial<RuleGroup>): Promis
 }
 
 async function renameGroup(group: RuleGroup): Promise<void> {
-  const name = prompt(t('panel.promptRenameGroup'), group.name)?.trim();
+  const name = await showPromptDialog({
+    title: t('dialog.renameGroupTitle'), label: t('panel.promptRenameGroup'), defaultValue: group.name, confirmLabel: t('dialog.rename'),
+  });
   if (name && name !== group.name) await updateGroup(group.id, { name });
 }
 
@@ -237,7 +245,7 @@ async function deleteGroup(group: RuleGroup): Promise<void> {
   const message = count
     ? t('panel.confirmDeleteGroupWithRules', { name: group.name, count })
     : t('panel.confirmDeleteGroup', { name: group.name });
-  if (!confirm(message)) return;
+  if (!await showConfirmDialog({ title: t('dialog.deleteGroupTitle'), message, confirmLabel: t('dialog.delete'), tone: 'danger' })) return;
   await removeGroup(group.id);
   if (draft?.groupId === group.id) draft.groupId = undefined;
 }
@@ -377,7 +385,7 @@ function renderRuleRow(rule: Rule, group: RuleGroup | undefined): HTMLElement {
     group ? 'in-group' : '',
     group && !group.enabled ? 'group-off' : '',
   ].join(' ');
-  const row = createElement('div', { class: classes, onclick: () => selectRule(rule.id) },
+  const row = createElement('div', { class: classes, onclick: () => void selectRule(rule.id) },
     createElement('label', { class: 'switch switch-sm', onclick: (e: Event) => e.stopPropagation() },
       createElement('input', {
         type: 'checkbox', checked: rule.enabled && !isPausedByGroup, disabled: isPausedByGroup,
@@ -484,7 +492,7 @@ function renderGroupHeader(group: RuleGroup, groupRules: Rule[]): HTMLElement {
       class: 'group-add', title: t('panel.groupNewRule'), 'aria-label': t('panel.groupNewRule'),
       onclick: (e: Event) => {
         stop(e);
-        startNewRule({ groupId: group.id });
+        void startNewRule({ groupId: group.id });
       },
     }, '+'),
     createElement('button', {
@@ -620,8 +628,8 @@ function renderRuleHazardBanner(): void {
       : h.kind === 'lowBandwidth' ? t('panel.hazardSlowTitle', { kbps: h.throttleKbps ?? 0 }) : t('panel.hazardFailTitle'))).join(' · ');
     return createElement('button', {
       class: 'hazard-rule', type: 'button', title,
-      onclick: () => {
-        if (selectRule(ruleHazards[0].ruleId)) switchView('rules');
+      onclick: async () => {
+        if (await selectRule(ruleHazards[0].ruleId)) switchView('rules');
       },
     }, truncateText(ruleHazards[0].ruleName, 28));
   });
@@ -705,16 +713,16 @@ function renderEditor(): void {
     onDraftChanged: markDraftDirty,
     onSave: () => void saveDraft(),
     onDelete: () => void deleteDraft(),
-    onDuplicate: () => duplicateDraft(),
+    onDuplicate: () => void duplicateDraft(),
     attachRuntimeVariables: (rule) => applyGroupStateToRules([rule], groups, activeEnvironment)[0],
     priority: isDraftNew ? undefined : rules.findIndex((rule) => rule.id === draft!.id) + 1 || undefined,
   });
 }
 
 /** Abre a regra no editor. Retorna false se o usuário não quis descartar a edição atual. */
-function selectRule(ruleId: string): boolean {
+async function selectRule(ruleId: string): Promise<boolean> {
   if (ruleId === selectedRuleId) return true;
-  if (!confirmDiscardChanges() || !closeInjectionEditor()) return false;
+  if (!await confirmDiscardChanges() || !await closeInjectionEditor()) return false;
   const rule = rules.find((r) => r.id === ruleId);
   if (!rule) return false;
   selectedRuleId = ruleId;
@@ -728,8 +736,8 @@ function selectRule(ruleId: string): boolean {
 }
 
 /** Abre o editor com uma regra nova. Retorna false se o usuário não quis descartar a edição atual. */
-function startNewRule(partial: Partial<Rule> = {}): boolean {
-  if (!confirmDiscardChanges() || !closeInjectionEditor()) return false;
+async function startNewRule(partial: Partial<Rule> = {}): Promise<boolean> {
+  if (!await confirmDiscardChanges() || !await closeInjectionEditor()) return false;
   draft = createEmptyRule({ name: t('rule.defaultName'), ...partial });
   selectedRuleId = undefined;
   isDraftNew = true;
@@ -815,8 +823,14 @@ async function saveDraft(): Promise<void> {
 }
 
 async function deleteDraft(): Promise<void> {
-  if (!draft || !confirm(t('panel.confirmDeleteRule', { name: draft.name }))) return;
-  await removeRule(draft.id);
+  if (!draft) return;
+  const ruleId = draft.id;
+  const isConfirmed = await showConfirmDialog({
+    title: t('dialog.deleteRuleTitle'), message: t('panel.confirmDeleteRule', { name: draft.name }), confirmLabel: t('dialog.delete'), tone: 'danger',
+  });
+  // A regra aberta pode ter mudado enquanto a janela estava aberta (popup trocou o alvo).
+  if (!isConfirmed || draft?.id !== ruleId) return;
+  await removeRule(ruleId);
   draft = undefined;
   selectedRuleId = undefined;
   markDraftClean();
@@ -825,8 +839,8 @@ async function deleteDraft(): Promise<void> {
 }
 
 /** Uma injeção vai ocupar o editor: fecha a regra aberta (salva ou pergunta). false = ficou na regra. */
-function closeRuleEditor(): boolean {
-  if (!confirmDiscardChanges()) return false;
+async function closeRuleEditor(): Promise<boolean> {
+  if (!await confirmDiscardChanges()) return false;
   clearTimeout(autoSaveTimer);
   draft = undefined;
   selectedRuleId = undefined;
@@ -836,11 +850,11 @@ function closeRuleEditor(): boolean {
   return true;
 }
 
-function duplicateDraft(): void {
-  if (!draft || !confirmDiscardChanges()) return;
+async function duplicateDraft(): Promise<void> {
+  if (!draft || !await confirmDiscardChanges() || !draft) return;
   const copy = cloneRule(draft);
   isDraftDirty = false;
-  startNewRule({ ...copy, id: createRuleId(), name: t('panel.copyName', { name: copy.name }), createdAt: Date.now() });
+  if (!await startNewRule({ ...copy, id: createRuleId(), name: t('panel.copyName', { name: copy.name }), createdAt: Date.now() })) return;
   markDraftDirty();
 }
 
@@ -948,7 +962,7 @@ async function renderLog(): Promise<void> {
           e.preventDefault();
           e.stopPropagation();
           switchView('rules');
-          selectRule(hit.ruleId);
+          void selectRule(hit.ruleId);
         } }, hit.ruleName),
       ),
       createElement('td', { class: 'log-endpoint' },
@@ -1220,7 +1234,7 @@ async function refreshRulesFromStorage(): Promise<void> {
  * Mostra o destino pedido (?rule=, ?newForTab=, ?new=, ?view=). Usado na abertura do painel
  * e quando o popup reaproveita um painel já aberto.
  */
-function showPanelTarget(params: URLSearchParams, options: { isInitialLoad: boolean }): void {
+async function showPanelTarget(params: URLSearchParams, options: { isInitialLoad: boolean }): Promise<void> {
   const ruleId = params.get('rule');
   const newForTab = params.get('newForTab');
   const view = params.get('view');
@@ -1242,12 +1256,12 @@ function showPanelTarget(params: URLSearchParams, options: { isInitialLoad: bool
   // Troca para a aba Regras só se o usuário não cancelou o descarte da edição atual.
   let isShown = false;
   if (ruleId && rules.some((r) => r.id === ruleId)) {
-    isShown = selectRule(ruleId);
+    isShown = await selectRule(ruleId);
   } else if (newForTab) {
     const tab = openTabs.find((openTab) => String(openTab.id) === newForTab);
-    isShown = startNewRule(tab ? { scope: { type: 'tab', tabId: tab.id, tabTitle: tab.title, tabUrl: tab.url } } : {});
+    isShown = await startNewRule(tab ? { scope: { type: 'tab', tabId: tab.id, tabTitle: tab.title, tabUrl: tab.url } } : {});
   } else if (params.get('new')) {
-    isShown = startNewRule();
+    isShown = await startNewRule();
   } else if (options.isInitialLoad) {
     renderEmptyEditor();
   }
@@ -1266,12 +1280,12 @@ async function getScenarioSuggestedUrl(tabId: string | null | undefined): Promis
 
 /** Abre a galeria; o cenário criado abre a primeira regra no editor. */
 async function openScenarioGalleryForTab(tabId?: string | null): Promise<void> {
-  if (document.querySelector('dialog.scenario-gallery-dialog')) return;
-  openScenarioGallery({
+  if (isScenarioGalleryPending()) return;
+  await openScenarioGallery({
     suggestedUrl: await getScenarioSuggestedUrl(tabId),
     onScenarioCreated: (firstRuleId) => void (async () => {
       [rules, groups] = await Promise.all([getRules(), getGroups()]);
-      if (selectRule(firstRuleId)) switchView('rules');
+      if (await selectRule(firstRuleId)) switchView('rules');
       renderRuleList();
       showToast(t('scenarios.created'));
     })(),
@@ -1335,13 +1349,13 @@ function redrawSensitiveDataViews(): void {
 function listenForPanelTargetMessages(ownTabId: number | undefined): void {
   chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResponse) => {
     if (message.type !== 'showPanelTarget' || message.targetTabId !== ownTabId) return;
-    // Responde já: o service worker só foca esta aba depois da resposta, e um confirm()
-    // de "descartar alterações" numa aba em segundo plano ficaria esperando para sempre.
+    // Responde já: o service worker só foca esta aba depois da resposta. A pergunta de
+    // "descartar alterações" (janela da própria página) pode ficar aberta esperando o usuário.
     sendResponse(true);
     void (async () => {
       // A aba citada em "nova regra só nesta aba" pode ter sido aberta depois do painel.
       openTabs = await getOpenTabs();
-      showPanelTarget(new URLSearchParams(message.query), { isInitialLoad: false });
+      await showPanelTarget(new URLSearchParams(message.query), { isInitialLoad: false });
     })();
     return false;
   });
@@ -1362,7 +1376,7 @@ async function initPanel(): Promise<void> {
   getElementById('privacy-toggle').addEventListener('click', () => void toggleSensitiveDataMaskFromPanel());
   watchSensitiveDataMaskChanges(redrawSensitiveDataViews);
 
-  getElementById('new-rule').addEventListener('click', () => startNewRule());
+  getElementById('new-rule').addEventListener('click', () => void startNewRule());
   getElementById('new-group').addEventListener('click', () => void promptNewGroup());
   getElementById('open-scenarios').addEventListener('click', () => void openScenarioGalleryForTab());
   initReleaseNotesBanner();
@@ -1431,14 +1445,14 @@ async function initPanel(): Promise<void> {
     getOpenTabs: () => openTabs,
     getGroups: () => groups,
     onCreateGroup: createGroupWithName,
-    onCreateRule: (partial) => openNewRuleFromPartial(partial, 'panel.ruleFromCapture'),
+    onCreateRule: (partial) => void openNewRuleFromPartial(partial, 'panel.ruleFromCapture'),
     onExchangeCountChanged: setListenTabCount,
   });
   // Sem await: a lista de pausas chega depois, sem atrasar a abertura do editor.
   void initBreakpointView({ showPausesView: () => switchView('pauses') });
   // Sem await: o layout da aba é montado na hora; só o estado da gravação chega depois.
   void initSessionsView();
-  await initCollectionsView({ onCreateRule: (partial) => openNewRuleFromPartial(partial, 'collections.ruleFromRequest') });
+  await initCollectionsView({ onCreateRule: (partial) => void openNewRuleFromPartial(partial, 'collections.ruleFromRequest') });
   void refreshLogTabCount();
   void getListenState().then((state) => setListenTabRecording(state.active));
   // Menu "⋯" do grupo: fecha com clique fora ou Esc.
@@ -1457,15 +1471,15 @@ async function initPanel(): Promise<void> {
   // Com o rascunho de volta, só troca de regra se o destino pedir (e aí pergunta se descarta).
   if (!isDraftRestored || params.has('rule') || params.has('new') || params.has('newForTab') || params.has('view')
     || params.has('welcome') || params.has('scenarios')) {
-    showPanelTarget(params, { isInitialLoad: !isDraftRestored });
+    void showPanelTarget(params, { isInitialLoad: !isDraftRestored });
   }
   initKeyboardShortcuts();
   listenForPanelTargetMessages((await chrome.tabs.getCurrent())?.id);
 }
 
 /** Abre o editor com uma regra nova vinda da Escuta ou de uma coleção (ainda não salva). */
-function openNewRuleFromPartial(partial: Partial<Rule>, toastKey: TranslationKey): void {
-  if (!startNewRule(partial)) return;
+async function openNewRuleFromPartial(partial: Partial<Rule>, toastKey: TranslationKey): Promise<void> {
+  if (!await startNewRule(partial)) return;
   markDraftDirty();
   switchView('rules');
   showToast(t(toastKey));

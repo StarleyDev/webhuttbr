@@ -2,6 +2,7 @@
  * Boas-vindas da instalação (o service worker abre o painel com `?welcome=1`): o que a extensão
  * faz, os dois motores e os primeiros passos. Fechou uma vez (por qualquer caminho), não volta.
  */
+import { runInDialogQueue } from '../shared/app-dialog';
 import { createElement } from '../shared/dom';
 import { t } from '../shared/i18n';
 import { createIcon } from '../shared/icons';
@@ -13,7 +14,7 @@ export interface WelcomeActions {
   onOpenHelp: () => void;
 }
 
-function openWelcomeDialog(actions: WelcomeActions): void {
+function renderWelcomeDialog(actions: WelcomeActions, onClosed: () => void): void {
   const dialog = createElement('dialog', { class: 'welcome-dialog', 'aria-labelledby': 'welcome-title' });
   /** Grava que foi vista e tira do DOM. Também no evento `close` (Esc), que chega depois, numa outra tarefa. */
   const dismissWelcome = () => {
@@ -21,8 +22,9 @@ function openWelcomeDialog(actions: WelcomeActions): void {
     void saveWelcomeDismissed();
     dialog.close();
     dialog.remove();
+    onClosed();
   };
-  /** Fecha a janela e depois segue para o destino escolhido. */
+  /** Fecha a janela e depois segue para o destino escolhido (a galeria entra na fila depois desta). */
   const closeAndRun = (action?: () => void) => () => {
     dismissWelcome();
     action?.();
@@ -65,9 +67,17 @@ function openWelcomeDialog(actions: WelcomeActions): void {
   dialog.showModal();
 }
 
-/** Mostra a boas-vindas se ela ainda não foi fechada. Devolve true se abriu. */
+/** Boas-vindas aberta ou esperando na fila das janelas (evita abrir duas). */
+let isWelcomePending = false;
+
+/**
+ * Mostra a boas-vindas se ela ainda não foi fechada, na fila das janelas próprias (app-dialog).
+ * Devolve true se abriu.
+ */
 export async function showWelcomeIfNotDismissed(actions: WelcomeActions): Promise<boolean> {
-  if (document.querySelector('dialog.welcome-dialog') || await isWelcomeDismissed()) return false;
-  openWelcomeDialog(actions);
+  if (isWelcomePending || await isWelcomeDismissed()) return false;
+  isWelcomePending = true;
+  void runInDialogQueue(() => new Promise<void>((resolve) => renderWelcomeDialog(actions, resolve)))
+    .finally(() => { isWelcomePending = false; });
   return true;
 }

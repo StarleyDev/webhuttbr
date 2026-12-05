@@ -2,6 +2,7 @@
  * Galeria de cenários prontos: o usuário escolhe um modelo (scenario-templates.ts), informa a
  * URL/API e o painel cria um grupo ligado com as regras do cenário, no topo da lista (prioridade).
  */
+import { runInDialogQueue } from '../shared/app-dialog';
 import { createElement } from '../shared/dom';
 import { t, type TranslationKey } from '../shared/i18n';
 import { createIcon } from '../shared/icons';
@@ -47,11 +48,32 @@ function renderScenarioPreview(template: ScenarioTemplate, input: ScenarioInput)
   );
 }
 
-/** Abre a galeria por cima do painel. */
-export function openScenarioGallery(options: ScenarioGalleryOptions): void {
+/** Galeria aberta ou esperando na fila das janelas (evita abrir duas). */
+let isGalleryPending = false;
+
+export function isScenarioGalleryPending(): boolean {
+  return isGalleryPending;
+}
+
+/** Abre a galeria por cima do painel, na fila das janelas próprias (app-dialog). Resolve ao fechar. */
+export function openScenarioGallery(options: ScenarioGalleryOptions): Promise<void> {
+  if (isGalleryPending) return Promise.resolve();
+  isGalleryPending = true;
+  return runInDialogQueue(() => new Promise<void>((resolve) => renderScenarioGallery(options, resolve)))
+    .finally(() => { isGalleryPending = false; });
+}
+
+function renderScenarioGallery(options: ScenarioGalleryOptions, onClosed: () => void): void {
   const dialog = createElement('dialog', { class: 'scenario-gallery-dialog', 'aria-labelledby': 'scenario-gallery-title' });
   const details = createElement('div', { class: 'scenario-details stack hidden' });
   const grid = createElement('div', { class: 'scenario-grid' });
+  const closed = new Promise<void>((resolve) => {
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      resolve();
+      onClosed();
+    }, { once: true });
+  });
   let selected: ScenarioTemplate | undefined;
   let urlValue = options.suggestedUrl;
   let listFieldValue = '';
@@ -81,7 +103,8 @@ export function openScenarioGallery(options: ScenarioGalleryOptions): void {
     button.disabled = true;
     const created = await saveScenarioGroup(selected, input);
     dialog.close();
-    options.onScenarioCreated(created[0].id);
+    // Depois de a galeria sair da fila: abrir a regra pode pedir confirmação (descartar a edição atual).
+    void closed.then(() => options.onScenarioCreated(created[0].id));
   };
 
   const renderDetails = () => {
@@ -154,7 +177,6 @@ export function openScenarioGallery(options: ScenarioGalleryOptions): void {
       details,
     ),
   );
-  dialog.addEventListener('close', () => dialog.remove());
   document.body.append(dialog);
   dialog.showModal();
 }
