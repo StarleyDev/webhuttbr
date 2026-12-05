@@ -2623,3 +2623,32 @@ pre.code.json-types-output:focus-visible { outline: 2px solid var(--accent); out
 /* Rodapé do painel: viagem no tempo ativa (só aparece com alguma aba ligada). */
 .status-bar .status-bar-time-travel { color: #22d3ee; }
 :root[data-palette='light'] .status-bar .status-bar-time-travel { color: #0e7490; }
+
+/* ───── GitHuttBr ao lado do café (barra de status do painel; src/shared/brand.ts) ───── */
+.githuttbr-footer-link { display: none; }
+.status-bar .githuttbr-footer-link {
+  order: -1; display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, #6366f1 45%, transparent); color: var(--text); font-size: 11px; font-weight: 600;
+  white-space: nowrap; text-decoration: none; transition: background .12s;
+}
+.status-bar .githuttbr-footer-link span { color: #818cf8; }
+.status-bar .githuttbr-footer-link img { width: 14px; height: 14px; }
+.status-bar .githuttbr-footer-link:hover { background: color-mix(in srgb, #6366f1 16%, transparent); text-decoration: none; }
+/* Destaque: pílula preenchida no roxo do GitHuttBr, brilho suave e um reflexo que passa de vez em quando. */
+.status-bar .githuttbr-footer-link {
+  position: relative; overflow: hidden; border-color: transparent; color: #fff;
+  background: linear-gradient(135deg, #4f46e5, #7c3aed);
+  box-shadow: 0 0 0 1px rgb(129 140 248 / .35), 0 0 12px rgb(99 102 241 / .45);
+}
+.status-bar .githuttbr-footer-link span { color: #e0e7ff; }
+.status-bar .githuttbr-footer-link:hover {
+  background: linear-gradient(135deg, #4338ca, #6d28d9);
+  box-shadow: 0 0 0 1px rgb(165 180 252 / .6), 0 0 16px rgb(99 102 241 / .65);
+}
+.status-bar .githuttbr-footer-link::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(110deg, transparent 30%, rgb(255 255 255 / .45) 50%, transparent 70%);
+  transform: translateX(-120%); animation: githuttbr-shine 6s ease-in-out 1.5s infinite;
+}
+@keyframes githuttbr-shine { 0%, 80% { transform: translateX(-120%); } 100% { transform: translateX(120%); } }
+@media (prefers-reduced-motion: reduce) { .status-bar .githuttbr-footer-link::after { animation: none; } }

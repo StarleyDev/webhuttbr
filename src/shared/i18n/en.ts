@@ -1985,4 +1985,5 @@ export const en: Record<TranslationKey, string> = {
   'rail.timeTravel': 'Time',
   'timeTravel.statusActive': '⏱ time travel on {count} tab(s)',
   'commandPalette.enterPersona': 'Enter persona: {name}',
+  'promo.githuttbrFooterTitle': 'GitHuttBr: Git client from the same author (git.huttbr.com)',
 };

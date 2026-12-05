@@ -1983,6 +1983,7 @@ export const ptBR = {
   'rail.timeTravel': 'Tempo',
   'timeTravel.statusActive': '⏱ viagem ativa em {count} aba(s)',
   'commandPalette.enterPersona': 'Entrar na persona: {name}',
+  'promo.githuttbrFooterTitle': 'GitHuttBr: cliente Git do mesmo autor (git.huttbr.com)',
 } as const;
 
 export type TranslationKey = keyof typeof ptBR;
