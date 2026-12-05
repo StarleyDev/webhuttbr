@@ -12,6 +12,7 @@ import { createIcon } from '../shared/icons';
 import { type ScriptArgumentsInput, SCRIPT_EXAMPLE, SCRIPT_TIMEOUT_MS } from '../shared/script-action';
 import { isJsonTextIgnoringTemplates, TEMPLATE_VARIABLES } from '../shared/template';
 import type { BodyAction, ScriptResult } from '../shared/types';
+import { renderGraphqlSchemaEditor } from './graphql-schema-editor';
 import { renderJsonPathPicker } from './json-path-picker';
 import { type ListEditorCallbacks, renderJsonPatchEditor } from './list-editors';
 import { runScriptInPanelSandbox } from './script-sandbox';
@@ -46,6 +47,8 @@ export interface BodyActionEditorOptions extends ListEditorCallbacks {
   getScriptTestInput?: () => ScriptArgumentsInput | undefined;
   /** Mostra a opção "Arquivo" (arquivo local como body). Só no body da resposta; padrão: sim. */
   isFileAllowed?: boolean;
+  /** Mostra a opção "Mock GraphQL" (dados falsos a partir do schema). Só no mock. */
+  isGraphqlSchemaAllowed?: boolean;
 }
 
 function renderSegmentedBodyTypes(options: BodyActionEditorOptions): HTMLElement {
@@ -59,6 +62,9 @@ function renderSegmentedBodyTypes(options: BodyActionEditorOptions): HTMLElement
       : []),
     ...(options.isFileAllowed !== false || options.action.type === 'file'
       ? [{ value: 'file' as const, label: t('editor.bodyFile') }]
+      : []),
+    ...(options.isGraphqlSchemaAllowed || options.action.type === 'graphqlSchema'
+      ? [{ value: 'graphqlSchema' as const, label: t('editor.bodyGraphqlSchema') }]
       : []),
   ];
   return createElement('div', { class: 'segmented' },
@@ -452,5 +458,6 @@ export function renderBodyActionEditor(options: BodyActionEditorOptions): HTMLEl
   else if (action.type === 'regex') content = renderRegexEditor(action, onValueChanged, options);
   else if (action.type === 'script') content = renderScriptEditor(action, options);
   else if (action.type === 'file') content = renderFileEditor(action, options);
+  else if (action.type === 'graphqlSchema') content = renderGraphqlSchemaEditor(action, options.scrollKey, options);
   return createElement('div', { class: 'stack' }, createElement('div', {}, renderSegmentedBodyTypes(options)), content);
 }

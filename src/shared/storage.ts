@@ -1,5 +1,5 @@
 import type { SessionRecordingState } from './session-recording';
-import type { ApiCollection, Appearance, CdpStatus, EditorDraft, Environment, PrivacySettings, Language, PanelLayout, HitLogEntry, ListenState, PageInjection, Rule, RuleGroup, Settings } from './types';
+import type { ApiCollection, Appearance, CdpStatus, EditorDraft, Environment, GraphqlSchema, PrivacySettings, Language, PanelLayout, HitLogEntry, ListenState, PageInjection, Rule, RuleGroup, Settings } from './types';
 
 /**
  * Chaves de storage — cada uma guarda um único tipo de dado.
@@ -22,6 +22,7 @@ export const STORAGE_KEYS = {
   sessionRecording: 'webhutt.sessionRecording', // session — SessionRecordingState (gravação de sessão em andamento; ausente = nenhuma)
   apiCollections: 'webhutt.apiCollections', // local — ApiCollection[] (coleções de requisições, na ordem da lista)
   injections: 'webhutt.injections', // local — PageInjection[] (JS/CSS injetados nas páginas, na ordem da lista)
+  graphqlSchemas: 'webhutt.graphqlSchemas', // local — GraphqlSchema[] (schemas do mock de GraphQL, em SDL)
 } as const;
 
 export const DEFAULT_LISTEN_STATE: ListenState = { active: false, scope: { type: 'global' }, engine: 'page' };
@@ -366,4 +367,37 @@ export function createEmptyInjection(partial: Partial<PageInjection> = {}): Page
     updatedAt: now,
     ...partial,
   };
+}
+
+// ───────────────────────────── schemas GraphQL (mock por schema) ─────────────────────────────
+
+export async function getGraphqlSchemas(): Promise<GraphqlSchema[]> {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.graphqlSchemas);
+  return (data[STORAGE_KEYS.graphqlSchemas] as GraphqlSchema[] | undefined) ?? [];
+}
+
+/** Trava própria: dois painéis salvando schemas ao mesmo tempo não apagam um ao outro. */
+const GRAPHQL_SCHEMAS_LOCK = 'webhutt.graphqlSchemas';
+
+/** Lê os schemas atuais, aplica a alteração e grava, sob a trava. Devolve a lista gravada. */
+export async function updateGraphqlSchemas(changeSchemas: (schemas: GraphqlSchema[]) => GraphqlSchema[]): Promise<GraphqlSchema[]> {
+  let next: GraphqlSchema[] = [];
+  await navigator.locks.request(GRAPHQL_SCHEMAS_LOCK, async () => {
+    const current = await getGraphqlSchemas();
+    next = changeSchemas(current);
+    if (next !== current) await chrome.storage.local.set({ [STORAGE_KEYS.graphqlSchemas]: next });
+  });
+  return next;
+}
+
+/** Insere ou atualiza um schema pelo id, mantendo a posição. */
+export async function saveGraphqlSchema(schema: GraphqlSchema): Promise<void> {
+  await updateGraphqlSchemas((schemas) => {
+    const index = schemas.findIndex((s) => s.id === schema.id);
+    return index >= 0 ? schemas.map((s, position) => (position === index ? schema : s)) : [...schemas, schema];
+  });
+}
+
+export async function removeGraphqlSchema(schemaId: string): Promise<void> {
+  await updateGraphqlSchemas((schemas) => schemas.filter((s) => s.id !== schemaId));
 }

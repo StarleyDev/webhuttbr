@@ -173,6 +173,7 @@ function renderResponseEditor(
         sampleLabel: t('editor.sampleResponse'),
         areTemplatesEnabled: !!draft.templatesEnabled,
         isScriptAllowed: true,
+        isGraphqlSchemaAllowed: draft.mode === 'mock',
         getScriptTestInput: () => getScriptTestInput(draft, 1, attachRuntimeVariables),
       }),
     ),

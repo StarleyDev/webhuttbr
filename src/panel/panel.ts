@@ -27,6 +27,7 @@ import {
   updateGroups,
   updateEnvironments,
   updateInjections,
+  updateGraphqlSchemas,
   updateRules,
   saveSettings,
   updateApiCollections,
@@ -39,6 +40,9 @@ import { diffLines, HIT_BODY_LIMIT } from '../shared/hit-change';
 import { stringifyWithSortedKeys } from '../shared/stable-json';
 import { buildHitLogExport } from '../shared/hit-log-export';
 import { applyGroupStateToRules } from '../shared/page-rules';
+import { convertImportedDataToGraphqlSchemas } from '../shared/graphql-mock';
+import { attachGraphqlSchemasToRules, getGraphqlSchemaIdsUsedByRule } from '../shared/graphql-schema-rules';
+import { getCachedGraphqlSchemas, startGraphqlSchemasSync } from './graphql-schema-editor';
 import { isRuleListFilter, isRuleMatchingListFilter, isRuleMatchingSearch } from '../shared/panel-lists';
 import { normalizeDomainPattern } from '../shared/domain-scope';
 import { getRuleHazards, type RuleHazard } from '../shared/rule-hazards';
@@ -704,7 +708,7 @@ function renderEditor(): void {
     onSave: () => void saveDraft(),
     onDelete: () => void deleteDraft(),
     onDuplicate: () => void duplicateDraft(),
-    attachRuntimeVariables: (rule) => applyGroupStateToRules([rule], groups, activeEnvironment)[0],
+    attachRuntimeVariables: (rule) => attachGraphqlSchemasToRules(applyGroupStateToRules([rule], groups, activeEnvironment), getCachedGraphqlSchemas())[0],
     priority: isDraftNew ? undefined : rules.findIndex((rule) => rule.id === draft!.id) + 1 || undefined,
   });
 }
@@ -742,6 +746,13 @@ function removeBlankJsonOperations(body: BodyAction): void {
   if (body.type === 'jsonPatch') body.operations = body.operations.filter((op) => op.path.trim());
 }
 
+/** Mock de GraphQL: tira os valores fixos sem caminho (e a lista, se ficar vazia). */
+function removeBlankGraphqlOverrides(body: BodyAction): void {
+  if (body.type !== 'graphqlSchema' || !body.overrides) return;
+  body.overrides = body.overrides.filter((o) => o.path.trim()).map((o) => ({ path: o.path.trim(), value: o.value }));
+  if (!body.overrides.length) delete body.overrides;
+}
+
 /** Tira linhas em branco e campos que não valem no modo escolhido antes de salvar. */
 function trimEmptyEntries(rule: Rule): Rule {
   const cleaned = cloneRule(rule);
@@ -752,6 +763,7 @@ function trimEmptyEntries(rule: Rule): Rule {
     .map((h) => ({ name: h.name.trim(), value: h.value }))
     .filter((h) => h.name);
   removeBlankJsonOperations(cleaned.response.body);
+  removeBlankGraphqlOverrides(cleaned.response.body);
   for (const key of ['requestHeaders', 'queryParams'] as const) {
     const conditions = cleaned.match[key]?.map((c) => ({ name: c.name.trim(), value: c.value })).filter((c) => c.name);
     if (conditions?.length) cleaned.match[key] = conditions;
@@ -769,7 +781,12 @@ function trimEmptyEntries(rule: Rule): Rule {
   }
   if (cleaned.mode !== 'modify' || !cleaned.response.whenStatus?.trim()) delete cleaned.response.whenStatus;
   else cleaned.response.whenStatus = cleaned.response.whenStatus.trim();
-  if (cleaned.sequence?.steps.length) cleaned.sequence.steps.forEach((step) => removeBlankJsonOperations(step.body));
+  if (cleaned.sequence?.steps.length) {
+    cleaned.sequence.steps.forEach((step) => {
+      removeBlankJsonOperations(step.body);
+      removeBlankGraphqlOverrides(step.body);
+    });
+  }
   else delete cleaned.sequence;
   if ((cleaned.mode !== 'modify' && cleaned.mode !== 'mock') || !cleaned.response.throttleKbps) delete cleaned.response.throttleKbps;
   if (!cleaned.breakpoint?.onRequest && !cleaned.breakpoint?.onResponse) delete cleaned.breakpoint;
@@ -789,6 +806,7 @@ function trimEmptyEntries(rule: Rule): Rule {
   }
   delete cleaned.groupVariables;
   delete cleaned.environmentVariables;
+  delete cleaned.graphqlSchemas;
   return cleaned;
 }
 
@@ -1045,10 +1063,14 @@ async function exportRules(groupId?: string): Promise<void> {
   const environments = group ? undefined : await getEnvironments();
   const allInjections = await getInjections();
   const injections = group ? allInjections.filter((injection) => injection.groupId === group.id) : allInjections;
+  // Schemas do mock de GraphQL: só os que as regras exportadas usam.
+  const usedSchemaIds = new Set(groupRules.flatMap(getGraphqlSchemaIdsUsedByRule));
+  const graphqlSchemas = getCachedGraphqlSchemas().filter((schema) => usedSchemaIds.has(schema.id));
   const data = {
     format: EXPORT_FORMAT, version: EXPORT_VERSION, exportedAt: new Date().toISOString(), groups: exportedGroups, rules: exportedRules,
     ...(environments?.length ? { environments } : {}),
     ...(injections.length ? { injections } : {}),
+    ...(graphqlSchemas.length ? { graphqlSchemas } : {}),
   };
   downloadJsonFile(data, group ? `webhuttbr-grupo-${toFileNamePart(group.name)}-${date}.json` : `webhuttbr-regras-${date}.json`);
   const maskedSuffix = isMaskEnabled && exportedRules.some((rule) => rule.curl) ? getMaskedToastSuffix() : '';
@@ -1070,7 +1092,7 @@ async function importRulesFromFile(file: File): Promise<void> {
       await importExternalResult(result);
       return;
     }
-    const data = JSON.parse(text) as { format?: string; rules?: unknown; groups?: RuleGroup[]; environments?: unknown; injections?: unknown };
+    const data = JSON.parse(text) as { format?: string; rules?: unknown; groups?: RuleGroup[]; environments?: unknown; injections?: unknown; graphqlSchemas?: unknown };
     if (isHarFile(data)) {
       await importHarFile(data, file.name);
       return;
@@ -1127,6 +1149,15 @@ async function importRulesFromFile(file: File): Promise<void> {
     await updateRules((current) => [...current, ...importedRules]);
     if (importedEnvironments.length) await updateEnvironments((current) => [...current, ...importedEnvironments]);
     if (importedInjections.length) await updateInjections((current) => [...current, ...importedInjections]);
+    // Schemas do mock de GraphQL mantêm o id (as regras apontam para ele); o que já existe fica.
+    const importedGraphqlSchemas = convertImportedDataToGraphqlSchemas(data.graphqlSchemas);
+    if (importedGraphqlSchemas.length) {
+      await updateGraphqlSchemas((current) => {
+        const existingIds = new Set(current.map((schema) => schema.id));
+        const added = importedGraphqlSchemas.filter((schema) => !existingIds.has(schema.id));
+        return added.length ? [...current, ...added] : current;
+      });
+    }
     showToast(
       t('panel.importDone', { rules: importedRules.length, groups: importedGroups.length })
         + (importedEnvironments.length ? ` ${t('panel.importEnvironments', { count: importedEnvironments.length })}` : '')
@@ -1321,6 +1352,8 @@ async function initPanel(): Promise<void> {
   insertIconsFromDataAttributes();
   getElementById('made-by').replaceWith(createMadeByCredit());
   [rules, groups, openTabs, activeEnvironment] = await Promise.all([getRules(), getGroups(), getOpenTabs(), getActiveEnvironment()]);
+  // Schemas do mock de GraphQL: o editor escolhe entre eles; mudou no storage, redesenha.
+  await startGraphqlSchemasSync(() => renderEditor());
   await initPrivacyMask();
   renderPrivacyToggle();
   getElementById('privacy-toggle').addEventListener('click', () => void toggleSensitiveDataMaskFromPanel());
