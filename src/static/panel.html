@@ -78,7 +78,7 @@
     <!-- Busca das regras (Ctrl+K): fica no topo, como no mockup; digitar leva para a área Regras. -->
     <label class="topbar-search">
       <span class="topbar-search-icon" data-icon="search"></span>
-      <input type="search" id="rule-search" placeholder="Buscar regras…" data-i18n-placeholder="panel.searchRulesTopbar" data-i18n-title="panel.searchRulesTitle" data-i18n-aria-label="panel.searchRulesTopbar" />
+      <input type="search" id="rule-search" placeholder="Buscar regra ou executar comando…" data-i18n-placeholder="panel.searchRulesTopbar" data-i18n-title="panel.searchRulesTitle" data-i18n-aria-label="panel.searchRulesTopbar" />
       <kbd class="topbar-search-kbd" aria-hidden="true">Ctrl K</kbd>
     </label>
     <div class="topbar-actions">
@@ -126,6 +126,9 @@
           <button class="btn btn-icon" id="open-scenarios" type="button" data-icon="layout-template" data-tone="outgoing" title="Cenários prontos: API fora do ar, erro 500, API lenta…" data-i18n-title="scenarios.openTitle"></button>
           <button class="btn btn-icon" id="import-rules" data-icon="download" data-tone="shelf" title="Importar" data-i18n-title="panel.importTitle"></button>
           <button class="btn btn-icon" id="export-rules" data-icon="upload" data-tone="outgoing" title="Exportar" data-i18n-title="panel.exportTitle"></button>
+          <!-- Paleta de comandos (Ctrl+Shift+P; ">" na busca do topo) e Colar cURL: command-palette.ts, curl-import-dialog.ts -->
+          <button class="btn btn-icon" id="open-command-palette" type="button" data-icon="command" title="Paleta de comandos (Ctrl+Shift+P; ⌘⇧P no Mac)" data-i18n-title="commandPalette.openTitle"></button>
+          <button class="btn btn-icon" id="paste-curl" type="button" data-icon="terminal" data-tone="incoming" title="Colar cURL: vira regra, mock ou requisição de coleção" data-i18n-title="curlImport.openTitle"></button>
           <input type="file" id="import-file" accept="application/json,.json,.har,.xml,.config,text/xml,application/xml,.yaml,.yml,application/yaml,application/x-yaml,text/yaml" class="hidden" />
         </div>
         <!-- Filtro da lista em chips (um por vez, setas ←/→ trocam): panel.ts -->

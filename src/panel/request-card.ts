@@ -30,6 +30,7 @@ import {
 import { getMaskedToastSuffix, isSensitiveDataMaskEnabled } from './privacy-mask';
 import { renderNameValueListEditor } from './list-editors';
 import { openSaveToCollectionDialog } from './save-to-collection-dialog';
+import { createCopyAsButton } from './copy-as-menu';
 import { getScriptPreviewState } from './script-sandbox';
 
 /** Guarda a chave, não o texto: o idioma pode mudar com o painel aberto. */
@@ -240,6 +241,7 @@ function renderRequestBar(
         showToast(t('request.curlCopied') + (isMaskEnabled ? getMaskedToastSuffix() : ''));
       },
     }, createIcon('copy')),
+    createCopyAsButton(() => draft.curl, { isIconOnly: true }),
   );
 }
 

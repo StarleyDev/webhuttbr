@@ -3395,6 +3395,295 @@ try {
     await worker.evaluate(() => chrome.storage.local.remove('webhutt.timeTravelPresets'));
   }
 
+  // ── Paleta de comandos (Ctrl+Shift+P) e cURL ↔ regra (colar cURL → mock nos dois motores; Copiar como fetch) ──
+  {
+    const paletteGroup = { id: 'grupo-paleta', name: 'Catálogo da paleta', enabled: true, collapsed: false, createdAt: 1 };
+    const paletteRule = makeRule({ name: 'Regra da paleta', groupId: paletteGroup.id, match: { url: '/api/paleta', matchType: 'contains', methods: [] } });
+    await setRules([paletteRule]);
+    await worker.evaluate((g) => chrome.storage.local.set({ 'webhutt.groups': [g] }), paletteGroup);
+    await worker.evaluate(() => chrome.storage.session.remove('webhutt.editorDraft'));
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.commandPaletteRecents'));
+    const palettePanel = await browser.newPage();
+    await palettePanel.setViewport({ width: 1400, height: 900 });
+    const paletteErrors = [];
+    palettePanel.on('pageerror', (e) => paletteErrors.push(e.message));
+    const paletteNativeDialogs = [];
+    palettePanel.on('dialog', (dialog) => {
+      paletteNativeDialogs.push(dialog.type());
+      void dialog.dismiss();
+    });
+    await palettePanel.goto(`chrome-extension://${extensionId}/panel.html`);
+    await delay(500);
+    const pressPaletteShortcut = async () => {
+      await palettePanel.keyboard.down('Control');
+      await palettePanel.keyboard.down('Shift');
+      await palettePanel.keyboard.press('KeyP');
+      await palettePanel.keyboard.up('Shift');
+      await palettePanel.keyboard.up('Control');
+    };
+    const openPalette = async () => {
+      await pressPaletteShortcut();
+      await palettePanel.waitForSelector('dialog.command-palette[open] .command-palette-option', { timeout: 3000 });
+    };
+    const readPalette = () => palettePanel.evaluate(() => {
+      const dialog = document.querySelector('dialog.command-palette');
+      const input = dialog?.querySelector('input');
+      const activeId = input?.getAttribute('aria-activedescendant');
+      const active = activeId ? document.getElementById(activeId) : null;
+      return {
+        open: !!dialog?.open,
+        focusIsInput: !!input && document.activeElement === input,
+        role: input?.getAttribute('role'),
+        listbox: document.getElementById(input?.getAttribute('aria-controls') ?? '')?.getAttribute('role'),
+        groups: [...(dialog?.querySelectorAll('.command-palette-group-label') ?? [])].map((label) => label.textContent),
+        options: [...(dialog?.querySelectorAll('[role="option"]') ?? [])].map((option) => option.querySelector('.command-palette-title')?.textContent),
+        activeTitle: active?.querySelector('.command-palette-title')?.textContent ?? '',
+        activeSelected: active?.getAttribute('aria-selected'),
+        activeMarked: active?.querySelector('mark')?.textContent ?? '',
+        activeShortcut: [...(active?.querySelectorAll('kbd') ?? [])].map((kbd) => kbd.textContent).join('+'),
+        focusId: document.activeElement?.id ?? '',
+      };
+    });
+
+    // Abre pelo atalho com o foco na busca; combobox + listbox; grupos na ordem.
+    await palettePanel.focus('#rule-search');
+    await openPalette();
+    const opened = await readPalette();
+    await delay(200); // fim da animação de entrada
+    await palettePanel.screenshot({ path: path.join(screenshotDir, 'paleta-comandos.png') });
+    check('paleta: Ctrl+Shift+P abre com o foco no campo (combobox → listbox) e os grupos na ordem',
+      opened.open && opened.focusIsInput && opened.role === 'combobox' && opened.listbox === 'listbox'
+        && ['Navegar', 'Regras', 'Grupos', 'Coleções', 'Escuta', 'Ambientes', 'Configurações'].every((group, index) => opened.groups[index] === group),
+      JSON.stringify({ ...opened, options: opened.options.length }));
+
+    // Ctrl+K dentro da paleta não leva o foco para a busca da aba.
+    await palettePanel.keyboard.down('Control');
+    await palettePanel.keyboard.press('KeyK');
+    await palettePanel.keyboard.up('Control');
+    await delay(100);
+    check('paleta: Ctrl+K com a paleta aberta não rouba o foco (sem conflito com a busca)', (await readPalette()).focusIsInput);
+
+    // Busca sem acento ("catalogo") e com letras salteadas; Enter desliga o grupo e o foco volta à busca.
+    await palettePanel.type('dialog.command-palette input', 'desl catalogo');
+    await delay(150);
+    const searched = await readPalette();
+    await palettePanel.screenshot({ path: path.join(screenshotDir, 'paleta-busca.png') });
+    check('paleta: "desl catalogo" (sem acento) acha "Desligar grupo: Catálogo da paleta", destacado e selecionado',
+      searched.activeTitle === 'Desligar grupo: Catálogo da paleta' && searched.activeSelected === 'true'
+        && searched.activeMarked.length > 0 && searched.groups[0] === 'Grupos', JSON.stringify(searched));
+    await palettePanel.keyboard.press('Enter');
+    await delay(400);
+    const afterGroupToggle = {
+      palette: await readPalette(),
+      group: await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.groups'))['webhutt.groups']?.[0]),
+    };
+    check('paleta: Enter executa (grupo desligado), fecha e devolve o foco à busca de regras',
+      !afterGroupToggle.palette.open && afterGroupToggle.group?.enabled === false && afterGroupToggle.palette.focusId === 'rule-search',
+      JSON.stringify({ enabled: afterGroupToggle.group?.enabled, focus: afterGroupToggle.palette.focusId }));
+
+    // Setas: "escuta" → ↓/↑ voltam ao primeiro → Enter vai para a Escuta.
+    await openPalette();
+    await palettePanel.type('dialog.command-palette input', 'ir escuta');
+    await delay(150);
+    await palettePanel.keyboard.press('ArrowDown');
+    await palettePanel.keyboard.press('ArrowUp');
+    const listenSearch = await readPalette();
+    await palettePanel.keyboard.press('Enter');
+    await delay(300);
+    const listenVisible = await palettePanel.$eval('#listen-view', (el) => !el.classList.contains('hidden'));
+    check('paleta: "ir escuta" + setas + Enter abre a Escuta', listenSearch.activeTitle === 'Ir para Escuta' && listenVisible,
+      JSON.stringify({ active: listenSearch.activeTitle, listenVisible }));
+
+    // Sem texto: os recentes primeiro; o atalho aparece ao lado (Alt+L da Máscara LGPD).
+    await palettePanel.focus('#listen-search');
+    await openPalette();
+    const recent = await readPalette();
+    await palettePanel.type('dialog.command-palette input', 'mascara lgpd');
+    await delay(150);
+    const maskCommand = await readPalette();
+    // Esc fecha e devolve o foco a quem tinha (a busca da Escuta).
+    await palettePanel.keyboard.press('Escape');
+    await delay(200);
+    const afterEscape = await readPalette();
+    check('paleta: sem texto mostra "Recentes" no topo (Escuta, depois o grupo); atalho Alt+L ao lado da Máscara LGPD',
+      recent.groups[0] === 'Recentes' && recent.options[0] === 'Ir para Escuta' && recent.options[1]?.startsWith('Ligar grupo: Catálogo')
+        && maskCommand.activeTitle === 'Desligar a Máscara LGPD' && maskCommand.activeShortcut === 'Alt+L',
+      JSON.stringify({ groups: recent.groups.slice(0, 2), first: recent.options.slice(0, 2), mask: maskCommand.activeTitle, shortcut: maskCommand.activeShortcut }));
+    check('paleta: Esc fecha sem executar e devolve o foco (busca da Escuta); a Máscara continua ligada',
+      !afterEscape.open && afterEscape.focusId === 'listen-search'
+        && (await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.privacy'))['webhutt.privacy']?.maskSensitiveData)) !== false,
+      JSON.stringify(afterEscape));
+    // Ctrl+K continua focando a busca da aba com a paleta fechada.
+    await palettePanel.evaluate(() => (document.activeElement instanceof HTMLElement) && document.activeElement.blur());
+    await palettePanel.keyboard.down('Control');
+    await palettePanel.keyboard.press('KeyK');
+    await palettePanel.keyboard.up('Control');
+    await delay(100);
+    check('paleta: Ctrl+K segue focando a busca da aba', (await readPalette()).focusId === 'listen-search');
+    // Busca do topo: ">" no começo vira modo de comando (abre a paleta com o resto do texto); Esc devolve o foco à busca.
+    await palettePanel.click('#rule-search');
+    await palettePanel.type('#rule-search', '>ir escuta');
+    await palettePanel.waitForSelector('dialog.command-palette[open] .command-palette-option', { timeout: 3000 });
+    await delay(150);
+    const commandMode = {
+      ...(await readPalette()),
+      query: await palettePanel.$eval('dialog.command-palette input', (el) => el.value),
+      search: await palettePanel.$eval('#rule-search', (el) => el.value),
+      placeholder: await palettePanel.$eval('#rule-search', (el) => el.placeholder),
+    };
+    await palettePanel.screenshot({ path: path.join(screenshotDir, 'paleta-modo-comando.png') });
+    await palettePanel.keyboard.press('Escape');
+    await delay(200);
+    const afterCommandModeEscape = await readPalette();
+    check('paleta: ">" na busca do topo ("Buscar regra ou executar comando…") abre a paleta com o resto do texto; Esc volta à busca',
+      commandMode.open && commandMode.focusIsInput && commandMode.query.startsWith('ir escuta') && commandMode.search === ''
+        && commandMode.activeTitle === 'Ir para Escuta' && commandMode.placeholder === 'Buscar regra ou executar comando…'
+        && !afterCommandModeEscape.open && afterCommandModeEscape.focusId === 'rule-search',
+      JSON.stringify({ query: commandMode.query, search: commandMode.search, active: commandMode.activeTitle, focus: afterCommandModeEscape.focusId }));
+
+    // O comando que leva o foco (Buscar regras) fica com ele: a devolução do foco vem antes de executar.
+    await openPalette();
+    await palettePanel.type('dialog.command-palette input', 'buscar regras');
+    await delay(150);
+    await palettePanel.keyboard.press('Enter');
+    await delay(300);
+    const afterSearchCommand = await readPalette();
+    check('paleta: "Buscar regras" abre a tela Regras com o foco na busca (atalho Ctrl+K ao lado)',
+      afterSearchCommand.focusId === 'rule-search' && await palettePanel.$eval('#rules-view', (el) => !el.classList.contains('hidden')),
+      JSON.stringify(afterSearchCommand.focusId));
+    // Ferramentas novas da Escuta e Personas também estão na paleta.
+    await openPalette();
+    await palettePanel.type('dialog.command-palette input', 'buscar conteudo');
+    await delay(150);
+    const contentSearchCommand = await readPalette();
+    await palettePanel.keyboard.press('Enter');
+    await delay(400);
+    const contentSearchState = await palettePanel.evaluate(() => ({
+      listenVisible: !document.getElementById('listen-view')?.classList.contains('hidden'),
+      expanded: document.getElementById('listen-content-search-toggle')?.getAttribute('aria-expanded'),
+    }));
+    await openPalette();
+    await palettePanel.type('dialog.command-palette input', 'personas');
+    await delay(150);
+    const personasCommand = await readPalette();
+    await palettePanel.keyboard.press('Escape');
+    await delay(200);
+    check('paleta: "buscar conteudo" (Ctrl+Shift+F ao lado) abre a busca no conteúdo da Escuta; "Ir para Personas" existe',
+      contentSearchCommand.activeTitle === 'Buscar no conteúdo' && contentSearchCommand.activeShortcut === 'Ctrl+Shift+F'
+        && contentSearchState.listenVisible && contentSearchState.expanded === 'true' && personasCommand.options.includes('Ir para Personas'),
+      JSON.stringify({ active: contentSearchCommand.activeTitle, shortcut: contentSearchCommand.activeShortcut, contentSearchState, personas: personasCommand.options }));
+
+    // ── cURL colado → mock (motor página e CDP) ──
+    const curlPage = await browser.newPage();
+    await curlPage.goto(`${origin}/page?aba=curl`);
+    await palettePanel.bringToFront();
+    await palettePanel.click('.app-rail .rail-item[data-view="rules"]');
+    await delay(200);
+    await palettePanel.click('#paste-curl');
+    await palettePanel.waitForSelector('dialog.curl-import-dialog[open] [data-field="curl-command"]', { timeout: 3000 });
+    const curlCommand = `curl '${origin}/api/curl-mock?x=1' \\\n  -H 'accept: application/json' \\\n  --compressed`;
+    await palettePanel.$eval('[data-field="curl-command"]', (el, value) => {
+      el.value = value;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    }, curlCommand);
+    await palettePanel.click('[data-field="target-mock"]');
+    await palettePanel.$eval('[data-field="mock-status"]', (el) => { el.value = '202'; });
+    await palettePanel.type('[data-field="mock-body"]', '{"deCurl":true}');
+    const curlPreview = await palettePanel.$eval('.curl-import-preview', (el) => el.textContent);
+    await delay(200); // fim da animação de entrada
+    await palettePanel.screenshot({ path: path.join(screenshotDir, 'curl-colar.png') });
+    check('cURL: a janela lê o comando colado (prévia com método e URL)', curlPreview.includes(`GET ${origin}/api/curl-mock?x=1`)
+      && curlPreview.includes('1 header'), curlPreview);
+    await palettePanel.click('dialog.curl-import-dialog [data-dialog-action="confirm"]');
+    await delay(400);
+    const curlDraft = await palettePanel.evaluate(() => ({
+      dialogs: document.querySelectorAll('dialog[open]').length,
+      name: document.querySelector('.editor-title-input')?.value ?? '',
+    }));
+    await palettePanel.keyboard.down('Control');
+    await palettePanel.keyboard.press('KeyS');
+    await palettePanel.keyboard.up('Control');
+    await delay(600);
+    const storedCurlRule = (await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules']))
+      .find((rule) => rule.match.url.endsWith('/api/curl-mock'));
+    check('cURL: "Regra de mock" abre o editor com a regra e Ctrl+S salva (URL sem query, método, status, body e cURL)',
+      curlDraft.dialogs === 0 && curlDraft.name === 'GET /api/curl-mock' && storedCurlRule?.mode === 'mock'
+        && storedCurlRule.match.url === `${origin}/api/curl-mock` && storedCurlRule.match.methods.join() === 'GET'
+        && storedCurlRule.response.status === 202 && storedCurlRule.response.body.content === '{"deCurl":true}'
+        && storedCurlRule.curl?.headers?.[0]?.value === 'application/json',
+      JSON.stringify({ curlDraft, storedCurlRule: storedCurlRule && { match: storedCurlRule.match, response: storedCurlRule.response } }));
+    await delay(300);
+    const fetchCurlMock = () => curlPage.evaluate(async () => {
+      const response = await fetch('/api/curl-mock?x=1', { headers: { accept: 'application/json' } });
+      return { status: response.status, body: await response.json().catch(() => null) };
+    });
+    const curlPageResult = await fetchCurlMock();
+    check('cURL: a regra criada age na página (motor página: 202 + body do mock)', curlPageResult.status === 202 && curlPageResult.body?.deCurl === true,
+      JSON.stringify(curlPageResult));
+    await worker.evaluate(async () => {
+      const rules = (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'];
+      await chrome.storage.local.set({ 'webhutt.rules': rules.map((rule) => (rule.match.url.endsWith('/api/curl-mock') ? { ...rule, engine: 'cdp' } : rule)) });
+    });
+    await delay(900);
+    const curlCdpResult = await fetchCurlMock();
+    check('cURL: a mesma regra no motor CDP também responde o mock', curlCdpResult.status === 202 && curlCdpResult.body?.deCurl === true,
+      JSON.stringify(curlCdpResult));
+
+    // Copiar como fetch (card de requisição da regra): menu com setas; texto exato; foco volta ao botão.
+    await palettePanel.evaluate(() => {
+      Object.defineProperty(navigator.clipboard, 'writeText', { value: async (text) => { window.__copiedText = text; } });
+    });
+    await openEditorStep(palettePanel, 'request');
+    await palettePanel.click('.editor .copy-as-button');
+    await palettePanel.waitForSelector('.copy-as-menu [role="menuitem"]', { timeout: 3000 });
+    const copyMenu = await palettePanel.evaluate(() => ({
+      items: [...document.querySelectorAll('.copy-as-menu [role="menuitem"]')].map((item) => item.textContent),
+      focus: document.activeElement?.dataset.format ?? '',
+      expanded: document.querySelector('.editor .copy-as-button')?.getAttribute('aria-expanded'),
+    }));
+    await palettePanel.screenshot({ path: path.join(screenshotDir, 'copiar-como.png') });
+    await palettePanel.keyboard.press('ArrowDown');
+    await palettePanel.keyboard.press('ArrowDown');
+    await palettePanel.keyboard.press('Enter');
+    await delay(300);
+    const copiedFetch = await palettePanel.evaluate(() => ({
+      text: window.__copiedText ?? '',
+      menuOpen: !!document.querySelector('.copy-as-menu'),
+      focusIsButton: document.activeElement?.classList.contains('copy-as-button') ?? false,
+    }));
+    const expectedFetch = `const response = await fetch("${origin}/api/curl-mock?x=1", {\n  headers: {\n    "accept": "application/json",\n  },\n});`;
+    check('copiar como: menu com os 6 formatos (foco no primeiro, aria-expanded)',
+      copyMenu.items.join('|') === 'cURL (bash)|cURL (cmd)|fetch|axios|HTTPie|PowerShell' && copyMenu.focus === 'curl' && copyMenu.expanded === 'true',
+      JSON.stringify(copyMenu));
+    check('copiar como: ↓↓ Enter copia como fetch (texto exato), fecha o menu e devolve o foco ao botão',
+      copiedFetch.text === expectedFetch && !copiedFetch.menuOpen && copiedFetch.focusIsButton, JSON.stringify(copiedFetch));
+
+    // Ctrl+V de um cURL fora de um campo abre a janela já preenchida; "Requisição numa coleção" segue para a escolha da coleção.
+    await palettePanel.evaluate(() => (document.activeElement instanceof HTMLElement) && document.activeElement.blur());
+    await palettePanel.evaluate(() => {
+      const data = new DataTransfer();
+      data.setData('text/plain', 'curl ^"https://api.exemplo.com/v1/itens^" ^\n  -H ^"accept: */*^"');
+      document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    });
+    await palettePanel.waitForSelector('dialog.curl-import-dialog[open]', { timeout: 3000 });
+    const pastedPreview = await palettePanel.$eval('.curl-import-preview', (el) => el.textContent);
+    await palettePanel.click('[data-field="target-collection"]');
+    await palettePanel.click('dialog.curl-import-dialog [data-dialog-action="confirm"]');
+    await palettePanel.waitForSelector('dialog.save-to-collection-dialog[open]', { timeout: 3000 });
+    const collectionDialogUrl = await palettePanel.$eval('.save-to-collection-url', (el) => el.textContent);
+    await palettePanel.keyboard.press('Escape');
+    await delay(200);
+    check('cURL: Ctrl+V fora de campo abre a janela com o cURL (formato cmd) e "coleção" abre o Salvar na coleção',
+      pastedPreview.includes('GET https://api.exemplo.com/v1/itens') && collectionDialogUrl === 'GET https://api.exemplo.com/v1/itens',
+      JSON.stringify({ pastedPreview, collectionDialogUrl }));
+    check('paleta e cURL: sem janelas nativas nem erros de JavaScript', paletteErrors.length === 0 && paletteNativeDialogs.length === 0,
+      JSON.stringify({ paletteErrors, paletteNativeDialogs }));
+    await curlPage.close();
+    await palettePanel.close();
+    await worker.evaluate(() => chrome.storage.local.remove(['webhutt.groups', 'webhutt.commandPaletteRecents']));
+    await setRules([]);
+  }
+
   // ── gRPC-web e Protobuf na Escuta: cru, com .proto importado, nos dois motores, filtro e "Criar mock" ──
   {
     await setRules([]);
@@ -5196,7 +5485,7 @@ try {
     saved: (await chrome.storage.local.get('webhutt.language'))['webhutt.language'],
   }));
   check('idioma: painel troca para inglês na hora e salva a escolha', panelInEnglish.lang === 'en' && panelInEnglish.saved === 'en'
-    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Collections|Sessions|Personas|Log|Time|Settings|Help' && panelInEnglish.search === 'Search rules…'
+    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Collections|Sessions|Personas|Log|Time|Settings|Help' && panelInEnglish.search === 'Search rules or run a command…'
     && panelInEnglish.credit?.includes('with ♥ from Starley - Mestre Jedi') && panelInEnglish.settingsTitle === 'Settings',
     JSON.stringify(panelInEnglish));
   const popupInEnglish = await popupForLanguage.evaluate(() => ({

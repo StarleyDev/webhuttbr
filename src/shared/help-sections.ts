@@ -106,7 +106,7 @@ export const HELP_SECTIONS: HelpSection[] = [
   },
   {
     id: 'request', icon: 'clipboard-paste', tone: 'incoming', titleKey: 'help.requestTitle', paragraphKeys: ['help.requestText'],
-    itemKeys: ['help.requestCurl', 'help.requestSend', 'help.requestTest'],
+    itemKeys: ['help.requestCurl', 'help.requestSend', 'help.requestTest', 'help.requestCurlToRule', 'help.requestCopyAs'],
   },
   {
     id: 'collections', icon: 'folder', tone: 'ref', titleKey: 'help.collectionsTitle', paragraphKeys: ['help.collectionsText'],
@@ -116,6 +116,10 @@ export const HELP_SECTIONS: HelpSection[] = [
     // No painel, a lista vem de chrome.commands.getAll (as teclas que o usuário definiu); no site, as sugeridas.
     id: 'shortcuts', icon: 'keyboard', tone: 'ref', titleKey: 'help.shortcutsTitle', paragraphKeys: ['help.shortcutsText'],
     itemKeys: ['help.shortcutsToggle', 'help.shortcutsPanel', 'help.shortcutsGroup'],
+  },
+  {
+    id: 'command-palette', icon: 'command', tone: 'ref', titleKey: 'help.commandPaletteTitle', paragraphKeys: ['help.commandPaletteText'],
+    itemKeys: ['help.commandPaletteActions', 'help.commandPaletteKeys'],
   },
   {
     id: 'popup', icon: 'panel', tone: 'ref', titleKey: 'help.popupTitle', paragraphKeys: ['help.popupText'],

@@ -17,6 +17,8 @@ import {
   CodeXml, History, Keyboard, Undo2, type IconNode,
   // Cenários prontos (scenario-templates.ts)
   Ban, CloudOff, Dices, Gauge, Hourglass, Inbox, KeyRound, LayoutTemplate, Repeat, ServerCrash, SignalMedium,
+  // Paleta de comandos e cURL
+  Command, SquareTerminal,
   // Relatório de bug e busca no conteúdo da Escuta
   Bug, TextSearch,
   // Personas e feature flags
@@ -86,6 +88,9 @@ const ICONS = {
   repeat: Repeat,
   'server-crash': ServerCrash,
   'signal-medium': SignalMedium,
+  // Paleta de comandos e cURL (command-palette.ts, curl-import-dialog.ts)
+  command: Command,
+  terminal: SquareTerminal,
   bug: Bug,
   'text-search': TextSearch,
   users: Users,

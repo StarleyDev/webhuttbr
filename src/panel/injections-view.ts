@@ -19,6 +19,7 @@ import { hasOptionalPermission, watchOptionalPermissionChanges } from '../shared
 import { isUserScriptsApiAvailable } from '../shared/user-scripts-api';
 import type { InjectionKind, InjectionRunAt, PageInjection, RuleGroup, RuntimeMessage, UrlMatchType } from '../shared/types';
 import { renderPermissionNotice } from './permission-notice';
+import { registerCommandProvider, showPanelView } from './command-registry';
 
 export interface InjectionsViewOptions {
   getGroups: () => RuleGroup[];
@@ -589,4 +590,24 @@ export async function initInjectionsView(viewOptions: InjectionsViewOptions): Pr
   window.addEventListener('beforeunload', (e) => {
     if (isDraftDirty) e.preventDefault();
   });
+  // Paleta de comandos: nova injeção e abrir uma pelo nome (o editor fica na tela Regras).
+  registerCommandProvider('injections', () => [
+    {
+      id: 'injections.new', category: 'rules', icon: 'code', iconTone: 'outgoing', title: t('commandPalette.newInjection'),
+      keywords: ['injection', 'javascript', 'css', 'js', 'script', 'injetar'],
+      run: async () => {
+        showPanelView('rules');
+        await startNewInjection();
+      },
+    },
+    ...injections.map((injection) => ({
+      id: `injection.open:${injection.id}`, category: 'rules', icon: 'code' as const,
+      title: t('commandPalette.openInjection', { name: injection.name }), detail: injection.match.url,
+      keywords: ['injection', injection.kind],
+      run: async () => {
+        showPanelView('rules');
+        await selectInjection(injection.id);
+      },
+    })),
+  ]);
 }
