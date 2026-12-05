@@ -721,9 +721,8 @@ async function renderExchangeDetail(): Promise<void> {
     getScopeForNewRule: () => getScopeForNewRule(exchange),
     onCreateRule: (partial) => options.onCreateRule({ ...partial, groupId: targetGroupId || undefined }),
   });
-  container.replaceChildren(summaryCard, ...renderAssertionResultsCard(exchange), ...renderAnalyticsInspectorCard(exchange, bodies), ...jwtCards,
-    ...protobufCards, responseCard, requestCard);
-  container.replaceChildren(summaryCard, ...renderCorsDiagnosisCard(exchange), ...renderAssertionResultsCard(exchange), ...protobufCards, responseCard, requestCard);
+  container.replaceChildren(summaryCard, ...renderCorsDiagnosisCard(exchange), ...renderAssertionResultsCard(exchange),
+    ...renderAnalyticsInspectorCard(exchange, bodies), ...jwtCards, ...protobufCards, responseCard, requestCard);
 }
 
 /** Cartão "Asserções" do inspetor: cada check com ✓/✕ e o motivo da falha. */

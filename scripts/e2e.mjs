@@ -5201,7 +5201,7 @@ try {
     const wide = await readLayout();
     await layoutPanel.screenshot({ path: path.join(screenshotDir, 'layout-novo-1400.png') });
     check('layout: barra lateral de ícones (76 px) com as áreas, Regras marcada e sem abas no topo; busca no topo',
-      wide.railWidth === 76 && wide.railLeft === 0 && wide.railViews === 'rules,listen,collections,sessions,personas,log,timeTravel,proxy,settings,help'
+      wide.railWidth === 76 && wide.railLeft === 0 && wide.railViews === 'rules,listen,collections,recordings,library,sessions,personas,log,timeTravel,proxy,routines,pageTests,settings,help'
         && wide.railCurrent === 'rules' && wide.topTabs === 0 && wide.searchInTopbar, JSON.stringify(wide));
     check('layout: editor em 5 etapas, só a Resposta aberta, ponto nas etapas configuradas e ações no cabeçalho (sem rodapé fixo)',
       wide.steps === 'Quando|Requisição|Resposta|Sequência|Avançado' && wide.visiblePanels.join() === 'response'
@@ -5415,7 +5415,7 @@ try {
     const handles = await panePanel.evaluate(() => [...document.querySelectorAll('.pane-resizer[role="separator"]')].map((h) => h.dataset.pane).sort().join());
     await panePanel.screenshot({ path: path.join(screenshotDir, 'ajustes-layout-editor-1400.png') });
     check('painéis: divisor em todo painel lateral (regras, prévia, Escuta, Coleções, Gravações, Sessões, Pausas, Ajuda), separator vertical focável com aria-value*, cursor col-resize',
-      handles === 'collectionsList,helpIndex,listenList,livePreview,pausesList,recordingsList,rules,sessionsList'
+      handles === 'collectionsList,helpIndex,libraryList,listenList,livePreview,pausesList,recordingsList,routinesList,rules,sessionsList'
         && previewDefault.role === 'separator' && previewDefault.orientation === 'vertical' && previewDefault.tabIndex === 0
         && previewDefault.cursor === 'col-resize' && previewDefault.label === 'Largura da prévia ao vivo'
         && previewDefault.width === 360 && previewDefault.now === 360 && previewDefault.min === 260 && previewDefault.max > 360 && previewDefault.side,
@@ -7622,6 +7622,9 @@ try {
 
   // ── CORS (diagnóstico na Escuta, Corrigir CORS, Bloquear rastreadores) e Testes da página (pseudo-localização, RTL, imagens e fontes) ──
   {
+    // Parte de uma lista limpa: seções anteriores (ex.: IA local "Criar mock para reproduzir") podem deixar regras e grupos.
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.groups'));
     const corsErrors = [];
     const apiOrigin = origin.replace('127.0.0.1', 'localhost');
     const corsPage = await browser.newPage();
@@ -8280,7 +8283,7 @@ try {
     saved: (await chrome.storage.local.get('webhutt.language'))['webhutt.language'],
   }));
   check('idioma: painel troca para inglês na hora e salva a escolha', panelInEnglish.lang === 'en' && panelInEnglish.saved === 'en'
-    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Collections|Sessions|Personas|Log|Time|Proxy|Settings|Help' && panelInEnglish.search === 'Search rules or run a command…'
+    && panelInEnglish.tabs.join('|') === 'Rules|Listen|Collections|Recordings|Responses|Sessions|Personas|Log|Time|Proxy|Scripts|Page|Settings|Help' && panelInEnglish.search === 'Search rules or run a command…'
     && panelInEnglish.credit?.includes('with ♥ from Starley - Mestre Jedi') && panelInEnglish.settingsTitle === 'Settings',
     JSON.stringify(panelInEnglish));
   const popupInEnglish = await popupForLanguage.evaluate(() => ({
