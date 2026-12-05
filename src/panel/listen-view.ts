@@ -818,6 +818,26 @@ async function exportVisibleExchangesAsHar(): Promise<void> {
   showToast(t('listen.exportHarDone', { count: visible.length }) + (isMaskEnabled ? getMaskedToastSuffix() : ''));
 }
 
+/**
+ * Abre a requisição gravada no inspetor (busca no conteúdo, traffic-search-view.ts) e resolve
+ * depois que o detalhe foi desenhado. false = a gravação não existe mais.
+ */
+export async function showExchangeInInspector(exchangeId: string): Promise<boolean> {
+  if (!exchanges.some((exchange) => exchange.id === exchangeId)) return false;
+  selectedExchangeId = exchangeId;
+  renderExchangeList();
+  document.querySelector(`#listen-list [data-exchange-id="${CSS.escape(exchangeId)}"]`)?.scrollIntoView({ block: 'nearest' });
+  await renderExchangeDetail();
+  return selectedExchangeId === exchangeId;
+}
+
+/** Aba do relatório de bug a partir da Escuta: a da requisição aberta, ou a da gravação de uma aba só. */
+export function getListenBugReportTabId(): number | undefined {
+  const selected = exchanges.find((exchange) => exchange.id === selectedExchangeId);
+  if (selected) return selected.tabId;
+  return listenState?.scope.type === 'tab' ? listenState.scope.tabId : exchanges[exchanges.length - 1]?.tabId;
+}
+
 /** Redesenha a escuta inteira no idioma atual (e com o estado atual da Máscara LGPD). */
 export function redrawListenView(): void {
   redrawAssertionsPanel();

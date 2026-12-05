@@ -1,5 +1,6 @@
 // Teste ponta a ponta: carrega dist/ num Chromium (Brave/Chrome) real e confere os motores.
 // Uso: npm run build && node scripts/e2e.mjs [caminho-do-navegador]
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -104,6 +105,10 @@ const server = http.createServer((req, res) => {
     // ~20 KB para o limite de banda (a 50 kbps leva ~3,2 s).
     res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
     res.end('x'.repeat(20000));
+  } else if (url.pathname === '/api/order') {
+    // Relatório de bug e busca no conteúdo: o id do pedido só aparece no body da resposta.
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ orderId: `pedido-e2e-${url.searchParams.get('kind')}-7731`, cliente: { cpf: '123.456.789-09' } }));
   } else if (url.pathname === '/api/echo') {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ cookie: req.headers.cookie ?? null, ua: req.headers['user-agent'], method: req.method }));
@@ -3404,6 +3409,253 @@ try {
     await grpcPage.close();
     await setRules([]);
     await worker.evaluate(() => chrome.storage.local.remove(['webhutt.protoFiles', 'webhutt.protoTypeBindings']));
+  }
+
+  // ── Relatório de bug (.zip + Markdown) e busca no conteúdo de todo o tráfego (motores página e CDP) ──
+  {
+    const bugPage = await browser.newPage();
+    const bugPageErrors = [];
+    bugPage.on('pageerror', (e) => bugPageErrors.push(e.message));
+    await bugPage.goto(`${origin}/page?bug=1`);
+    const bugTabId = await getTabId('bug=1');
+    await setRules([makeRule({
+      name: 'regra do bug', scope: { type: 'tab', tabId: bugTabId },
+      match: { url: '/api/status', matchType: 'contains', methods: [] },
+      response: { headers: [{ name: 'X-Bug', value: '1' }], body: { type: 'none' } },
+    })]);
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.trafficAssertions': [{
+      id: 'assert-bug', name: 'status do bug', enabled: true, match: { url: '/api/status', matchType: 'contains', methods: [] },
+      checks: [{ type: 'status', statuses: '2xx' }], createdAt: 1, updatedAt: 1,
+    }] }));
+    // Motor página: um 500, o pedido (id só no body) e um Bearer + CPF na URL (para a máscara).
+    await worker.evaluate((tabId) => chrome.storage.session.set({
+      'webhutt.listenState': { active: true, engine: 'page', scope: { type: 'tab', tabId }, startedAt: Date.now() },
+    }), bugTabId);
+    await delay(400);
+    await bugPage.evaluate(async () => {
+      await fetch('/api/status?code=500').then((r) => r.text());
+      await fetch('/api/order?kind=pagina').then((r) => r.text());
+      await fetch('/api/echo?cpf=12345678909', { headers: { Authorization: 'Bearer segredo-do-bug' } }).then((r) => r.text());
+    });
+    await delay(600);
+    // Motor CDP (Escuta completa): outro pedido, gravado pelo domínio Network.
+    await worker.evaluate((tabId) => chrome.storage.session.set({
+      'webhutt.listenState': { active: true, engine: 'cdp', scope: { type: 'tab', tabId }, startedAt: Date.now() },
+    }), bugTabId);
+    await delay(800);
+    await bugPage.evaluate(() => fetch('/api/order?kind=cdp').then((r) => r.text()));
+    await delay(900);
+    await worker.evaluate(() => chrome.storage.session.set({ 'webhutt.listenState': { active: false, engine: 'page', scope: { type: 'global' } } }));
+    await delay(300);
+
+    // Janela do relatório (aberta como aba): prévia, caixas, print, .zip e Markdown.
+    const report = await browser.newPage();
+    const reportErrors = [];
+    report.on('pageerror', (e) => reportErrors.push(e.message));
+    await report.setViewport({ width: 1240, height: 980 });
+    await report.goto(`chrome-extension://${extensionId}/bug-report.html?tabId=${bugTabId}`);
+    await report.waitForSelector('#bug-report-markdown', { timeout: 5000 });
+    await report.waitForFunction(() => !document.querySelector('#bug-report-screenshot [role="status"]')
+      && !!document.querySelector('#bug-report-screenshot img, #bug-report-screenshot .status-warn'), { timeout: 8000 }).catch(() => undefined);
+    await report.evaluate(() => {
+      Object.defineProperty(navigator.clipboard, 'writeText', { value: async (text) => { window.__copiedText = text; } });
+      const createObjectUrl = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = (blob) => { window.__downloadedBlob = blob; return createObjectUrl(blob); };
+      HTMLAnchorElement.prototype.click = function preventDownload() {};
+    });
+    await report.type('#bug-report-summary', 'Total zera para o CPF 123.456.789-09');
+    await report.type('#bug-report-steps', 'Abrir o carrinho\nAplicar o cupom');
+    await report.type('#bug-report-expected', 'Total com desconto');
+    await delay(300);
+    const reportUi = await report.evaluate(() => ({
+      includes: Object.fromEntries([...document.querySelectorAll('[data-include]')].map((input) => [input.dataset.include, { checked: input.checked, disabled: input.disabled }])),
+      consoleHelp: document.getElementById('bug-report-include-console-help')?.textContent ?? '',
+      screenshot: !!document.querySelector('.bug-report-screenshot-image'),
+      screenshotText: document.getElementById('bug-report-screenshot')?.textContent ?? '',
+      files: [...document.querySelectorAll('#bug-report-files [data-file]')].map((item) => item.dataset.file),
+      preview: document.getElementById('bug-report-markdown')?.textContent ?? '',
+      labelled: [...document.querySelectorAll('#bug-report-root input, #bug-report-root textarea, #bug-report-root select')]
+        .every((control) => control.labels?.length || control.getAttribute('aria-label') || control.getAttribute('aria-labelledby')),
+    }));
+    check('relatório de bug: janela junta HAR, print, regras, asserção e explica o console sem sessão',
+      reportUi.includes.har?.checked && reportUi.includes.screenshot?.checked && reportUi.screenshot && reportUi.includes.rules?.checked
+      && reportUi.consoleHelp.includes('Gravar sessão') && reportUi.labelled
+      && JSON.stringify(reportUi.files) === JSON.stringify(['RELATORIO.md', 'trafego.har', 'print.png', 'regras-ativas.json']),
+      JSON.stringify({ ...reportUi, preview: reportUi.preview.slice(0, 200) }));
+    await report.screenshot({ path: path.join(screenshotDir, 'relatorio-bug.png'), fullPage: true });
+
+    await report.click('#bug-report-download');
+    await report.waitForFunction(() => !!window.__downloadedBlob, { timeout: 5000 }).catch(() => undefined);
+    const zipBase64 = await report.evaluate(async () => {
+      if (!window.__downloadedBlob) return '';
+      const bytes = new Uint8Array(await window.__downloadedBlob.arrayBuffer());
+      let binary = '';
+      bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
+      return btoa(binary);
+    });
+    const zipDir = await mkdtemp(path.join(tmpdir(), 'webhutt-bug-zip-'));
+    const zipPath = path.join(zipDir, 'pacote.zip');
+    await writeFile(zipPath, Buffer.from(zipBase64, 'base64'));
+    const unzipTest = spawnSync('unzip', ['-t', zipPath], { encoding: 'utf8' });
+    const zipNames = (spawnSync('unzip', ['-Z1', zipPath], { encoding: 'utf8' }).stdout ?? '').trim().split('\n');
+    const readZipBytes = (name) => spawnSync('unzip', ['-p', zipPath, name]).stdout ?? Buffer.alloc(0);
+    const zipMarkdown = readZipBytes('RELATORIO.md').toString('utf8');
+    let zipHar = { log: { entries: [] } };
+    try { zipHar = JSON.parse(readZipBytes('trafego.har').toString('utf8')); } catch { /* checagem abaixo falha */ }
+    const zipPng = readZipBytes('print.png');
+    const harUrls = zipHar.log.entries.map((entry) => entry.request.url);
+    check('relatório de bug: .zip válido (unzip -t) com RELATORIO.md, HAR dos dois motores, print PNG e regras',
+      unzipTest.status === 0 && zipNames.includes('RELATORIO.md') && zipNames.includes('regras-ativas.json')
+      && harUrls.some((url) => url.includes('kind=pagina')) && harUrls.some((url) => url.includes('kind=cdp'))
+      && zipPng.subarray(1, 4).toString() === 'PNG',
+      JSON.stringify({ test: (unzipTest.stdout ?? '').slice(-80) + (unzipTest.stderr ?? ''), zipNames, harUrls }));
+    check('relatório de bug: Markdown com Resumo, Passos, Esperado, Obtido, Ambiente, 500 e a regra ativa',
+      ['## Resumo', '## Passos para reproduzir', '## Resultado esperado', '## Resultado obtido', '## Ambiente', '## Requisições com erro', '## Regras ativas']
+        .every((heading) => zipMarkdown.includes(heading))
+      && zipMarkdown.includes('1. Abrir o carrinho\n2. Aplicar o cupom') && /\| GET \| 500 [^|]*\| [^|]*\/api\/status\?code=500/.test(zipMarkdown)
+      && zipMarkdown.includes('**regra do bug**') && zipMarkdown.includes('status do bug') && zipMarkdown.includes('Console não gravado'),
+      zipMarkdown.slice(0, 1500));
+    const harText = JSON.stringify(zipHar);
+    check('relatório de bug: Máscara LGPD no Markdown e no HAR (CPF e Bearer)',
+      !zipMarkdown.includes('123.456.789-09') && zipMarkdown.includes('123.***.***-09') && !harText.includes('segredo-do-bug')
+      && !harText.includes('12345678909') && !harText.includes('123.456.789-09') && harText.includes('kind=pagina'),
+      JSON.stringify({ md: zipMarkdown.slice(0, 200) }));
+    // Pelo DOM: o toast do download pode estar sobre o botão.
+    await report.evaluate(() => document.getElementById('bug-report-copy').click());
+    await delay(200);
+    const copied = await report.evaluate(() => ({ text: window.__copiedText ?? '', preview: document.getElementById('bug-report-markdown')?.textContent ?? '' }));
+    check('relatório de bug: "Copiar Markdown" leva o texto para colar no Jira/Azure DevOps (sem a lista de anexos)',
+      copied.text.startsWith('# Bug: Total zera para o CPF 123.***.***-09') && copied.text.includes('## Regras ativas')
+      && !copied.text.includes('## Anexos') && copied.preview.includes('## Anexos'), copied.text.slice(0, 300));
+    // Desmarcar o HAR tira o arquivo da lista.
+    await report.click('#bug-report-include-har');
+    await delay(200);
+    const filesWithoutHar = await report.$$eval('#bug-report-files [data-file]', (items) => items.map((item) => item.dataset.file));
+    check('relatório de bug: desmarcar o HAR tira o arquivo do .zip', !filesWithoutHar.includes('trafego.har') && filesWithoutHar.includes('RELATORIO.md'),
+      JSON.stringify(filesWithoutHar));
+    check('relatório de bug: sem erros de JavaScript', reportErrors.length === 0 && bugPageErrors.length === 0, [...reportErrors, ...bugPageErrors].join(' | '));
+    await rm(zipDir, { recursive: true, force: true });
+    await report.close();
+
+    // Sessão gravada (seção "Gravar sessão"): passos e console vêm dela.
+    const sessionMeta = await worker.evaluate(() => new Promise((resolve) => {
+      const open = indexedDB.open('webhutt-sessions');
+      open.onsuccess = () => {
+        const request = open.result.transaction('sessions').objectStore('sessions').getAll();
+        request.onsuccess = () => resolve(request.result.find((meta) => meta.url.includes('/session-page')) ?? null);
+      };
+      open.onerror = () => resolve(null);
+    }));
+    if (sessionMeta) {
+      const sessionReport = await browser.newPage();
+      await sessionReport.goto(`chrome-extension://${extensionId}/bug-report.html?tabId=${sessionMeta.tabId}&sessionId=${sessionMeta.id}`);
+      await sessionReport.waitForFunction(() => document.getElementById('bug-report-steps')?.value, { timeout: 5000 }).catch(() => undefined);
+      const fromSession = await sessionReport.evaluate(() => ({
+        steps: document.getElementById('bug-report-steps')?.value ?? '',
+        preview: document.getElementById('bug-report-markdown')?.textContent ?? '',
+      }));
+      check('relatório de bug: com sessão gravada, os passos e os erros do console vêm dela', fromSession.steps.includes('Clicar em botão "Salvar"')
+        && fromSession.preview.includes('erro de teste da sessão') && fromSession.preview.includes('erro nao tratado de teste'),
+        JSON.stringify(fromSession).slice(0, 600));
+      await sessionReport.close();
+    } else {
+      check('relatório de bug: sessão gravada da seção anterior disponível', false, 'sessão não encontrada');
+    }
+
+    // Popup: o botão abre a janela do relatório da aba atual.
+    const bugPopup = await browser.newPage();
+    await bugPopup.goto(`chrome-extension://${extensionId}/popup.html`);
+    await bugPage.bringToFront();
+    await bugPopup.reload();
+    await bugPopup.waitForSelector('#bug-report', { timeout: 3000 });
+    const reportTargetPromise = browser.waitForTarget((target) => target.url().includes(`bug-report.html?tabId=${bugTabId}`), { timeout: 5000 }).catch(() => undefined);
+    await bugPopup.evaluate(() => document.getElementById('bug-report').click());
+    const popupReportTarget = await reportTargetPromise;
+    check('relatório de bug: botão do popup abre a janela da aba atual', !!popupReportTarget, popupReportTarget?.url() ?? 'não abriu');
+    const popupReportPage = await popupReportTarget?.page().catch(() => undefined);
+    await popupReportPage?.close().catch(() => undefined);
+    if (!bugPopup.isClosed()) await bugPopup.close().catch(() => undefined);
+
+    // Painel → Escuta → Buscar no conteúdo (Ctrl+Shift+F): acha o id que só está no body da resposta.
+    const searchPanel = await browser.newPage();
+    const searchErrors = [];
+    searchPanel.on('pageerror', (e) => searchErrors.push(e.message));
+    await searchPanel.setViewport({ width: 1400, height: 1000 });
+    await searchPanel.goto(`chrome-extension://${extensionId}/panel.html?view=rules`);
+    await searchPanel.waitForSelector('#listen-content-search-toggle', { timeout: 5000 });
+    await delay(400);
+    await searchPanel.keyboard.down('Control');
+    await searchPanel.keyboard.down('Shift');
+    await searchPanel.keyboard.press('KeyF');
+    await searchPanel.keyboard.up('Shift');
+    await searchPanel.keyboard.up('Control');
+    await delay(200);
+    const shortcutState = await searchPanel.evaluate(() => ({
+      focused: document.activeElement?.id,
+      listenVisible: !document.getElementById('listen-view').classList.contains('hidden'),
+      expanded: document.getElementById('listen-content-search-toggle').getAttribute('aria-expanded'),
+    }));
+    check('busca no conteúdo: Ctrl+Shift+F vai para a Escuta e foca a busca', shortcutState.focused === 'traffic-search-input'
+      && shortcutState.listenVisible && shortcutState.expanded === 'true', JSON.stringify(shortcutState));
+    const runContentSearch = async (text, { regex = false } = {}) => {
+      await searchPanel.evaluate((isRegex) => {
+        const box = document.getElementById('traffic-search-regex');
+        if (box.checked !== isRegex) box.click();
+      }, regex);
+      await searchPanel.evaluate(() => { document.getElementById('traffic-search-input').value = ''; });
+      await searchPanel.type('#traffic-search-input', text);
+      await delay(450); // a digitação reinicia a busca: espera a pausa e a última começar
+      await searchPanel.waitForFunction(() => document.getElementById('traffic-search-results')?.getAttribute('aria-busy') === 'false', { timeout: 8000 })
+        .catch(() => undefined);
+      return searchPanel.evaluate(() => ({
+        status: document.getElementById('traffic-search-status')?.textContent ?? '',
+        isError: document.getElementById('traffic-search-status')?.classList.contains('status-error'),
+        results: [...document.querySelectorAll('.traffic-search-result')].map((item) => ({
+          url: item.querySelector('.traffic-search-result-url')?.textContent ?? '',
+          locations: [...item.querySelectorAll('.traffic-search-hit')].map((hit) => hit.dataset.location),
+          mark: item.querySelector('mark')?.textContent ?? '',
+        })),
+      }));
+    };
+    const pageSearch = await runContentSearch('pedido-e2e-pagina-7731');
+    check('busca no conteúdo (motor página): acha o id que só está no body da resposta', pageSearch.results.length === 1
+      && pageSearch.results[0].url.includes('kind=pagina') && JSON.stringify(pageSearch.results[0].locations) === '["responseBody"]'
+      && pageSearch.results[0].mark === 'pedido-e2e-pagina-7731', JSON.stringify(pageSearch));
+    await searchPanel.screenshot({ path: path.join(screenshotDir, 'busca-conteudo.png') });
+    await searchPanel.click('.traffic-search-result');
+    await delay(500);
+    const inspector = await searchPanel.evaluate(() => ({
+      url: document.querySelector('#listen-detail .listen-detail-url')?.textContent ?? '',
+      highlights: CSS.highlights.get('webhuttbr-traffic-search')?.size ?? 0,
+      highlighted: [...(CSS.highlights.get('webhuttbr-traffic-search') ?? [])].map((range) => range.toString()),
+    }));
+    check('busca no conteúdo: clicar abre no inspetor com o trecho marcado', inspector.url.includes('kind=pagina') && inspector.highlights >= 1
+      && inspector.highlighted.every((text) => text === 'pedido-e2e-pagina-7731'), JSON.stringify(inspector));
+    await searchPanel.screenshot({ path: path.join(screenshotDir, 'busca-conteudo-inspetor.png') });
+    const cdpSearch = await runContentSearch('pedido-e2e-cdp-7731');
+    check('busca no conteúdo (motor CDP): acha o id no body gravado pela Escuta completa', cdpSearch.results.length >= 1
+      && cdpSearch.results.every((result) => result.url.includes('kind=cdp') && result.locations.includes('responseBody')), JSON.stringify(cdpSearch));
+    const regexSearch = await runContentSearch('pedido-e2e-(pagina|cdp)-\\d+', { regex: true });
+    const headerSearch = await runContentSearch('x-bug', { regex: false });
+    const invalidSearch = await runContentSearch('pedido-(', { regex: true });
+    check('busca no conteúdo: regex acha os dois motores; header pelo nome; regex inválida avisa',
+      regexSearch.results.length >= 2 && headerSearch.results.some((result) => result.locations.includes('responseHeader'))
+      && invalidSearch.isError && invalidSearch.results.length === 0,
+      JSON.stringify({ regex: regexSearch.results.length, header: headerSearch.results, invalid: invalidSearch.status }));
+    // Esc com a busca vazia fecha a seção e o foco volta ao botão.
+    await searchPanel.evaluate(() => { document.getElementById('traffic-search-input').value = ''; });
+    await searchPanel.focus('#traffic-search-input');
+    await searchPanel.keyboard.press('Escape');
+    await delay(200);
+    const closed = await searchPanel.evaluate(() => ({
+      hidden: document.getElementById('listen-content-search').classList.contains('hidden'), focused: document.activeElement?.id,
+    }));
+    check('busca no conteúdo: Esc fecha e devolve o foco ao botão', closed.hidden && closed.focused === 'listen-content-search-toggle', JSON.stringify(closed));
+    check('busca no conteúdo: sem erros de JavaScript', searchErrors.length === 0, searchErrors.join(' | '));
+    await searchPanel.close();
+    await bugPage.close();
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.trafficAssertions'));
   }
 
   // ── Layout novo: barra lateral de ícones, editor em etapas, prévia ao vivo fixa, Modo 2×2 e barra de status ──
