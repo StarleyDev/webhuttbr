@@ -190,3 +190,11 @@ export function showAlertDialog(options: AlertDialogOptions): Promise<void> {
     });
   });
 }
+
+/**
+ * Roda uma janela própria de outro módulo (ex.: escolha das operações do OpenAPI) na mesma fila
+ * destas: ela só abre quando a anterior fechar, e a seguinte espera ela fechar.
+ */
+export function runInAppDialogQueue<T>(openDialog: () => Promise<T>): Promise<T> {
+  return enqueueDialog(openDialog);
+}

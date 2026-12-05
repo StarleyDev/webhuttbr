@@ -1,0 +1,86 @@
+%YAML 1.2
+---
+# OpenAPI 3.1 com `examples` (mapa, com $ref para components/examples), servidor com variáveis,
+# tipo como lista (`[string, "null"]`), bloco `|`, âncora/merge e um $ref para outro arquivo.
+openapi: 3.1.0
+info:
+  title: Orders API
+  version: "2024-05"
+  description: |
+    API de pedidos.
+    Segunda linha.
+servers:
+  - url: https://{region}.api.loja.com/{basePath}
+    variables:
+      region:
+        default: sa
+        enum: [sa, us]
+      basePath:
+        default: v2
+paths:
+  /orders/{orderId}:
+    get:
+      operationId: getOrder
+      tags: [orders]
+      responses:
+        "2XX":
+          description: Order
+          content:
+            application/vnd.loja+json:
+              examples:
+                paid:
+                  $ref: "#/components/examples/PaidOrder"
+                open:
+                  value: { id: "o-2", status: open }
+            text/plain:
+              example: pedido
+  /orders:
+    get:
+      operationId: listOrders
+      tags: [orders]
+      responses:
+        '200':
+          description: Orders
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Order'
+                  next:
+                    type: [string, "null"]
+                    format: uri
+                  customer:
+                    $ref: 'customer.yaml#/Customer'
+  /health:
+    get:
+      tags: [infra]
+      responses:
+        '503':
+          description: Down
+components:
+  schemas:
+    Base: &base
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+    Order:
+      <<: *base
+      required: [id, total]
+      properties:
+        id: { type: string, format: uuid }
+        total: { type: number, minimum: 10 }
+        status: { type: string, const: open }
+        paid: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        email: { type: string, format: email }
+  examples:
+    PaidOrder:
+      summary: Pedido pago
+      value:
+        id: "o-1"
+        status: paid
+        total: 99.9

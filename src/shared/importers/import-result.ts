@@ -7,7 +7,7 @@ import { getRuleValidationErrors } from '../rule-validation';
 import { createEmptyRule, createGroup } from '../storage';
 import type { ApiCollection, Rule, RuleGroup } from '../types';
 
-export type ExternalImportFormat = 'requestly' | 'modheader' | 'charles' | 'postman';
+export type ExternalImportFormat = 'requestly' | 'modheader' | 'charles' | 'postman' | 'openapi';
 
 /**
  * Por que um item do arquivo não virou regra (ou virou só em parte). É um código, não um texto:
@@ -26,7 +26,9 @@ export type ImportSkipReason =
   | 'formDataBody' // body multipart/form-data ou arquivo do Postman
   | 'extraExample' // exemplos de resposta além do primeiro (Postman)
   | 'pageFilter' // filtro pela página/aba/recurso (fica de fora; a regra vale para todas)
-  | 'invalidRule'; // regra montada não passou na validação
+  | 'invalidRule' // regra montada não passou na validação
+  | 'noSuccessResponse' // operação OpenAPI sem resposta 2xx/default (entrou com 200 e sem body)
+  | 'externalRef'; // $ref para outro arquivo (o exemplo gerado ficou sem essa parte)
 
 export interface ImportSkippedItem {
   /** Nome do item no app de origem (regra, perfil, conjunto, requisição). */

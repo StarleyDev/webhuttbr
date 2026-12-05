@@ -2039,6 +2039,126 @@ try {
     await worker.evaluate(() => chrome.storage.local.remove('webhutt.graphqlSchemas'));
   }
 
+  // Contrato OpenAPI (YAML) → escolher 2 operações na janela → mocks num grupo novo desligado.
+  {
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.groups'));
+    const openApiPath = path.join(userDataDir, 'petstore.yaml');
+    await writeFile(openApiPath, [
+      'openapi: 3.0.3',
+      'info:',
+      '  title: Petstore E2E',
+      '  version: 1.2.0',
+      'servers:',
+      '  - url: https://api.example.com',
+      'paths:',
+      '  /pets:',
+      '    get:',
+      '      operationId: listPets',
+      '      tags: [pets]',
+      '      responses:',
+      "        '200':",
+      '          description: ok',
+      '          content:',
+      '            application/json:',
+      '              schema:',
+      '                type: array',
+      "                items: { $ref: '#/components/schemas/Pet' }",
+      '    post:',
+      '      operationId: createPet',
+      '      tags: [pets]',
+      '      responses:',
+      "        '201': { description: criado }",
+      '  /pets/{petId}:',
+      '    get:',
+      '      operationId: showPetById',
+      '      tags: [pets]',
+      '      responses:',
+      "        '200':",
+      '          description: ok',
+      '          content:',
+      '            application/json:',
+      '              schema:',
+      "                $ref: '#/components/schemas/Pet'",
+      '  /store/inventory:',
+      '    get:',
+      '      tags: [store]',
+      '      responses:',
+      '        default: { description: ok }',
+      'components:',
+      '  schemas:',
+      '    Pet:',
+      '      type: object',
+      '      required: [id, name]',
+      '      properties:',
+      '        id: { type: integer, example: 1 }',
+      '        name: { type: string, example: Rex }',
+      '        uid: { type: string, format: uuid }',
+      '',
+    ].join('\n'));
+    const openApiPanel = await browser.newPage();
+    await openApiPanel.setViewport({ width: 1400, height: 900 });
+    const openApiErrors = [];
+    openApiPanel.on('pageerror', (e) => openApiErrors.push(e.message));
+    const openApiNativeDialogs = [];
+    openApiPanel.on('dialog', (dialog) => { openApiNativeDialogs.push(dialog.type()); void dialog.dismiss(); });
+    await openApiPanel.goto(`chrome-extension://${extensionId}/panel.html`);
+    await delay(300);
+    await (await openApiPanel.$('#import-file')).uploadFile(openApiPath);
+    await openApiPanel.waitForSelector('dialog.openapi-import-dialog', { timeout: 3000 }).catch(() => null);
+    const dialogState = await openApiPanel.evaluate(() => ({
+      rows: document.querySelectorAll('dialog.openapi-import-dialog [data-operation-row]').length,
+      checked: document.querySelectorAll('dialog.openapi-import-dialog [data-operation-key]:checked').length,
+      title: document.querySelector('.openapi-import-api')?.textContent ?? '',
+      server: document.querySelector('.openapi-import-server')?.textContent ?? '',
+    }));
+    // Desmarca todas, marca 2 e escolhe "qualquer host" (o teste roda em 127.0.0.1, não no host do contrato).
+    await openApiPanel.click('[data-action="select-all-operations"]');
+    await openApiPanel.click('[data-operation-key="GET /pets/{petId}"]');
+    await openApiPanel.click('[data-operation-key="GET /pets"]');
+    await openApiPanel.click('[data-host-mode="any"]');
+    const confirmText = await openApiPanel.$eval('[data-action="confirm-openapi-import"]', (b) => b.textContent);
+    const activeHost = await openApiPanel.$$eval('[data-host-mode].active', (buttons) => buttons.map((b) => b.dataset.hostMode).join());
+    await delay(250); // transição do segmentado
+    await openApiPanel.screenshot({ path: path.join(screenshotDir, 'importar-openapi.png') });
+    await openApiPanel.click('[data-action="confirm-openapi-import"]');
+    await delay(600);
+    const afterOpenApi = await worker.evaluate(async () => chrome.storage.local.get(['webhutt.rules', 'webhutt.groups']));
+    const openApiGroup = (afterOpenApi['webhutt.groups'] ?? []).find((g) => g.name === 'Petstore E2E v1.2.0');
+    const openApiRules = (afterOpenApi['webhutt.rules'] ?? []).filter((r) => r.groupId === openApiGroup?.id);
+    check('OpenAPI: janela lista as 4 operações já marcadas, com título, versão e servidor',
+      dialogState.rows === 4 && dialogState.checked === 4 && dialogState.title.includes('Petstore E2E') && dialogState.title.includes('1.2.0')
+        && dialogState.server.includes('https://api.example.com'), JSON.stringify(dialogState));
+    check('OpenAPI: só as 2 operações escolhidas viram mock, num grupo novo desligado',
+      openApiGroup?.enabled === false && openApiRules.length === 2 && confirmText.includes('2') && activeHost === 'any'
+        && openApiRules.every((r) => r.mode === 'mock' && r.match.matchType === 'regex')
+        && openApiRules.map((r) => r.name).sort().join() === 'listPets,showPetById',
+      JSON.stringify({ group: openApiGroup, rules: openApiRules.map((r) => [r.name, r.match.url]), confirmText, activeHost }));
+
+    // Liga o grupo e confere no motor página: /pets/1 recebe o mock gerado; /pets/1/fotos não casa.
+    await worker.evaluate((id) => chrome.storage.local.get('webhutt.groups').then((data) => chrome.storage.local.set({
+      'webhutt.groups': data['webhutt.groups'].map((g) => (g.id === id ? { ...g, enabled: true } : g)),
+    })), openApiGroup?.id);
+    await delay(400);
+    const petResponse = await pageB.evaluate(async () => {
+      const response = await fetch('/pets/1?full=1');
+      return { status: response.status, type: response.headers.get('content-type'), body: await response.json() };
+    });
+    const nestedStatus = await pageB.evaluate(async () => (await fetch('/pets/1/fotos')).status);
+    const listResponse = await fetchJson(pageB, '/pets');
+    check('OpenAPI importado: fetch de /pets/1 recebe o mock gerado do schema (uuid trocado a cada chamada)',
+      petResponse.status === 200 && petResponse.type === 'application/json' && petResponse.body.id === 1 && petResponse.body.name === 'Rex'
+        && /^[0-9a-f-]{36}$/.test(petResponse.body.uid ?? ''),
+      JSON.stringify(petResponse));
+    check('OpenAPI importado: /pets/1/fotos não casa (um segmento por parâmetro) e GET /pets devolve lista com 2 itens',
+      nestedStatus === 404 && Array.isArray(listResponse) && listResponse.length === 2, JSON.stringify({ nestedStatus, listResponse }));
+    check('OpenAPI: painel sem erros de JavaScript e sem janela nativa', openApiErrors.length === 0 && openApiNativeDialogs.length === 0,
+      JSON.stringify({ openApiErrors, openApiNativeDialogs }));
+    await setRules([]);
+    await worker.evaluate(() => chrome.storage.local.remove('webhutt.groups'));
+    await openApiPanel.close();
+  }
+
   // ── Janelas próprias: excluir regra e criar grupo perguntam no visual da extensão (sem confirm/prompt nativos) ──
   {
     const dialogRule = makeRule({ name: 'Regra da janela', match: { url: '/api/janela', matchType: 'contains', methods: ['GET'] } });
