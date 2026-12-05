@@ -1,0 +1,2 @@
+en=scroll&_et=4120&epn.percent_scrolled=90
+en=purchase&_et=310&ep.transaction_id=T-1001&epn.value=129.9&cu=BRL&pr1=idSKU-1~nmCamiseta~pr129.9~qt1

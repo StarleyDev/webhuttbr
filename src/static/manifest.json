@@ -58,6 +58,7 @@
       "description": "__MSG_commandToggleLastGroup__"
     }
   },
+  "devtools_page": "devtools.html",
   "options_ui": {
     "page": "panel.html",
     "open_in_tab": true

@@ -103,6 +103,27 @@ const server = http.createServer((req, res) => {
     res.end(JSON.stringify({ toggles: [
       { name: 'new-ui', enabled: true, impressionData: false, impression_data: false, variant: { name: 'blue', enabled: true, feature_enabled: true } },
     ] }));
+  } else if (url.pathname === '/analytics-page') {
+    // Inspetor de analytics: página "com" GA4 (o caminho /g/collect vale em qualquer domínio, como no GTM do servidor).
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end('<!doctype html><title>analytics</title><h1>Loja</h1>');
+  } else if (url.pathname === '/g/collect') {
+    // Imita o coletor do GA4: 204; `en=erro_teste` responde 500 (disparo com falha).
+    req.resume();
+    req.on('end', () => {
+      res.writeHead(url.searchParams.get('en') === 'erro_teste' ? 500 : 204, { 'access-control-allow-origin': '*' });
+      res.end();
+    });
+  } else if (url.pathname === '/api/whoami') {
+    // JWT: devolve o que o servidor recebeu no Authorization (payload decodificado, sem conferir assinatura).
+    const token = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
+    const [rawHeader, rawPayload, signature] = token.split('.');
+    let decoded = null;
+    try {
+      decoded = { header: JSON.parse(Buffer.from(rawHeader, 'base64url').toString()), payload: JSON.parse(Buffer.from(rawPayload, 'base64url').toString()), signature };
+    } catch { /* sem token */ }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ decoded, expired: decoded ? decoded.payload.exp * 1000 < Date.now() : null }));
   } else if (url.pathname === '/page') {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
     res.end('<!doctype html><title>teste</title><h1 id="t">ORIGINAL</h1>');
@@ -5527,6 +5548,240 @@ try {
     await worker.evaluate(() => chrome.storage.local.remove(['webhutt.paneWidths', 'webhutt.railCollapsed']));
     await panePanel.close();
     await setRules([]);
+  }
+
+  // ── DevTools, analytics e JWT ──
+  // No headless o DevTools não abre (chrome.devtools.panels.create não tem onde desenhar): o painel do DevTools é o próprio
+  // panel.html em modo DevTools, então a página é aberta direto com a aba "inspecionada" na URL — o mesmo endereço que
+  // src/devtools/devtools.ts passa para panels.create (?devtools=1&devtoolsTab=<id>&devtoolsTheme=…).
+  // O Meta Pixel de verdade é https num domínio com HSTS (o servidor local não consegue se passar por ele): o disparo
+  // para facebook.com/tr é respondido por uma regra de mock; o GA4 vai para o /g/collect do servidor de teste.
+  {
+    const devtoolsErrors = [];
+    const b64url = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const jwt = `${b64url({ alg: 'HS256', typ: 'JWT' })}.${b64url({ sub: '42', email: 'ana@exemplo.com', role: 'user', scope: 'read write', iat: nowSeconds - 60, exp: nowSeconds + 3600 })}.assinatura-original`;
+    const inspectedPage = await browser.newPage();
+    await inspectedPage.goto(`${origin}/analytics-page?aba=inspecionada`);
+    const otherPage = await browser.newPage();
+    await otherPage.goto(`${origin}/page?aba=outra-devtools`);
+    const inspectedTabId = await getTabId('aba=inspecionada');
+    const otherTabId = await getTabId('aba=outra-devtools');
+    await setRules([
+      makeRule({ name: 'pixel meta (mock)', mode: 'mock', match: { url: 'https://www.facebook.com/tr/', matchType: 'contains', methods: [] },
+        response: { status: 200, headers: [{ name: 'content-type', value: 'image/gif' }], body: { type: 'replace', content: 'GIF89a' } } }),
+      makeRule({ name: 'só na aba inspecionada', scope: { type: 'tab', tabId: inspectedTabId }, match: { url: '/api/nada-devtools-a', matchType: 'contains', methods: [] } }),
+      makeRule({ name: 'só na outra aba', scope: { type: 'tab', tabId: otherTabId }, match: { url: '/api/nada-devtools-b', matchType: 'contains', methods: [] } }),
+    ]);
+
+    const panel = await browser.newPage();
+    await panel.setViewport({ width: 1400, height: 950 });
+    panel.on('pageerror', (e) => devtoolsErrors.push(e.message));
+    await panel.goto(`chrome-extension://${extensionId}/panel.html?view=listen`);
+    await panel.evaluate(() => new Promise((resolve) => {
+      const open = indexedDB.open('webhutt-capture');
+      open.onupgradeneeded = () => open.transaction.abort();
+      open.onerror = () => resolve();
+      open.onsuccess = () => {
+        const tx = open.result.transaction(['exchanges', 'bodies'], 'readwrite');
+        tx.objectStore('exchanges').clear();
+        tx.objectStore('bodies').clear();
+        tx.oncomplete = () => { open.result.close(); resolve(); };
+      };
+    }));
+    await worker.evaluate(() => chrome.storage.session.set({
+      'webhutt.listenState': { active: true, engine: 'page', scope: { type: 'global' }, startedAt: Date.now() },
+    }));
+    await delay(400);
+    await inspectedPage.reload();
+    await otherPage.reload();
+    await delay(300);
+    await inspectedPage.evaluate(async (token) => {
+      const page = encodeURIComponent(location.href);
+      await fetch(`/g/collect?v=2&tid=G-E2E123&cid=555.777&uid=user-42&dt=Loja&dl=${page}`, {
+        method: 'POST', body: 'en=add_to_cart&epn.value=10&ep.item=camiseta\nen=purchase&ep.transaction_id=T-77&epn.value=10',
+      });
+      await fetch('/g/collect?v=2&tid=G-E2E123&cid=555.777&en=erro_teste', { method: 'POST' });
+      await fetch(`https://www.facebook.com/tr/?id=998877&ev=Purchase&cd[value]=10&cd[currency]=BRL&fbp=fb.1.123.456&dl=${page}`);
+      await fetch('/api/whoami', { headers: { Authorization: `Bearer ${token}` } });
+    }, jwt);
+    await otherPage.evaluate(() => fetch('/api/data?origem=outra-aba-devtools'));
+    await delay(900);
+
+    // Analytics na Escuta do painel: tipo "Analytics", selos, seção com eventos por ferramenta e a falha.
+    await panel.reload();
+    await delay(800);
+    await panel.select('#listen-type-filter', 'analytics');
+    await delay(200);
+    const analyticsList = await panel.evaluate(() => [...document.querySelectorAll('#listen-list .listen-item')].map((item) => ({
+      url: item.querySelector('.listen-item-url')?.textContent ?? '', badge: item.querySelector('.listen-analytics-badge')?.textContent ?? '',
+    })));
+    check('analytics: o tipo "Analytics" da Escuta lista só os disparos (GA4 e Meta Pixel), com o selo da ferramenta',
+      analyticsList.length === 3 && analyticsList.filter((item) => item.badge === 'GA4').length === 2 && analyticsList.some((item) => item.badge === 'Meta Pixel'),
+      JSON.stringify(analyticsList));
+    await panel.click('#listen-analytics-toggle');
+    await panel.waitForSelector('.analytics-row', { timeout: 4000 }).catch(() => undefined);
+    const readAnalyticsRows = () => panel.evaluate(() => [...document.querySelectorAll('#listen-analytics .analytics-row')].map((row) => ({
+      name: row.dataset.eventName, failed: row.classList.contains('is-failed'),
+      params: Object.fromEntries([...row.querySelectorAll('tr[data-param]')].map((tr) => [tr.dataset.param, tr.querySelector('td').textContent])),
+    })));
+    const maskedRows = await readAnalyticsRows();
+    const purchase = maskedRows.find((row) => row.name === 'purchase');
+    const meta = maskedRows.find((row) => row.name === 'Purchase');
+    const isExpanded = await panel.$eval('#listen-analytics-toggle', (button) => button.getAttribute('aria-expanded'));
+    check('analytics: seção lista os eventos (batch do GA4 vira um por linha), parâmetros legíveis e a falha 500',
+      maskedRows.map((row) => row.name).sort().join() === 'Purchase,add_to_cart,erro_teste,purchase'
+        && maskedRows.filter((row) => row.failed).map((row) => row.name).join() === 'erro_teste'
+        && purchase?.params['ep.transaction_id'] === 'T-77' && purchase.params['epn.value'] === '10' && purchase.params.tid === 'G-E2E123'
+        && meta?.params['cd[currency]'] === 'BRL' && isExpanded === 'true',
+      JSON.stringify(maskedRows));
+    check('analytics/LGPD: ids do visitante (cid, uid, fbp) mascarados com a máscara ligada',
+      purchase?.params.cid === '••••••' && purchase.params.uid === '••••••' && meta?.params.fbp === '••••••', JSON.stringify({ purchase, meta }));
+    await panel.click('#listen-analytics .listen-chip[data-analytics-tool="metaPixel"]');
+    await delay(200);
+    const metaOnly = await readAnalyticsRows();
+    check('analytics: chip da ferramenta filtra (Meta Pixel)', metaOnly.length === 1 && metaOnly[0].name === 'Purchase', JSON.stringify(metaOnly));
+    await panel.click('#listen-analytics .listen-chip[data-analytics-tool="all"]');
+    await delay(200);
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.privacy': { maskSensitiveData: false } }));
+    await delay(500);
+    const rawPurchase = (await readAnalyticsRows()).find((row) => row.name === 'purchase');
+    check('analytics/LGPD: com a máscara desligada os ids aparecem', rawPurchase?.params.cid === '555.777' && rawPurchase.params.uid === 'user-42',
+      JSON.stringify(rawPurchase));
+    await panel.evaluate(() => {
+      const row = document.querySelector('#listen-analytics .analytics-row[data-event-name="purchase"]');
+      row.open = true;
+      row.querySelector('[data-action="show-analytics-request"]').click();
+    });
+    await delay(500);
+    const analyticsCard = await panel.evaluate(() => ({
+      tool: document.querySelector('#listen-detail .analytics-card')?.dataset.analyticsTool,
+      events: [...document.querySelectorAll('#listen-detail .analytics-card .analytics-hit-name')].map((el) => el.textContent),
+    }));
+    check('analytics/inspetor: "Ver requisição" abre o disparo com o cartão GA4 e os dois eventos do batch',
+      analyticsCard.tool === 'ga4' && analyticsCard.events.join() === 'add_to_cart,purchase', JSON.stringify(analyticsCard));
+    await panel.screenshot({ path: path.join(screenshotDir, 'devtools-analytics.png') });
+    await panel.click('#listen-analytics-toggle');
+
+    // JWT no inspetor: datas, papel, "vence em"; "Regra: token vencido" troca o Authorization nos dois motores.
+    await panel.select('#listen-type-filter', 'all');
+    await delay(200);
+    await panel.evaluate(() => [...document.querySelectorAll('#listen-list .listen-item')].find((item) => item.textContent.includes('/api/whoami'))?.click());
+    await delay(500);
+    const jwtCard = await panel.evaluate(() => ({
+      location: document.querySelector('.jwt-card')?.dataset.jwtLocation,
+      exp: document.querySelector('.jwt-card dd[data-claim="exp"]')?.textContent ?? '',
+      roles: [...document.querySelectorAll('.jwt-card .jwt-role')].map((el) => el.textContent).join(),
+      payload: document.querySelector('.jwt-card .jwt-payload')?.textContent ?? '',
+      note: document.querySelector('.jwt-card .jwt-signature-note')?.textContent ?? '',
+    }));
+    check('jwt/inspetor: token do Authorization decodificado com "vence em", papéis/escopos e o aviso da assinatura',
+      jwtCard.location === 'requestHeader' && jwtCard.exp.includes('vence em') && jwtCard.roles === 'user,read,write'
+        && jwtCard.payload.includes('ana@exemplo.com') && jwtCard.note.includes('não é verificada'), JSON.stringify(jwtCard));
+    await panel.screenshot({ path: path.join(screenshotDir, 'devtools-jwt.png') });
+    await panel.click('[data-action="jwt-expired"]');
+    await delay(500);
+    const [createJwtRule] = await panel.$$('xpath/.//div[contains(@class,"editor-actions")]//button[contains(., "Criar regra")]');
+    await createJwtRule?.click();
+    await delay(600);
+    const jwtRule = (await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules']))
+      .find((rule) => rule.request?.headers?.some((header) => header.name.toLowerCase() === 'authorization'));
+    const ruleToken = jwtRule?.request.headers[0].value.replace(/^Bearer /, '') ?? '';
+    const rulePayload = ruleToken ? JSON.parse(Buffer.from(ruleToken.split('.')[1], 'base64url').toString()) : {};
+    check('jwt: "Regra: token vencido" cria regra de alteração de requisição (Authorization com exp no passado, assinatura original)',
+      jwtRule?.mode === 'modify' && jwtRule.engine === 'page' && jwtRule.match.url === `${origin}/api/whoami` && rulePayload.exp < Date.now() / 1000
+        && rulePayload.sub === '42' && ruleToken.endsWith('.assinatura-original'), JSON.stringify(jwtRule));
+    const callWhoami = () => inspectedPage.evaluate(async (token) => (await fetch('/api/whoami', { headers: { Authorization: `Bearer ${token}` } })).json(), jwt);
+    const viaPage = await callWhoami();
+    check('jwt/página: o servidor recebe o token vencido no lugar do original', viaPage.expired === true && viaPage.decoded?.payload.role === 'user',
+      JSON.stringify(viaPage));
+    await worker.evaluate(async () => {
+      const rules = (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules'];
+      await chrome.storage.local.set({ 'webhutt.rules': rules.map((rule) => (rule.request?.headers?.length ? { ...rule, engine: 'cdp' } : rule)) });
+    });
+    await delay(900);
+    const viaCdp = await callWhoami();
+    check('jwt/CDP: a mesma regra no motor CDP também troca o token', viaCdp.expired === true, JSON.stringify(viaCdp));
+    await worker.evaluate(() => chrome.storage.local.set({ 'webhutt.privacy': { maskSensitiveData: true } }));
+
+    // Painel do DevTools: preso à aba inspecionada, compacto e no tema do DevTools.
+    const devtools = await browser.newPage();
+    await devtools.setViewport({ width: 1000, height: 720 });
+    devtools.on('pageerror', (e) => devtoolsErrors.push(e.message));
+    devtools.on('dialog', (dialog) => void dialog.accept()); // rascunho não salvo ("Criar mock") ao recarregar
+    const devtoolsUrl = (theme) => `chrome-extension://${extensionId}/panel.html?devtools=1&devtoolsTab=${inspectedTabId}&devtoolsTheme=${theme}&view=listen`;
+    await devtools.goto(devtoolsUrl('default'));
+    await delay(900);
+    const devtoolsState = await devtools.evaluate(() => ({
+      isDevtools: document.documentElement.classList.contains('is-devtools'),
+      palette: document.documentElement.dataset.palette ?? '',
+      rail: [...document.querySelectorAll('.app-rail .rail-item:not(.hidden)')].map((item) => item.dataset.view).join(),
+      urls: [...document.querySelectorAll('#listen-list .listen-item-url')].map((el) => el.textContent),
+      scope: document.querySelector('#listen-controls select')?.textContent ?? '',
+      scopeDisabled: document.querySelector('#listen-controls select')?.disabled,
+      mascotHidden: getComputedStyle(document.querySelector('.brand-mascot')).display === 'none',
+    }));
+    check('devtools: painel compacto, áreas Regras/Escuta/Log/Ajuda e tema claro do DevTools',
+      devtoolsState.isDevtools && devtoolsState.palette === 'light' && devtoolsState.rail === 'rules,listen,log,help' && devtoolsState.mascotHidden,
+      JSON.stringify(devtoolsState));
+    check('devtools/Escuta: só o tráfego da aba inspecionada, com o escopo travado nela',
+      devtoolsState.urls.length >= 5 && devtoolsState.urls.every((url) => !url.includes('outra-aba-devtools'))
+        && devtoolsState.urls.some((url) => url.includes('/api/whoami')) && devtoolsState.scopeDisabled && devtoolsState.scope.includes(`#${inspectedTabId}`),
+      JSON.stringify(devtoolsState));
+    await devtools.evaluate(() => [...document.querySelectorAll('#listen-list .listen-item')].find((item) => item.textContent.includes('/api/whoami'))?.click());
+    await delay(500);
+    const devtoolsInspector = await devtools.evaluate(() => ({
+      jwt: !!document.querySelector('#listen-detail .jwt-card'),
+      maskedPayload: document.querySelector('#listen-detail .jwt-payload')?.textContent ?? '',
+    }));
+    check('devtools/inspetor: cartão JWT com a Máscara LGPD (e-mail e sub mascarados)',
+      devtoolsInspector.jwt && devtoolsInspector.maskedPayload.includes('"email": "••••••"') && !devtoolsInspector.maskedPayload.includes('ana@exemplo.com'),
+      JSON.stringify(devtoolsInspector));
+    await devtools.screenshot({ path: path.join(screenshotDir, 'devtools-painel-escuta.png') });
+    await devtools.evaluate(() => [...document.querySelectorAll('#listen-detail .listen-actions button')].find((button) => button.textContent.includes('Criar mock'))?.click());
+    await delay(500);
+    const devtoolsEditor = await devtools.evaluate(() => ({
+      rulesVisible: !document.getElementById('rules-view').classList.contains('hidden'),
+      hasEditor: !!document.querySelector('#editor-container .editor'),
+    }));
+    check('devtools: "Criar mock" da requisição abre o editor ali mesmo', devtoolsEditor.rulesVisible && devtoolsEditor.hasEditor, JSON.stringify(devtoolsEditor));
+    const devtoolsRules = await devtools.evaluate(() => ({
+      titles: [...document.querySelectorAll('#rule-list .rule-row .rule-title')].map((el) => el.textContent),
+      help: document.querySelector('#rules-view .sidebar-help')?.textContent ?? '',
+    }));
+    check('devtools/Regras: lista só as regras que valem na aba (globais e desta aba), com a explicação',
+      devtoolsRules.titles.includes('só na aba inspecionada') && devtoolsRules.titles.includes('pixel meta (mock)')
+        && !devtoolsRules.titles.includes('só na outra aba') && devtoolsRules.help.includes(`#${inspectedTabId}`), JSON.stringify(devtoolsRules));
+    await devtools.screenshot({ path: path.join(screenshotDir, 'devtools-painel-regras.png') });
+    await devtools.evaluate(() => {
+      const row = [...document.querySelectorAll('#rule-list .rule-row')].find((item) => item.querySelector('.rule-title')?.textContent === 'só na aba inspecionada');
+      row?.querySelector('.switch input')?.click();
+    });
+    await delay(500);
+    const toggledRule = (await worker.evaluate(async () => (await chrome.storage.local.get('webhutt.rules'))['webhutt.rules']))
+      .find((rule) => rule.name === 'só na aba inspecionada');
+    check('devtools/Regras: o switch liga/desliga a regra', toggledRule?.enabled === false, JSON.stringify(toggledRule));
+
+    // Gravar pelo DevTools grava só a aba inspecionada; tema escuro do DevTools não usa a paleta clara.
+    await worker.evaluate(() => chrome.storage.session.set({ 'webhutt.listenState': { active: false, engine: 'page', scope: { type: 'global' } } }));
+    await devtools.goto(devtoolsUrl('dark'));
+    await delay(800);
+    await devtools.click('#listen-controls .listen-action-button-primary');
+    await delay(400);
+    const devtoolsListen = await worker.evaluate(async () => (await chrome.storage.session.get('webhutt.listenState'))['webhutt.listenState']);
+    const darkPalette = await devtools.evaluate(() => document.documentElement.dataset.palette ?? '');
+    check('devtools: "Gravar" grava a aba inspecionada; tema escuro do DevTools fica com a paleta escura',
+      devtoolsListen?.active === true && devtoolsListen.scope.type === 'tab' && devtoolsListen.scope.tabId === inspectedTabId && darkPalette !== 'light',
+      JSON.stringify({ devtoolsListen, darkPalette }));
+    await devtools.screenshot({ path: path.join(screenshotDir, 'devtools-painel-escuro.png') });
+    check('devtools, analytics e JWT: sem erros de JavaScript', devtoolsErrors.length === 0, devtoolsErrors.join(' | '));
+
+    await worker.evaluate(() => chrome.storage.session.set({ 'webhutt.listenState': { active: false, engine: 'page', scope: { type: 'global' } } }));
+    await setRules([]);
+    await devtools.close();
+    await panel.close();
+    await inspectedPage.close();
+    await otherPage.close();
   }
 
   // HAR do DevTools → mocks num grupo novo desligado; editor com lista longa rola depois de 6 linhas.
