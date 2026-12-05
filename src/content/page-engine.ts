@@ -15,12 +15,11 @@ import { buildDocumentCookieAssignments, buildSetCookieValue, isSameCookieHost }
 import { describeFileBody, getFileBodyBytes } from '../shared/file-body';
 import { buildHitChange } from '../shared/hit-change';
 import { RuleHitCounter } from '../shared/hit-counter';
-import { findMatchingRule } from '../shared/match';
+import { type RuleMatcher, createRuleMatcher, findMatchingRule } from '../shared/match';
 import {
   type ChangedRequest,
   applyRequestChanges,
   hasRequestChanges,
-  isRuleNeedingRequestBody,
 } from '../shared/request-transform';
 import { isResponseStatusAccepted, resolveRuleForHit } from '../shared/response-sequence';
 import { isStreamRuleForProtocol } from '../shared/stream-mock';
@@ -86,6 +85,8 @@ export function installPageEngine(): void {
   let rulesPayload: PageRulesPayload | undefined;
   /** Regras de fetch/XHR (as `stream` são só de WebSocket/EventSource). */
   let httpRules: PageEngineRule[] = [];
+  /** Índice das regras de fetch/XHR, montado uma vez por payload (o casamento roda a cada requisição). */
+  let httpRuleMatcher: RuleMatcher<PageEngineRule> = createRuleMatcher([]);
   let markRulesReady: () => void = () => undefined;
   const rulesReady = new Promise<void>((resolve) => {
     markRulesReady = resolve;
@@ -99,6 +100,7 @@ export function installPageEngine(): void {
     // Console só é trocado quando uma gravação de sessão começa nesta aba (e fica só repassando depois).
     if (payload.recordSession) installConsoleCapture(isRecordingSession);
     httpRules = payload.rules.filter((rule) => rule.mode !== 'stream');
+    httpRuleMatcher = createRuleMatcher(httpRules);
     markRulesReady();
   });
   dispatchBridgeEvent(BRIDGE_EVENTS.rulesRequested);
@@ -150,14 +152,22 @@ export function installPageEngine(): void {
   /** Conta as aplicações de cada regra (limite "só nas N primeiras"); zera ao recarregar a página. */
   const hitCounter = new RuleHitCounter();
 
-  /** Alguma regra da aba olha o body da requisição para casar? (só então ele é lido) */
-  function isAnyRuleNeedingRequestBody(): boolean {
-    return httpRules.some(isRuleNeedingRequestBody);
+  /**
+   * Alguma regra que pode casar com a requisição (escopo, método, URL, headers, query) olha o body?
+   * Só então ele é lido. Na dúvida (erro), lê: o body nunca muda o resultado de uma regra que não o olha.
+   */
+  function isRequestBodyNeededForRules(url: string, method: string, headers: HeaderEntry[]): boolean {
+    if (!rulesPayload?.enabled || httpRules.length === 0) return false;
+    try {
+      return httpRuleMatcher.isRequestBodyNeeded({ url, method, tabId: rulesPayload.tabId, pageUrl: rulesPayload.pageUrl, engine: 'page', headers });
+    } catch {
+      return true;
+    }
   }
 
   function findPageRule(url: string, method: string, headers: HeaderEntry[], bodyText?: string): PageEngineRule | undefined {
     if (!rulesPayload?.enabled || httpRules.length === 0) return undefined;
-    return findMatchingRule(httpRules, {
+    return httpRuleMatcher.findMatchingRule({
       url, method, tabId: rulesPayload.tabId, pageUrl: rulesPayload.pageUrl, engine: 'page', bodyText, headers,
       isWithinHitLimit: (rule) => hitCounter.isWithinHitLimit(rule),
     });
@@ -502,8 +512,8 @@ export function installPageEngine(): void {
     let hitCount = 0;
     try {
       if (!rulesPayload) await rulesReady;
-      const bodyText = isAnyRuleNeedingRequestBody() ? await readFetchBodyText(input, init, method) : undefined;
       const headers = convertHeadersToEntries(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+      const bodyText = isRequestBodyNeededForRules(url, method, headers) ? await readFetchBodyText(input, init, method) : undefined;
       rule = findPageRule(url, method, headers, bodyText);
       if (rule) {
         hitCount = hitCounter.registerHit(rule);
@@ -830,7 +840,7 @@ export function installPageEngine(): void {
 
     /** Decide a regra (já com as regras carregadas) e envia. */
     const sendWithRules = () => {
-      const bodyText = isAnyRuleNeedingRequestBody() ? getXhrBodyText(body) : undefined;
+      const bodyText = isRequestBodyNeededForRules(state.url, state.method, state.headers) ? getXhrBodyText(body) : undefined;
       const rule = findPageRuleSafely(state.url, state.method, state.headers, bodyText);
       if (rule) void fulfillXhrWithRule(this, state, rule, body, hitCounter.registerHit(rule));
       else sendOriginalXhr(this, state, body);

@@ -21,7 +21,9 @@
     "screenshots": "npm run build && node scripts/screenshots.mjs",
     "package": "npm run build && node scripts/package.mjs",
     "site": "node scripts/build-site.mjs",
-    "check": "npm run typecheck && npm test && npm run build"
+    "check": "npm run typecheck && npm test && npm run build",
+    "bench": "node scripts/bench.mjs",
+    "bench:browser": "npm run build && node scripts/bench-browser.mjs"
   },
   "devDependencies": {
     "@types/chrome": "^0.0.287",

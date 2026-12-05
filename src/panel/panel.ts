@@ -404,6 +404,22 @@ function renderRuleRow(rule: Rule, group: RuleGroup | undefined): HTMLElement {
   return row;
 }
 
+/**
+ * Linha já desenhada de cada regra. A busca, o filtro e a seleção redesenham a lista inteira; com
+ * 500 regras, recriar todas as linhas a cada tecla pesava. A linha é refeita quando a regra muda
+ * (o storage devolve objetos novos), quando o grupo, a seleção ou as abas abertas mudam.
+ */
+const ruleRowCache = new WeakMap<Rule, { row: HTMLElement; group: RuleGroup | undefined; isSelected: boolean; tabs: OpenTabOption[] }>();
+
+function getRuleRow(rule: Rule, group: RuleGroup | undefined): HTMLElement {
+  const isSelected = rule.id === selectedRuleId;
+  const cached = ruleRowCache.get(rule);
+  if (cached && cached.group === group && cached.isSelected === isSelected && cached.tabs === openTabs) return cached.row;
+  const row = renderRuleRow(rule, group);
+  ruleRowCache.set(rule, { row, group, isSelected, tabs: openTabs });
+  return row;
+}
+
 // ───────────────────────────── menu "⋯" do grupo ─────────────────────────────
 
 /** Grupo com o menu "⋯" aberto (sobrevive ao redesenho da lista). */
@@ -527,7 +543,7 @@ function renderRuleList(): void {
     if (!isCollapsed) {
       card.append(createElement('div', { class: 'group-rules' },
         groupRules.length === 0 && createElement('div', { class: 'group-empty' }, t('panel.groupEmpty')),
-        ...groupRules.map((rule) => renderRuleRow(rule, group)),
+        ...groupRules.map((rule) => getRuleRow(rule, group)),
       ));
     }
     list.append(addRuleDropTarget(card, group.id));
@@ -549,7 +565,7 @@ function renderRuleList(): void {
         section.append(createElement('div', { class: 'group-empty drag-only-hint' }, t('panel.dropToUngroup')));
       }
     }
-    section.append(...ungrouped.map((rule) => renderRuleRow(rule, undefined)));
+    section.append(...ungrouped.map((rule) => getRuleRow(rule, undefined)));
     list.append(addRuleDropTarget(section, NO_GROUP_KEY));
   }
 

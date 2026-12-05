@@ -80,6 +80,18 @@ function getJsonValueAtPath(json: unknown, path: string): unknown {
   return current;
 }
 
+/**
+ * Último body da requisição interpretado: uma regra com várias {{body.x}} (nos headers, no body, nos
+ * cookies) lia o mesmo JSON uma vez por variável. O valor só é lido, nunca alterado.
+ */
+let lastParsedRequestBody: { text: string; json: unknown } | undefined;
+
+/** JSON do body da requisição (lança erro se não for JSON, como o JSON.parse). */
+function parseRequestBodyJson(text: string): unknown {
+  if (lastParsedRequestBody?.text !== text) lastParsedRequestBody = { text, json: JSON.parse(text) };
+  return lastParsedRequestBody.json;
+}
+
 function stringifyTemplateValue(value: unknown): string {
   if (value === undefined || value === null) return '';
   return typeof value === 'string' ? value : JSON.stringify(value);
@@ -138,7 +150,7 @@ function resolveTemplateExpression(expression: string, context: TemplateContext)
     case 'body': {
       if (context.bodyText === undefined) return '';
       try {
-        return stringifyTemplateValue(getJsonValueAtPath(JSON.parse(context.bodyText), key));
+        return stringifyTemplateValue(getJsonValueAtPath(parseRequestBodyJson(context.bodyText), key));
       } catch {
         return '';
       }

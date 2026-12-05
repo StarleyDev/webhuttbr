@@ -27,6 +27,7 @@ them. If the popup says **"Page engine inactive on this tab"**, use its *Reload 
 | `npm test` | Unit tests (vitest) |
 | `npm run e2e` | Build + end-to-end test in a real browser (`BROWSER_PATH`, default `/usr/bin/brave`; `SCREENSHOT_DIR` for its screenshots) |
 | `npm run check` | typecheck + tests + build — run it before every change you hand in |
+| `npm run bench` / `bench:browser` | Matching and body-transform microbenchmarks in Node / per-request overhead and panel timings in a real browser (see [docs/performance.md](docs/performance.md)) |
 | `npm run screenshots` | Regenerates the README screenshots (`docs/screenshots/*-pt.webp` and `*-en.webp`) with demo data |
 | `npm run icons` | Generates the icons (16–128 px) and `docs/webhuttbr-mark.png` from `assets/webhuttbr-mascot.png` (needs ImageMagick) |
 

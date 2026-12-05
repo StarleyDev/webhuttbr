@@ -31,11 +31,47 @@ export function resetHitCountForTab(tabId: number): void {
   void setBadgeForTab(tabId);
 }
 
-/** Registra no log da sessão (fila serial para não perder entradas concorrentes). */
+/** Acertos ainda não gravados: vão juntos na próxima gravação. */
+let queuedHits: HitLogEntry[] = [];
+let isHitWriteQueued = false;
+/** Momento das últimas gravações (no máximo HIT_LOG_WRITES_PER_SECOND). */
+const recentHitWriteTimes: number[] = [];
+/**
+ * Gravações do log por segundo antes de começar a juntar acertos. Cada gravação regrava o log
+ * inteiro (até 300 entradas, 50 com bodies) e custava cerca de 1 ms do service worker por acerto,
+ * o que atrasava a próxima requisição pausada do CDP numa rajada. Uso normal (poucos acertos)
+ * continua gravando na hora; numa rajada, os acertos vão juntos, cerca de 10 gravações por segundo.
+ */
+const HIT_LOG_WRITES_PER_SECOND = 10;
+
+/** Quanto esperar para gravar sem passar do limite de gravações por segundo (0 = já). */
+function getHitWriteWaitMs(now: number): number {
+  if (recentHitWriteTimes.length < HIT_LOG_WRITES_PER_SECOND) return 0;
+  return Math.max(0, recentHitWriteTimes[0] + 1000 - now);
+}
+
+/**
+ * Registra no log da sessão (fila serial para não perder entradas concorrentes). Os acertos que
+ * chegam enquanto uma gravação espera vão juntos, numa só leitura e gravação (mesmo conteúdo e
+ * ordem de antes).
+ */
 export function saveRuleHit(entry: HitLogEntry): void {
   hitCountByTab.set(entry.tabId, (hitCountByTab.get(entry.tabId) ?? 0) + 1);
   void setBadgeForTab(entry.tabId);
+  queuedHits.push(entry);
+  if (isHitWriteQueued) return;
+  isHitWriteQueued = true;
   pendingWrite = pendingWrite
-    .then(async () => saveHitLog(dropOldHitBodies([...(await getHitLog()), entry])))
+    .then(async () => {
+      const waitMs = getHitWriteWaitMs(Date.now());
+      if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
+      recentHitWriteTimes.push(Date.now());
+      if (recentHitWriteTimes.length > HIT_LOG_WRITES_PER_SECOND) recentHitWriteTimes.shift();
+      // Os que chegarem a partir daqui entram na gravação seguinte.
+      const batch = queuedHits;
+      queuedHits = [];
+      isHitWriteQueued = false;
+      await saveHitLog(dropOldHitBodies([...(await getHitLog()), ...batch]));
+    })
     .catch(() => undefined);
 }
